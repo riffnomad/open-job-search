@@ -152,3 +152,44 @@ describe("the same job on several sources", async () => {
     expect(run("jobs", "same", "1", "999").json.error).toMatch(/no job 999/);
   });
 });
+
+describe("ojs companies / company", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ojs-companies-cli-"));
+  afterAll(() => rm(root, { recursive: true, force: true }));
+  const run = (...args: string[]) => {
+    const p = Bun.spawnSync(["bun", entry, ...args, "--json"], { env: { ...process.env, OJS_ROOT: root } });
+    const stdout = p.stdout.toString().trim();
+    return { code: p.exitCode, json: stdout ? JSON.parse(stdout) : undefined };
+  };
+
+  test("none yet, then every company met, one in full, and a name two companies share", () => {
+    expect(run("companies").json).toEqual({ total: 0, shown: 0, companies: [] });
+    const store = openStore(join(root, "data", "jobs.db"));
+    const at = "2026-11-01T10:00:00.000Z";
+    const job = (id: string, company: string, title: string) => {
+      const [source, board] = id.split(":") as [string, string];
+      return { id, source, board, company, title, locations: ["London"], url: `https://jobs.example/${id}`, pay: [] };
+    };
+    saveJobs(store, [job("greenhouse:atlas:1", "Atlas", "Engineer"), job("greenhouse:atlas:2", "Atlas", "Designer"), job("greenhouse:atlashq:3", "Atlas", "Analyst"), job("reed:gb:4", "Globex Ltd", "SRE"), job("reed:gb:5", "Globex", "Data Engineer")], { seenAt: at, sighting: (j) => companySighting(j, at) });
+    store.close();
+
+    const list = run("companies").json;
+    expect(list.total).toBe(3);
+    expect(list.companies.map((c: { slug: string; openJobs: number }) => [c.slug, c.openJobs])).toEqual([["atlas", 2], ["globex", 2], ["atlas-2", 1]]);
+    expect(list.companies[1]).toMatchObject({ name: "Globex Ltd", alsoCalled: ["Globex"], listedOn: ["reed"], boards: [] });
+    expect(run("companies", "--limit", "1").json).toMatchObject({ total: 3, shown: 1 });
+
+    const one = run("company", "globex");
+    expect(one.json).toMatchObject({ slug: "globex", names: ["Globex Ltd", "Globex"], openJobs: 2, boards: [], listedOn: ["reed"] });
+    expect(one.json.jobs.map((j: { title: string }) => j.title).sort()).toEqual(["Data Engineer", "SRE"]);
+
+    // Two companies called Atlas (different boards). "Atlas Ltd" names neither's short name: asked which.
+    expect(run("company", "Atlas Ltd").json).toMatchObject({ ambiguous: true, companies: [{ slug: "atlas", boards: ["greenhouse:atlas"] }, { slug: "atlas-2", boards: ["greenhouse:atlashq"] }] });
+    // "atlas" is the first one's short name: shown, with the other pointed out.
+    expect(run("company", "Atlas").json).toMatchObject({ slug: "atlas", sameNameAs: ["atlas-2"] });
+    expect(run("company", "atlas-2").json).toMatchObject({ slug: "atlas-2", boards: [{ source: "greenhouse", board: "atlashq", fetch: "ojs jobs fetch greenhouse atlashq" }] });
+
+    expect(run("company", "Umbrella").json.error).toMatch(/no company called "Umbrella"/);
+    expect(run("company").json.error).toMatch(/usage: ojs company/);
+  });
+});

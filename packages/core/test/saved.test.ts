@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { allCompanies, companySighting, type Job, minimalJob, openStore, roleTitleKey, saveJobs, searchRoles, type SaveOptions } from "../src/index.ts";
+import { allCompanies, companyHiring, companyJobs, companySighting, type Job, minimalJob, openStore, roleTitleKey, saveJobs, searchRoles, type SaveOptions } from "../src/index.ts";
 
 // Made-up companies and ads.
 const T1 = "2026-11-01T10:00:00.000Z";
@@ -101,5 +101,22 @@ describe("a search's saved roles", () => {
     expect(searchRoles(store, ME.person, ME.search, { since: T2 }).map((r) => r.jobs[0]!.title)).toEqual(["Principal Engineer"]);
     expect(searchRoles(store, ME.person, ME.search, { source: "greenhouse" }).map((r) => r.jobs[0]!.title)).toEqual(["Staff Engineer"]);
     expect(searchRoles(store, "alex", ME.search)).toEqual([]);
+  });
+});
+
+describe("what a company is hiring for", () => {
+  test("open and closed jobs, where they're listed, open first", () => {
+    const store = openStore(":memory:");
+    const whole = { source: "greenhouse", board: "acme" };
+    saveJobs(store, [gh(1, "Staff Engineer"), gh(2, "Staff Engineer", { locations: ["Berlin"] }), gh(3, "Data Engineer")], opts(T1, { wholeBoard: whole }));
+    saveJobs(store, [gh(4, "Staff Engineer", { id: "reed:gb:4", source: "reed", board: "gb", company: "Acme Ltd" })], opts(T2));
+    saveJobs(store, [gh(1, "Staff Engineer")], opts(T3, { wholeBoard: whole }));
+    const acme = allCompanies(store)[0]!;
+    expect(companyHiring(store).get(acme.id)).toEqual({ companyId: acme.id, openJobs: 1, closedJobs: 1, sources: ["greenhouse", "reed"] });
+    const open = companyJobs(store, acme.id);
+    expect(open.map((j) => [j.title, j.ads.map((a) => a.source)])).toEqual([["Staff Engineer", ["greenhouse", "greenhouse", "reed"]]]);
+    const all = companyJobs(store, acme.id, { closed: true });
+    expect(all.map((j) => [j.title, j.closedAt ?? null])).toEqual([["Staff Engineer", null], ["Data Engineer", T3]]);
+    expect(companyHiring(store, [999]).size).toBe(0);
   });
 });

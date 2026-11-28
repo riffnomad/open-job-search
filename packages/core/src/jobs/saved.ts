@@ -175,3 +175,74 @@ export function searchRoles(store: Store, person: string, search: string, o: Lis
   }
   return [...out.values()];
 }
+
+/** How much a company is hiring, from what's been saved. */
+export interface CompanyHiring {
+  companyId: number;
+  /** Jobs (roles) with at least one open ad. */
+  openJobs: number;
+  /** Jobs whose ads have all closed. */
+  closedJobs: number;
+  /** Where its open ads are: "greenhouse", "reed"… */
+  sources: string[];
+}
+
+/** For every company with saved jobs (or the ones asked for), how many are open and where. */
+export function companyHiring(store: Store, companyIds?: number[]): Map<number, CompanyHiring> {
+  const rows = store.db
+    .prepare(
+      `SELECT r.company_id, r.id AS role_id, a.source, a.closed_at
+         FROM roles r JOIN ads a ON a.role_id = r.id
+        WHERE r.merged_into IS NULL`,
+    )
+    .all() as { company_id: number; role_id: number; source: string; closed_at: string | null }[];
+  const want = companyIds ? new Set(companyIds) : undefined;
+  const byCompany = new Map<number, { open: Set<number>; all: Set<number>; sources: Set<string> }>();
+  for (const r of rows) {
+    if (want && !want.has(r.company_id)) continue;
+    const c = byCompany.get(r.company_id) ?? { open: new Set<number>(), all: new Set<number>(), sources: new Set<string>() };
+    c.all.add(r.role_id);
+    if (!r.closed_at) {
+      c.open.add(r.role_id);
+      c.sources.add(r.source);
+    }
+    byCompany.set(r.company_id, c);
+  }
+  const out = new Map<number, CompanyHiring>();
+  for (const [id, c] of byCompany) out.set(id, { companyId: id, openJobs: c.open.size, closedJobs: c.all.size - c.open.size, sources: [...c.sources].sort() });
+  return out;
+}
+
+/** One of a company's jobs, as saved. */
+export interface CompanyJob {
+  roleId: number;
+  title: string;
+  firstSeen: string;
+  lastSeen: string;
+  /** Set when every ad has closed: the latest closing date. */
+  closedAt?: string;
+  ads: { source: string; url: string; locations: string[]; closedAt?: string }[];
+}
+
+/** A company's saved jobs, open first, newest first. */
+export function companyJobs(store: Store, companyId: number, o: { closed?: boolean } = {}): CompanyJob[] {
+  const rows = store.db
+    .prepare(
+      `SELECT r.id, r.title, r.first_seen, r.last_seen, a.source, a.url, a.data, a.closed_at
+         FROM roles r JOIN ads a ON a.role_id = r.id
+        WHERE r.company_id = ? AND r.merged_into IS NULL
+        ORDER BY r.first_seen DESC, r.id, a.first_seen`,
+    )
+    .all(companyId) as { id: number; title: string; first_seen: string; last_seen: string; source: string; url: string; data: string; closed_at: string | null }[];
+  const jobs = new Map<number, CompanyJob>();
+  for (const r of rows) {
+    const j = jobs.get(r.id) ?? { roleId: r.id, title: r.title, firstSeen: r.first_seen, lastSeen: r.last_seen, ads: [] };
+    j.ads.push({ source: r.source, url: r.url, locations: (JSON.parse(r.data) as Job).locations, ...(r.closed_at ? { closedAt: r.closed_at } : {}) });
+    jobs.set(r.id, j);
+  }
+  const list = [...jobs.values()].map((j) => {
+    const closed = j.ads.every((a) => a.closedAt);
+    return closed ? { ...j, closedAt: j.ads.map((a) => a.closedAt!).sort().at(-1)! } : j;
+  });
+  return list.filter((j) => o.closed || !j.closedAt).sort((a, b) => Number(!!a.closedAt) - Number(!!b.closedAt));
+}
