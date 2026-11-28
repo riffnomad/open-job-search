@@ -1,6 +1,6 @@
 /**
  * The job store: one SQLite file, `data/jobs.db`, shared by everyone in the
- * workspace. It holds public facts (companies, and later their jobs) and,
+ * workspace. It holds public facts (companies and their jobs) and,
  * keyed by person and search, what each search made of them. Profiles,
  * preferences and search.yaml stay readable files; this is the part that
  * grows with every fetch and that a background worker and the web app will
@@ -48,6 +48,37 @@ const MIGRATIONS: string[] = [
      PRIMARY KEY (kind, value)
    );
    CREATE INDEX company_keys_company ON company_keys(company_id);`,
+  // 2: roles (a company's job with one title), their ads at each source, and the roles each search has seen.
+  `CREATE TABLE roles (
+     id INTEGER PRIMARY KEY,
+     company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+     title TEXT NOT NULL,
+     title_key TEXT NOT NULL,
+     first_seen TEXT NOT NULL,
+     last_seen TEXT NOT NULL,
+     UNIQUE (company_id, title_key)
+   );
+   CREATE TABLE ads (
+     id TEXT PRIMARY KEY,
+     role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+     source TEXT NOT NULL,
+     board TEXT NOT NULL,
+     url TEXT NOT NULL,
+     data TEXT NOT NULL,
+     first_seen TEXT NOT NULL,
+     last_seen TEXT NOT NULL,
+     closed_at TEXT
+   );
+   CREATE INDEX ads_role ON ads(role_id);
+   CREATE INDEX ads_board ON ads(source, board);
+   CREATE TABLE search_roles (
+     person TEXT NOT NULL,
+     search TEXT NOT NULL,
+     role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+     first_seen TEXT NOT NULL,
+     PRIMARY KEY (person, search, role_id)
+   );
+   CREATE INDEX search_roles_seen ON search_roles(person, search, first_seen);`,
 ];
 
 export const STORE_VERSION = MIGRATIONS.length;

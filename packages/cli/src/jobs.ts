@@ -34,6 +34,12 @@ import {
   titlesEmpty,
   titlesFor,
   type Titles,
+  companySighting,
+  openStore,
+  saveJobs,
+  type SaveResult,
+  searchRoles,
+  storePath,
 } from "@ojs/core";
 
 type Out = (human: string, data: unknown) => void;
@@ -57,6 +63,11 @@ export const JOBS_HELP = `Jobs (fetching job ads from the sources):
                                   Jobs your AI found itself, from a source ojs can't reach (indeed: through
                                   Indeed's connector in Claude), judged and shown like any other.
                                   A YAML or JSON list of {title, company, url, location, pay, postedAt}
+  jobs list                       The jobs this search has found before, newest to it first, judged as above.
+                                  --since <date|7d|24h> only those first found since, --source <id> from one
+                                  source, --closed also jobs whose ads have all closed
+                                  fetch, search and from save what they find (data/jobs.db) and mark jobs the
+                                  search hasn't seen before as new; --no-save just looks
   jobs on <job board>             Switch on a job board that's off by default because using it goes against
                                   the site's terms (linkedin). Shows why first; --yes switches it on
   jobs off <job board>            Switch it off again
@@ -78,6 +89,10 @@ interface Flags {
   by?: string;
   yes?: boolean;
   file?: string;
+  "no-save"?: boolean;
+  since?: string;
+  closed?: boolean;
+  source?: string;
 }
 
 type Tag = TitleCall["verdict"] | "unjudged";
@@ -141,7 +156,18 @@ async function searchTitles(): Promise<SearchTitles> {
   return { person, search, titles: v.titles };
 }
 
-type Shown = JobGroup & { tag?: Tag; match?: TitleCall };
+/** The person and search we're working on, whether or not it has titles yet. */
+function activeWho(): { person: string; search: string } | undefined {
+  try {
+    const person = activePerson();
+    const search = activeSearch(undefined, person);
+    return search ? { person, search } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+type Shown = JobGroup & { tag?: Tag; match?: TitleCall; new?: boolean; firstSeen?: string };
 
 function groupLines(g: Shown, full = false, company = false, label = ""): string[] {
   const m = g.match;
@@ -151,7 +177,7 @@ function groupLines(g: Shown, full = false, company = false, label = ""): string
   const why = m?.why && m.by !== "rule" && g.tag !== "different" ? m.why : "";
   const places = g.locations.length > 3 ? `${g.locations.slice(0, 3).join("; ")} and ${g.locations.length - 3} more` : g.locations.join("; ");
   const pay = payLine(g.pay);
-  const facts = [company ? g.company : "", places || "no location given", pay, g.postedAt ? `posted ${g.postedAt.slice(0, 10)}` : "", ...(g.jobs[0]!.signals ?? []), label ? `via ${label}` : ""].filter(Boolean);
+  const facts = [g.new ? "new" : "", company ? g.company : "", places || "no location given", pay, g.postedAt ? `posted ${g.postedAt.slice(0, 10)}` : "", g.firstSeen ? `found ${g.firstSeen.slice(0, 10)}` : "", ...(g.jobs[0]!.signals ?? []), label ? `via ${label}` : ""].filter(Boolean);
   const ads = g.jobs.length > 1 ? `  (and ${g.jobs.length - 1} more ad${g.jobs.length > 2 ? "s" : ""} for other places)` : "";
   const pad = "".padEnd(12);
   const text = full ? (g.jobs[0]!.description ?? "(the ad has no text in this source)").split("\n").map((l) => (l ? `${pad}  ${l}` : "")) : [];
@@ -187,6 +213,8 @@ async function fetchCommand(args: string[], f: Flags, out: Out): Promise<void> {
       notes: result.totalAds ? [`Only the newest ${ads.toLocaleString("en-GB")} of ${result.totalAds.toLocaleString("en-GB")} ads were read: ${source.name} lists too many to read them all.`] : [],
       empty: "No jobs like theirs on this board.",
       data: { source: result.source, board: result.board, company: result.company, ...(result.totalAds ? { totalAds: result.totalAds } : {}) },
+      // Read to the end, it's the whole board: ads missing from it have closed.
+      save: result.totalAds ? {} : { wholeBoard: { source: result.source, board: result.board } },
     },
     limit,
     f,
@@ -219,13 +247,39 @@ interface Read {
   manyCompanies?: boolean;
   /** Fields that lead the JSON output. */
   data: Record<string, unknown>;
+  /** Save these jobs (unless --no-save). Left out for jobs read back from the store. */
+  save?: { wholeBoard?: { source: string; board: string }; minimal?: boolean };
+  /** When the search first saw each job, by job id (jobs read back from the store). */
+  firstSeen?: Map<string, string>;
 }
 
 /** Groups, judges and shows jobs, the same for a company's board and a job board's search. */
 async function showJobs(r: Read, limit: number | undefined, f: Flags, out: Out): Promise<void> {
   const st = await searchTitles();
   const has = "titles" in st;
-  const grouped = groupJobs(r.jobs);
+  const who = activeWho();
+  let saved: SaveResult | undefined;
+  if (r.save && !f["no-save"]) {
+    const store = openStore(storePath());
+    try {
+      saved = saveJobs(store, r.jobs, {
+        seenAt: r.fetchedAt,
+        sighting: (j) => companySighting(j, r.fetchedAt),
+        ...(r.save.minimal ? { minimal: () => true } : {}),
+        ...(r.save.wholeBoard ? { wholeBoard: r.save.wholeBoard } : {}),
+        ...(who ? { search: who } : {}),
+      });
+    } finally {
+      store.close();
+    }
+  }
+  const grouped = groupJobs(r.jobs).map((g): Shown => {
+    const extra: { new?: boolean; firstSeen?: string } = {};
+    if (saved && who) extra.new = g.jobs.some((j) => saved.byJob.get(j.id)?.newToSearch);
+    const first = r.firstSeen && g.jobs.map((j) => r.firstSeen!.get(j.id)).filter((x): x is string => !!x).sort()[0];
+    if (first) extra.firstSeen = first;
+    return { ...g, ...extra };
+  });
   let judging: { stored: number; rule: number; judged: number; unjudged: string[]; by?: string } | undefined;
   let calls = new Map<string, TitleCall>();
   if (has) {
@@ -240,7 +294,7 @@ async function showJobs(r: Read, limit: number | undefined, f: Flags, out: Out):
     } else judging = { ...j.counts, unjudged: j.unjudged };
     calls = j.calls;
   }
-  const groups: Shown[] = grouped.map((g) => {
+  const groups: Shown[] = grouped.map((g): Shown => {
     if (!has) return g;
     const m = calls.get(g.title);
     return { ...g, tag: m ? m.verdict : "unjudged", ...(m ? { match: m } : {}) };
@@ -273,7 +327,13 @@ async function showJobs(r: Read, limit: number | undefined, f: Flags, out: Out):
   const hidden = groups.length - shown.length;
   if (hidden > 0) human.push(has && !f.all ? `${hidden} more that are different jobs or ruled out: --all shows them.` : `${hidden} more: --all shows every job, or --limit <n>.`);
   if (r.credit) human.push(r.credit);
-  human.push(`\nFetched ${r.fetchedAt}. Nothing is saved yet.`);
+  if (saved) {
+    const c = saved.counts;
+    const newJobs = groups.filter((g) => g.new).length;
+    const parts = [`${c.newAds} new ad${c.newAds === 1 ? "" : "s"}`, `${c.ads - c.newAds} seen before`, c.reopened && `${c.reopened} back after closing`, c.closed && `${c.closed} closed (no longer on the board)`, c.newCompanies && `${c.newCompanies} compan${c.newCompanies === 1 ? "y" : "ies"} met for the first time`].filter(Boolean);
+    human.push(`\nFetched ${r.fetchedAt}. Saved: ${parts.join(", ")}.${who ? ` ${newJobs} job${newJobs === 1 ? "" : "s"} new to ${who.person}'s "${who.search}" search.` : ""}`);
+  } else if (r.save) human.push(`\nFetched ${r.fetchedAt}. Not saved (--no-save).`);
+  else human.push(`\nRead from the store, ${r.fetchedAt}.`);
 
   out(human.join("\n").trimEnd(), {
     ...r.data,
@@ -285,6 +345,7 @@ async function showJobs(r: Read, limit: number | undefined, f: Flags, out: Out):
     ...(has ? {} : { notMatchedBecause: (st as { why: string }).why }),
     ...(counts ? { counts, levels } : {}),
     ...(judging ? { titles: { remembered: judging.stored, certain: judging.rule, judgedNow: judging.judged, unjudged: judging.unjudged } } : {}),
+    ...(r.save ? { saved: saved ? { newAds: saved.counts.newAds, seenBefore: saved.counts.ads - saved.counts.newAds, reopened: saved.counts.reopened, closed: saved.counts.closed, newCompanies: saved.counts.newCompanies, ...(who ? { newToSearch: groups.filter((g) => g.new).length, search: who } : {}) } : false } : {}),
     shown: shown.length,
     jobs: shown.map((g) => (f.full ? g : { ...g, jobs: g.jobs.map(({ description, ...rest }) => rest) })),
   });
@@ -356,6 +417,7 @@ async function searchCommand(args: string[], f: Flags, out: Out): Promise<void> 
       ...(source.credit ? { credit: source.credit } : {}),
       ...(source.creditEach ? { creditEach: source.creditEach } : {}),
       data: { source: source.id, queries: results.map((r) => ({ ...r.query, read: r.jobs.length, ...(r.totalAds ? { totalAds: r.totalAds } : {}) })) },
+      save: source.keep === "minimal" ? { minimal: true } : {},
     },
     limit,
     f,
@@ -383,6 +445,50 @@ async function fromCommand(args: string[], f: Flags, out: Out): Promise<void> {
       manyCompanies: true,
       ...(source.credit ? { credit: source.credit } : {}),
       data: { source: source.id, handedOver: true, ...(skipped.length ? { skipped } : {}) },
+      save: {},
+    },
+    parseLimit(f),
+    f,
+    out,
+  );
+}
+
+/** "7d", "24h", or a date: the moment it means, as ISO 8601. */
+export function parseSince(s: string, now = new Date()): string {
+  const m = /^(\d+)\s*([dhw])$/i.exec(s.trim());
+  if (m) {
+    const hours = Number(m[1]) * ({ h: 1, d: 24, w: 168 } as Record<string, number>)[m[2]!.toLowerCase()]!;
+    return new Date(now.getTime() - hours * 3600_000).toISOString();
+  }
+  const t = Date.parse(s.trim());
+  if (Number.isNaN(t)) throw new SourceError(`--since takes a date (2026-11-20) or a span back from now (7d, 24h, 2w), not "${s}"`);
+  return new Date(t).toISOString();
+}
+
+async function listCommand(f: Flags, out: Out): Promise<void> {
+  const who = activeWho();
+  if (!who) throw new SourceError("which search? Saved jobs belong to a search: `ojs search use <name>`, or --search");
+  const since = f.since ? parseSince(f.since) : undefined;
+  const store = openStore(storePath());
+  let roles;
+  try {
+    roles = searchRoles(store, who.person, who.search, { ...(since ? { since } : {}), ...(f.source ? { source: f.source.toLowerCase() } : {}), ...(f.closed ? { closed: true } : {}) });
+  } finally {
+    store.close();
+  }
+  const firstSeen = new Map<string, string>();
+  for (const r of roles) for (const j of r.jobs) firstSeen.set(j.id, r.firstSeen);
+  return showJobs(
+    {
+      heading: `${who.person}'s "${who.search}" search, saved jobs${since ? ` first found since ${since.slice(0, 16).replace("T", " ")}` : ""}${f.source ? ` from ${f.source}` : ""}`,
+      jobs: roles.flatMap((r) => r.jobs),
+      ms: 0,
+      fetchedAt: new Date().toISOString(),
+      notes: roles.length ? [] : ["Nothing saved for this search yet: jobs fetch, jobs search and jobs from save what they find."],
+      empty: "None of the saved jobs are like theirs.",
+      manyCompanies: true,
+      firstSeen,
+      data: { list: true, search: who, ...(since ? { since } : {}), ...(f.source ? { source: f.source } : {}), ...(f.closed ? { closed: true } : {}) },
     },
     parseLimit(f),
     f,
@@ -427,6 +533,8 @@ export async function jobsCommand(rest: string[], f: Flags, out: Out): Promise<v
       return searchCommand(args, f, out);
     case "judge":
       return judgeCommand(f, out);
+    case "list":
+      return listCommand(f, out);
     case "from":
       return fromCommand(args, f, out);
     case "on":
