@@ -34,7 +34,7 @@ describe("saving jobs", () => {
   test("ads are saved once; the same job in two places is one role; the company gets a profile", () => {
     const store = openStore(":memory:");
     const r = saveJobs(store, [gh(1, "Staff Engineer"), gh(2, "Staff Engineer", { locations: ["Berlin"] }), gh(3, "Data Engineer"), gh(1, "Staff Engineer")], opts(T1));
-    expect(r.counts).toEqual({ ads: 3, newAds: 3, reopened: 0, closed: 0, newCompanies: 1, newRoles: 2, newToSearch: 0 });
+    expect(r.counts).toEqual({ ads: 3, newAds: 3, reopened: 0, closed: 0, newCompanies: 1, newRoles: 2, newToSearch: 0, maybeSame: 0 });
     expect(r.byJob.get("greenhouse:acme:1")!.roleId).toBe(r.byJob.get("greenhouse:acme:2")!.roleId);
     expect(allCompanies(store).map((c) => [c.name, c.keys])).toEqual([["Acme", [{ kind: "greenhouse", value: "acme" }]]]);
 

@@ -40,6 +40,12 @@ import {
   type SaveResult,
   searchRoles,
   storePath,
+  alsoOnFor,
+  type AlsoOn,
+  maybeSameFor,
+  type MaybeSame,
+  settlePair,
+  type Store,
 } from "@ojs/core";
 
 type Out = (human: string, data: unknown) => void;
@@ -68,6 +74,10 @@ export const JOBS_HELP = `Jobs (fetching job ads from the sources):
                                   source, --closed also jobs whose ads have all closed
                                   fetch, search and from save what they find (data/jobs.db) and mark jobs the
                                   search hasn't seen before as new; --no-save just looks
+  jobs same <id> <id>             Two jobs (roleId) are one, seen at different sources: merged, every ad kept
+  jobs different <id> <id>        They're different jobs: never asked about again. Both take --why "…",
+                                  and --by person for the person's own call. Jobs that may be the same come
+                                  with maybeSame; ones listed elsewhere too with alsoOn
   jobs on <job board>             Switch on a job board that's off by default because using it goes against
                                   the site's terms (linkedin). Shows why first; --yes switches it on
   jobs off <job board>            Switch it off again
@@ -77,6 +87,7 @@ export const JOBS_HELP = `Jobs (fetching job ads from the sources):
 `;
 
 interface Flags {
+  why?: string[];
   all?: boolean;
   where?: string;
   country?: string;
@@ -167,7 +178,7 @@ function activeWho(): { person: string; search: string } | undefined {
   }
 }
 
-type Shown = JobGroup & { tag?: Tag; match?: TitleCall; new?: boolean; firstSeen?: string };
+type Shown = JobGroup & { tag?: Tag; match?: TitleCall; new?: boolean; firstSeen?: string; roleId?: number; alsoOn?: AlsoOn[]; maybeSame?: MaybeSame[] };
 
 function groupLines(g: Shown, full = false, company = false, label = ""): string[] {
   const m = g.match;
@@ -181,7 +192,18 @@ function groupLines(g: Shown, full = false, company = false, label = ""): string
   const ads = g.jobs.length > 1 ? `  (and ${g.jobs.length - 1} more ad${g.jobs.length > 2 ? "s" : ""} for other places)` : "";
   const pad = "".padEnd(12);
   const text = full ? (g.jobs[0]!.description ?? "(the ad has no text in this source)").split("\n").map((l) => (l ? `${pad}  ${l}` : "")) : [];
-  return [`${tag.padEnd(12)}${g.title}${extra}`, ...(why ? [`${pad}${why}${m?.by === "person" ? " (you said)" : ""}`] : []), `${pad}${facts.join(" · ")}`, `${pad}${g.jobs[0]!.url}${ads}`, ...(text.length ? ["", ...text] : [])];
+  const sourcesHere = new Set(g.jobs.map((j) => j.source));
+  const also = [...new Set((g.alsoOn ?? []).map((a) => a.source).filter((x) => !sourcesHere.has(x)))];
+  const maybe = (g.maybeSame ?? []).map((x) => `${pad}May be the same job as "${x.title}" (${x.sources.join(", ") || "closed"}): ojs jobs same ${g.roleId} ${x.roleId}, or ojs jobs different ${g.roleId} ${x.roleId}`);
+  return [
+    `${tag.padEnd(12)}${g.title}${extra}`,
+    ...(why ? [`${pad}${why}${m?.by === "person" ? " (you said)" : ""}`] : []),
+    `${pad}${facts.join(" · ")}`,
+    `${pad}${g.jobs[0]!.url}${ads}`,
+    ...(also.length ? [`${pad}Also on ${also.join(", ")}`] : []),
+    ...maybe,
+    ...(text.length ? ["", ...text] : []),
+  ];
 }
 
 async function fetchCommand(args: string[], f: Flags, out: Out): Promise<void> {
@@ -251,7 +273,12 @@ interface Read {
   save?: { wholeBoard?: { source: string; board: string }; minimal?: boolean };
   /** When the search first saw each job, by job id (jobs read back from the store). */
   firstSeen?: Map<string, string>;
+  /** Each job's role, by job id (jobs read back from the store): ads of one role are shown as one job. */
+  roleOf?: Map<string, number>;
 }
+
+/** Ads on the company's own board give a job its link before job boards' copies. */
+const ownBoardFirst = (j: Job) => (BOARD_SOURCES[j.source] ? 0 : 1);
 
 /** Groups, judges and shows jobs, the same for a company's board and a job board's search. */
 async function showJobs(r: Read, limit: number | undefined, f: Flags, out: Out): Promise<void> {
@@ -259,27 +286,41 @@ async function showJobs(r: Read, limit: number | undefined, f: Flags, out: Out):
   const has = "titles" in st;
   const who = activeWho();
   let saved: SaveResult | undefined;
-  if (r.save && !f["no-save"]) {
-    const store = openStore(storePath());
-    try {
-      saved = saveJobs(store, r.jobs, {
+  const saving = !!r.save && !f["no-save"];
+  let store: Store | undefined;
+  let grouped: Shown[];
+  try {
+    if (saving || r.roleOf) store = openStore(storePath());
+    if (saving)
+      saved = saveJobs(store!, r.jobs, {
         seenAt: r.fetchedAt,
         sighting: (j) => companySighting(j, r.fetchedAt),
-        ...(r.save.minimal ? { minimal: () => true } : {}),
-        ...(r.save.wholeBoard ? { wholeBoard: r.save.wholeBoard } : {}),
+        ...(r.save!.minimal ? { minimal: () => true } : {}),
+        ...(r.save!.wholeBoard ? { wholeBoard: r.save!.wholeBoard } : {}),
         ...(who ? { search: who } : {}),
       });
-    } finally {
-      store.close();
-    }
+    const roleOf = r.roleOf ?? new Map([...(saved?.byJob ?? new Map())].map(([id, s]) => [id, s.roleId] as const));
+    const base = r.roleOf ? groupJobs(r.jobs, { key: (j) => String(r.roleOf!.get(j.id)), rank: ownBoardFirst }) : groupJobs(r.jobs);
+    const roleIds = base.map((g) => roleOf.get(g.jobs[0]!.id)).filter((x): x is number => x !== undefined);
+    const here = new Set(r.jobs.map((j) => j.id));
+    const also = store ? alsoOnFor(store, roleIds, here) : new Map<number, AlsoOn[]>();
+    const maybe = store ? maybeSameFor(store, roleIds) : new Map<number, MaybeSame[]>();
+    grouped = base.map((g): Shown => {
+      const extra: Partial<Shown> = {};
+      const roleId = roleOf.get(g.jobs[0]!.id);
+      if (roleId !== undefined) {
+        extra.roleId = roleId;
+        if (also.get(roleId)) extra.alsoOn = also.get(roleId)!;
+        if (maybe.get(roleId)) extra.maybeSame = maybe.get(roleId)!;
+      }
+      if (saved && who) { const s = saved; extra.new = g.jobs.some((j) => s.byJob.get(j.id)?.newToSearch); }
+      const first = r.firstSeen && g.jobs.map((j) => r.firstSeen!.get(j.id)).filter((x): x is string => !!x).sort()[0];
+      if (first) extra.firstSeen = first;
+      return { ...g, ...extra };
+    });
+  } finally {
+    store?.close();
   }
-  const grouped = groupJobs(r.jobs).map((g): Shown => {
-    const extra: { new?: boolean; firstSeen?: string } = {};
-    if (saved && who) extra.new = g.jobs.some((j) => saved.byJob.get(j.id)?.newToSearch);
-    const first = r.firstSeen && g.jobs.map((j) => r.firstSeen!.get(j.id)).filter((x): x is string => !!x).sort()[0];
-    if (first) extra.firstSeen = first;
-    return { ...g, ...extra };
-  });
   let judging: { stored: number; rule: number; judged: number; unjudged: string[]; by?: string } | undefined;
   let calls = new Map<string, TitleCall>();
   if (has) {
@@ -326,6 +367,8 @@ async function showJobs(r: Read, limit: number | undefined, f: Flags, out: Out):
   else if (has) human.push("", r.empty);
   const hidden = groups.length - shown.length;
   if (hidden > 0) human.push(has && !f.all ? `${hidden} more that are different jobs or ruled out: --all shows them.` : `${hidden} more: --all shows every job, or --limit <n>.`);
+  const unsettled = shown.filter((g) => g.maybeSame?.length).length;
+  if (unsettled) human.push(`${unsettled} job${unsettled === 1 ? "" : "s"} may be the same as one seen at another source: look at both and settle each with ojs jobs same|different <id> <id> (asked once).`);
   if (r.credit) human.push(r.credit);
   if (saved) {
     const c = saved.counts;
@@ -346,6 +389,7 @@ async function showJobs(r: Read, limit: number | undefined, f: Flags, out: Out):
     ...(counts ? { counts, levels } : {}),
     ...(judging ? { titles: { remembered: judging.stored, certain: judging.rule, judgedNow: judging.judged, unjudged: judging.unjudged } } : {}),
     ...(r.save ? { saved: saved ? { newAds: saved.counts.newAds, seenBefore: saved.counts.ads - saved.counts.newAds, reopened: saved.counts.reopened, closed: saved.counts.closed, newCompanies: saved.counts.newCompanies, ...(who ? { newToSearch: groups.filter((g) => g.new).length, search: who } : {}) } : false } : {}),
+    ...(unsettled ? { maybeSame: unsettled } : {}),
     shown: shown.length,
     jobs: shown.map((g) => (f.full ? g : { ...g, jobs: g.jobs.map(({ description, ...rest }) => rest) })),
   });
@@ -477,7 +521,12 @@ async function listCommand(f: Flags, out: Out): Promise<void> {
     store.close();
   }
   const firstSeen = new Map<string, string>();
-  for (const r of roles) for (const j of r.jobs) firstSeen.set(j.id, r.firstSeen);
+  const roleOf = new Map<string, number>();
+  for (const r of roles)
+    for (const j of r.jobs) {
+      firstSeen.set(j.id, r.firstSeen);
+      roleOf.set(j.id, r.roleId);
+    }
   return showJobs(
     {
       heading: `${who.person}'s "${who.search}" search, saved jobs${since ? ` first found since ${since.slice(0, 16).replace("T", " ")}` : ""}${f.source ? ` from ${f.source}` : ""}`,
@@ -488,12 +537,36 @@ async function listCommand(f: Flags, out: Out): Promise<void> {
       empty: "None of the saved jobs are like theirs.",
       manyCompanies: true,
       firstSeen,
+      roleOf,
       data: { list: true, search: who, ...(since ? { since } : {}), ...(f.source ? { source: f.source } : {}), ...(f.closed ? { closed: true } : {}) },
     },
     parseLimit(f),
     f,
     out,
   );
+}
+
+async function settleCommand(verdict: "same" | "different", args: string[], f: Flags, out: Out): Promise<void> {
+  const ids = args.map((a) => Number.parseInt(a, 10));
+  if (ids.length !== 2 || ids.some((n) => !(n > 0))) throw new SourceError(`usage: ojs jobs ${verdict} <id> <id> [--why "…"] [--by person]: the two jobs' roleId, from maybeSame`);
+  const by = f.by ?? "ai";
+  if (by !== "ai" && by !== "person") throw new SourceError("--by takes ai or person");
+  const store = openStore(storePath());
+  try {
+    const r = (() => {
+      try {
+        return settlePair(store, ids[0]!, ids[1]!, verdict, by, f.why?.join(" ").trim() || undefined, new Date().toISOString());
+      } catch (e) {
+        throw new SourceError((e as Error).message);
+      }
+    })();
+    out(
+      verdict === "same" ? `Saved: ${ids[0]} and ${ids[1]} are one job (now ${r.merged}), with every ad kept.` : `Saved: ${ids[0]} and ${ids[1]} are different jobs. They won't be asked about again.`,
+      { roles: ids, verdict, by, ...(r.merged ? { merged: r.merged } : {}) },
+    );
+  } finally {
+    store.close();
+  }
 }
 
 async function judgeCommand(f: Flags, out: Out): Promise<void> {
@@ -535,6 +608,9 @@ export async function jobsCommand(rest: string[], f: Flags, out: Out): Promise<v
       return judgeCommand(f, out);
     case "list":
       return listCommand(f, out);
+    case "same":
+    case "different":
+      return settleCommand(sub, args, f, out);
     case "from":
       return fromCommand(args, f, out);
     case "on":

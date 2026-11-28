@@ -79,6 +79,19 @@ const MIGRATIONS: string[] = [
      PRIMARY KEY (person, search, role_id)
    );
    CREATE INDEX search_roles_seen ON search_roles(person, search, first_seen);`,
+  // 3: roles merged into another (the same job on several sources), and pairs of roles that may be one job.
+  `ALTER TABLE roles ADD COLUMN merged_into INTEGER REFERENCES roles(id);
+   CREATE TABLE role_pairs (
+     a INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+     b INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+     found_at TEXT NOT NULL,
+     verdict TEXT CHECK (verdict IN ('same', 'different')),
+     by TEXT,
+     why TEXT,
+     decided_at TEXT,
+     PRIMARY KEY (a, b),
+     CHECK (a < b)
+   );`,
 ];
 
 export const STORE_VERSION = MIGRATIONS.length;

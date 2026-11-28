@@ -5,7 +5,7 @@
  * - An **ad** is one job ad at one source (its `Job.id`), kept with when it
  *   was first and last seen, and when it closed.
  * - A **role** is a company's job with one title, holding every ad for it:
- *   one per place, and (step 4 of the plan) one per source.
+ *   one per place and one per source (same.ts says when titles are one).
  * - Each search remembers which roles it has seen and since when, so "new"
  *   means new to that search, even if someone else's search met it first.
  *
@@ -13,18 +13,8 @@
  */
 import type { Job } from "./job.ts";
 import { type CompanySighting, recordCompany } from "./companies.ts";
+import { findNearMisses, roleTitleKey, rootRole } from "./same.ts";
 import type { Store } from "./store.ts";
-
-/** A title tidied for telling roles apart: case, accents, punctuation and spacing don't count. */
-export function roleTitleKey(title: string): string {
-  return title
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/&/g, " and ")
-    .replace(/[^a-z0-9+#]+/g, " ")
-    .trim();
-}
 
 /**
  * Only what telling jobs apart and "seen before" need: for sources whose
@@ -85,12 +75,14 @@ export interface SaveResult {
     newRoles: number;
     /** Roles this search hadn't seen (only with a search). */
     newToSearch: number;
+    /** New pairs of roles that may be one job, for the agent to settle. */
+    maybeSame: number;
   };
 }
 
 export function saveJobs(store: Store, jobs: Job[], o: SaveOptions): SaveResult {
   const db = store.db;
-  const counts: SaveResult["counts"] = { ads: 0, newAds: 0, reopened: 0, closed: 0, newCompanies: 0, newRoles: 0, newToSearch: 0 };
+  const counts: SaveResult["counts"] = { ads: 0, newAds: 0, reopened: 0, closed: 0, newCompanies: 0, newRoles: 0, newToSearch: 0, maybeSame: 0 };
   const byJob = new Map<string, SavedJob>();
   return store.tx(() => {
     for (const job of jobs) {
@@ -99,12 +91,19 @@ export function saveJobs(store: Store, jobs: Job[], o: SaveOptions): SaveResult 
       const { company, created } = recordCompany(store, o.sighting(job));
       if (created) counts.newCompanies++;
 
-      const key = roleTitleKey(job.title) || job.title.trim().toLowerCase();
-      let role = db.prepare("SELECT id FROM roles WHERE company_id = ? AND title_key = ?").get(company.id, key) as { id: number } | undefined;
-      if (!role) {
+      const key = roleTitleKey(job.title, job.locations) || job.title.trim().toLowerCase();
+      const found = db.prepare("SELECT id FROM roles WHERE company_id = ? AND title_key = ?").get(company.id, key) as { id: number } | undefined;
+      let role: { id: number };
+      let createdRole = false;
+      if (!found) {
         role = db.prepare("INSERT INTO roles (company_id, title, title_key, first_seen, last_seen) VALUES (?, ?, ?, ?, ?) RETURNING id").get(company.id, job.title.trim(), key, o.seenAt, o.seenAt) as { id: number };
         counts.newRoles++;
-      } else db.prepare("UPDATE roles SET last_seen = max(last_seen, ?), first_seen = min(first_seen, ?) WHERE id = ?").run(o.seenAt, o.seenAt, role.id);
+        createdRole = true;
+      } else {
+        // A title merged into another role (the agent said they're one job) lands there.
+        role = { id: rootRole(store, found.id) };
+        db.prepare("UPDATE roles SET last_seen = max(last_seen, ?), first_seen = min(first_seen, ?) WHERE id = ?").run(o.seenAt, o.seenAt, role.id);
+      }
 
       const before = db.prepare("SELECT closed_at FROM ads WHERE id = ?").get(job.id) as { closed_at: string | null } | undefined;
       const data = JSON.stringify(kept);
@@ -116,6 +115,7 @@ export function saveJobs(store: Store, jobs: Job[], o: SaveOptions): SaveResult 
         db.prepare("UPDATE ads SET role_id = ?, url = ?, data = ?, last_seen = max(last_seen, ?), closed_at = NULL WHERE id = ?").run(role.id, job.url, data, o.seenAt, job.id);
       }
       counts.ads++;
+      if (createdRole) counts.maybeSame += findNearMisses(store, role.id, company.id, key, job.source, job.board, o.seenAt);
 
       let newToSearch = false;
       if (o.search) {
