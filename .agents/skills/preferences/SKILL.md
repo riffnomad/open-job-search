@@ -76,7 +76,7 @@ Real preferences have conditions. From what they've said, ask about the ones tha
 
 ## 7. What matters most
 
-Ask them to put what matters in order, most important first. Offer the usual ones if they're stuck: **pay, flexibility, growth, learning, mission, stability, culture, title, location**. Three to five is plenty. Use those words where they fit, so searches can be compared; their own words are fine too. Ask what's behind the order, and save it in `reasons.priorities`.
+Ask them to put what matters in order, most important first. Offer the usual ones if they're stuck: **pay, flexibility, growth, learning, mission, stability, culture, title, location**. Three to five is plenty. If two really are equal, they can share a place: `priorities: [pay, [flexibility, growth]]`; don't push for ties, an order is more useful. Use those words where they fit, so searches can be compared; their own words are fine too. Ask what's behind the order, and save it in `reasons.priorities`.
 
 Tell them what it's for: it decides which jobs come first. Someone who puts flexibility first sees a remote job paying a bit less above an office job paying more.
 

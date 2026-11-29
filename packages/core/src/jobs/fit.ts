@@ -1,0 +1,180 @@
+/**
+ * What a role means for one search: does it break a hard rule, can they
+ * apply at all, which of their priorities it meets, how their experience
+ * covers its requirements, and its level against theirs. The AI judges it
+ * from the role's facts (facts.ts), the ad, and a brief of their profile
+ * without name, photo, age, graduation years or pronouns, so it judges
+ * experience, not the person.
+ *
+ * Every claim carries a quote, checked by code: from the ad for what the job
+ * offers, from the brief for what they've done. A claim whose quote isn't
+ * there counts as unknown. Code, not the AI, decides the pay minimum when the
+ * ad states pay in the same currency and period.
+ *
+ * Code only, no AI: this checks what the AI hands in (`jobs fit --yaml`);
+ * combine.ts turns it into bands.
+ */
+import { z } from "zod";
+import { exactPriorityWeights, type HardRule, hardRules, type Preferences, priorityKey } from "../preferences.ts";
+import type { AdPay, RoleFacts } from "./facts.ts";
+import { findQuote } from "./quotes.ts";
+
+/** Bump when the question asked of the AI changes, so old fits are judged again. */
+export const FIT_VERSION = 1;
+
+export const RULE_VERDICTS = ["breaks", "ok", "unknown"] as const;
+export const GATE_VERDICTS = ["met", "unmet", "unknown"] as const;
+export const PRIORITY_VERDICTS = ["meets", "partly", "no", "unknown"] as const;
+export const SKILL_VERDICTS = ["strong", "partial", "missing"] as const;
+export const LEVEL_VERDICTS = ["same", "below", "above", "unclear"] as const;
+export type RuleVerdict = (typeof RULE_VERDICTS)[number];
+export type GateVerdict = (typeof GATE_VERDICTS)[number];
+export type PriorityVerdict = (typeof PRIORITY_VERDICTS)[number];
+/** "unknown" only when code couldn't check the profile line behind it. */
+export type SkillVerdict = (typeof SKILL_VERDICTS)[number] | "unknown";
+export type LevelVerdict = (typeof LEVEL_VERDICTS)[number];
+
+const text = z.string().min(1);
+
+/** What the AI hands in. */
+export const RoleFitInput = z.object({
+  /** Each deal-breaker, by its words. The pay minimum is code's to decide when the ad states pay. */
+  hardRules: z.array(z.object({ rule: text, verdict: z.enum(RULE_VERDICTS), quote: text.optional(), why: text.optional() })).default([]),
+  /** Each `gate` requirement, by id: met or unmet need the profile line that shows it. */
+  gates: z.array(z.object({ id: text, verdict: z.enum(GATE_VERDICTS), profile: text.optional(), why: text.optional() })).default([]),
+  /** Each priority: the ad's quote first, then the verdict, then why. */
+  priorities: z.array(z.object({ quote: text.optional(), priority: text, verdict: z.enum(PRIORITY_VERDICTS), why: text.optional() })).default([]),
+  /** Each `skill` requirement, by id, with the profile line behind it. Earlier careers and past lives count as partial, never missing. */
+  requirements: z.array(z.object({ id: text, verdict: z.enum(SKILL_VERDICTS), profile: text.optional(), why: text.optional() })).default([]),
+  level: z.object({ verdict: z.enum(LEVEL_VERDICTS), why: text.optional() }).default({ verdict: "unclear" }),
+  /** Why it fits: 1 to 3 lines, plain words, with the quotes. */
+  fits: z.array(text).max(3).default([]),
+  /** What's missing: up to 3 lines. */
+  missing: z.array(text).max(3).default([]),
+});
+export type RoleFitInput = z.infer<typeof RoleFitInput>;
+
+export interface RuleCheck {
+  rule: string;
+  verdict: RuleVerdict;
+  quote?: string;
+  why?: string;
+  /** code: decided from the numbers (the pay minimum). ai: the AI's call, quote checked. */
+  by: "code" | "ai";
+}
+
+export interface SearchFit {
+  hardRules: RuleCheck[];
+  gates: { id: string; text: string; verdict: GateVerdict; quote?: string; profile?: string; why?: string }[];
+  priorities: { priority: string; verdict: PriorityVerdict; quote?: string; why?: string }[];
+  requirements: { id: string; text: string; importance: "must" | "should" | "nice"; verdict: SkillVerdict; profile?: string; why?: string }[];
+  level: { verdict: LevelVerdict; why?: string };
+  fits: string[];
+  missing: string[];
+}
+
+export interface RoleFitCheck {
+  fit: SearchFit;
+  /** Claims turned to unknown because their quote isn't where it says. */
+  dropped: { what: string; quote: string; why: string }[];
+  /** Names the AI used that aren't this search's (a priority or rule it doesn't have, a requirement id the facts don't). */
+  unmatched: string[];
+  quotes: { checked: number; failed: number };
+}
+
+const ruleKey = (s: string) => priorityKey(s).replace(/[.!]+$/, "");
+
+/** The pay minimum from preferences, as hardRules words it. */
+function isPayRule(r: HardRule, p: Preferences): boolean {
+  return !!p.salary?.min && r.rule === hardRules({ ...p, dealBreakers: [] })[0]?.rule;
+}
+
+/**
+ * Whether stated pay breaks the minimum: only when its top is below the
+ * minimum in the same currency and period. Anything else isn't known.
+ */
+export function payBreaksMinimum(pay: AdPay | undefined, salary: Preferences["salary"]): RuleVerdict {
+  if (!pay || !salary?.min) return "unknown";
+  if (pay.currency !== salary.currency.toUpperCase() || pay.period !== salary.period) return "unknown";
+  const top = pay.max ?? pay.min!;
+  return top < salary.min ? "breaks" : "ok";
+}
+
+/**
+ * Checks what the AI judged against the ad, the brief and the search: every
+ * quote, every name. What the search has but the AI left out is unknown.
+ */
+export function checkFit(input: RoleFitInput, ctx: { facts: RoleFacts; adText: string; brief: string; preferences: Preferences }): RoleFitCheck {
+  const dropped: RoleFitCheck["dropped"] = [];
+  const unmatched: string[] = [];
+  const quotes = { checked: 0, failed: 0 };
+  const found = (what: string, where: string, quote: string | undefined): boolean => {
+    if (!quote) return false;
+    quotes.checked++;
+    const m = findQuote(where, quote);
+    if (!m.ok) {
+      quotes.failed++;
+      dropped.push({ what, quote, why: m.why ?? "not in the text" });
+    }
+    return m.ok;
+  };
+  const p = ctx.preferences;
+
+  // Hard rules: every one the search has, in its order.
+  const rulesIn = new Map(input.hardRules.map((r) => [ruleKey(r.rule), r]));
+  const rules: RuleCheck[] = hardRules(p).map((rule) => {
+    if (isPayRule(rule, p)) {
+      rulesIn.delete(ruleKey(rule.rule));
+      const verdict = payBreaksMinimum(ctx.facts.pay?.value, p.salary);
+      return { rule: rule.rule, verdict, ...(ctx.facts.pay && verdict !== "unknown" ? { quote: ctx.facts.pay.quote } : {}), by: "code" as const };
+    }
+    const r = rulesIn.get(ruleKey(rule.rule));
+    rulesIn.delete(ruleKey(rule.rule));
+    if (!r) return { rule: rule.rule, verdict: "unknown" as const, by: "ai" as const };
+    // Breaking a rule needs the ad's words for it; "ok" can rest on what the job plainly is.
+    const quoteOk = r.quote ? found(`hard rule "${rule.rule}"`, ctx.adText, r.quote) : false;
+    const verdict: RuleVerdict = r.verdict === "breaks" && !quoteOk ? "unknown" : r.verdict;
+    return { rule: rule.rule, verdict, ...(quoteOk ? { quote: r.quote } : {}), ...(r.why ? { why: r.why } : {}), by: "ai" as const };
+  });
+  unmatched.push(...[...rulesIn.values()].map((r) => `hard rule "${r.rule}"`));
+
+  // Gates and skills, by the facts' requirement ids.
+  const gatesIn = new Map(input.gates.map((g) => [g.id.trim().toLowerCase(), g]));
+  const skillsIn = new Map(input.requirements.map((r) => [r.id.trim().toLowerCase(), r]));
+  const gates: SearchFit["gates"] = [];
+  const requirements: SearchFit["requirements"] = [];
+  for (const req of ctx.facts.requirements) {
+    if (req.kind === "gate") {
+      const g = gatesIn.get(req.id);
+      gatesIn.delete(req.id);
+      // Met or unmet is never guessed: it needs the profile line that shows it.
+      const ok = g && g.verdict !== "unknown" ? found(`gate ${req.id} (${req.text})`, ctx.brief, g.profile) : false;
+      gates.push({ id: req.id, text: req.text, verdict: ok ? g!.verdict : "unknown", ...(req.quote ? { quote: req.quote } : {}), ...(ok ? { profile: g!.profile } : {}), ...(g?.why ? { why: g.why } : {}) });
+    } else {
+      const r = skillsIn.get(req.id);
+      skillsIn.delete(req.id);
+      let verdict: SkillVerdict = r?.verdict ?? "unknown";
+      let profile: string | undefined;
+      // Strong or partial needs the profile line behind it; missing needs none.
+      if (r && r.verdict !== "missing") {
+        if (found(`requirement ${req.id} (${req.text})`, ctx.brief, r.profile)) profile = r.profile;
+        else verdict = "unknown";
+      }
+      requirements.push({ id: req.id, text: req.text, importance: req.importance, verdict, ...(profile ? { profile } : {}), ...(r?.why ? { why: r.why } : {}) });
+    }
+  }
+  unmatched.push(...[...gatesIn.keys()].map((id) => `gate ${id}`), ...[...skillsIn.keys()].map((id) => `requirement ${id}`));
+
+  // Priorities: each the search has. Meets, partly and no need the ad's words.
+  const priIn = new Map(input.priorities.map((x) => [priorityKey(x.priority), x]));
+  const priorities: SearchFit["priorities"] = [...exactPriorityWeights(p.priorities).keys()].map((name) => {
+    const x = priIn.get(name);
+    priIn.delete(name);
+    if (!x) return { priority: name, verdict: "unknown" as const };
+    const ok = x.verdict !== "unknown" && found(`priority "${name}"`, ctx.adText, x.quote);
+    return { priority: name, verdict: ok ? x.verdict : ("unknown" as const), ...(ok ? { quote: x.quote } : {}), ...(x.why ? { why: x.why } : {}) };
+  });
+  unmatched.push(...[...priIn.values()].map((x) => `priority "${x.priority}"`));
+
+  return { fit: { hardRules: rules, gates, priorities, requirements, level: input.level, fits: input.fits, missing: input.missing }, dropped, unmatched, quotes };
+}

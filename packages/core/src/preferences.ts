@@ -88,8 +88,11 @@ export const preferenceShape = {
   companies: PreferAvoid.default({ prefer: [], avoid: [] }),
   /** How they like to work: "small team", "few meetings", "lots of autonomy". */
   workStyle: z.array(z.string()).default([]),
-  /** What matters most, most important first. Becomes the weights for scoring jobs. */
-  priorities: z.array(z.string().min(1)).default([]),
+  /**
+   * What matters most, most important first. Becomes the weights for scoring
+   * jobs. A list inside the list holds equals: [pay, [flexibility, growth], mission].
+   */
+  priorities: z.array(z.union([z.string().min(1), z.array(z.string().min(1)).min(1)])).default([]),
   tradeOffs: z.array(TradeOff).default([]),
   /** Why, in their words, keyed by preference: { workMode: "school pickup at 3pm" }. */
   reasons: z.record(z.string(), z.string()).default({}),
@@ -164,15 +167,57 @@ export function hardRules(p: Preferences): HardRule[] {
   return rules;
 }
 
+/** The key a priority is known by: case and spacing don't matter. */
+export const priorityKey = (p: string): string => p.trim().toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * Priorities as groups of equals, most important first, each named once
+ * (a repeat keeps its first place).
+ */
+export function priorityGroups(priorities: Preferences["priorities"]): string[][] {
+  const seen = new Set<string>();
+  const groups: string[][] = [];
+  for (const entry of priorities) {
+    const group = (Array.isArray(entry) ? entry : [entry]).map(priorityKey).filter((p) => p && !seen.has(p) && seen.add(p));
+    if (group.length) groups.push(group);
+  }
+  return groups;
+}
+
+/** Priorities written out in order, equals joined with "=": "pay, flexibility = growth, mission". */
+export function sayPriorities(priorities: Preferences["priorities"]): string {
+  return priorities.map((e) => (Array.isArray(e) ? e.join(" = ") : e)).join(", ");
+}
+
 /**
  * Weights for scoring jobs, from the order of priorities: the first counts
- * most. Rank-sum weights (n, n-1, ... 1, normalised), so they always add to 1
- * and nobody has to choose percentages.
+ * most, and they add to 1, so nobody has to choose percentages.
+ *
+ * Sum-reciprocal weights: the i-th of n gets 1/i + (n+1-i)/n, normalised.
+ * Of the ways to turn an order into weights, it came closest to the weights
+ * people would have chosen themselves (Burk & Nehring 2023); rank-sum gives
+ * the first too little and reciprocal gives it too much. Equals share their
+ * places' weights evenly.
  */
-export function priorityWeights(priorities: string[]): Record<string, number> {
-  const list = [...new Set(priorities.map((p) => p.trim().toLowerCase()).filter(Boolean))];
-  const total = (list.length * (list.length + 1)) / 2;
-  return Object.fromEntries(list.map((p, i) => [p, Math.round(((list.length - i) / total) * 100) / 100]));
+export function exactPriorityWeights(priorities: Preferences["priorities"]): Map<string, number> {
+  const groups = priorityGroups(priorities);
+  const n = groups.reduce((sum, g) => sum + g.length, 0);
+  const raw = (i: number) => 1 / i + (n + 1 - i) / n;
+  const total = Array.from({ length: n }, (_, k) => raw(k + 1)).reduce((a, b) => a + b, 0);
+  const out = new Map<string, number>();
+  let place = 1;
+  for (const g of groups) {
+    let share = 0;
+    for (let k = 0; k < g.length; k++) share += raw(place + k);
+    for (const p of g) out.set(p, share / g.length / total);
+    place += g.length;
+  }
+  return out;
+}
+
+/** The same weights rounded to two places, for showing. */
+export function priorityWeights(priorities: Preferences["priorities"]): Record<string, number> {
+  return Object.fromEntries([...exactPriorityWeights(priorities)].map(([p, w]) => [p, Math.round(w * 100) / 100]));
 }
 
 /** Things that don't fit together, to raise gently before saving. */
@@ -187,7 +232,7 @@ export function checkPreferences(p: Preferences): string[] {
   }
   if (p.workMode.length === 1 && p.workMode[0] === "remote" && p.officeDays) warnings.push(`Remote only, but up to ${p.officeDays} office day${p.officeDays === 1 ? "" : "s"} a week is allowed: is hybrid OK too?`);
   if (p.workMode.some((m) => m !== "remote") && !p.locations.length) warnings.push("Hybrid or office work, but no locations: where?");
-  const lower = p.priorities.map((x) => x.trim().toLowerCase());
+  const lower = p.priorities.flat().map(priorityKey);
   if (new Set(lower).size !== lower.length) warnings.push("A priority is listed twice.");
   for (const k of Object.keys(p.reasons)) if (!(PREFERENCE_KEYS as string[]).includes(k)) warnings.push(`reasons.${k} isn't a preference (${PREFERENCE_KEYS.filter((x) => x !== "reasons").join(", ")}).`);
   for (const k of ["industries", "companies"] as const) {
@@ -222,7 +267,7 @@ dealBreakers: []   # hard rules: a job breaking one is ruled out. "No on-call" o
 industries: { prefer: [], avoid: [] }
 companies: { prefer: [], avoid: [] }   # startup, scale-up, large company, public sector, agency, nonprofit
 workStyle: []      # how they like to work: small team, few meetings, autonomy
-priorities: []     # what matters most, most important first: pay, flexibility, growth, learning, mission, stability, culture
+priorities: []     # what matters most, most important first: pay, flexibility, growth, learning, mission, stability, culture. Equals in a list: [pay, [flexibility, growth]]
 tradeOffs: []      # { accept: "3 office days a week", if: "salary at least 90,000", why: "…" }
 reasons: {}        # why, in their words, by preference: { workMode: "school pickup at 3pm" }`;
 

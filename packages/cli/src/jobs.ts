@@ -270,7 +270,7 @@ interface Read {
   /** Fields that lead the JSON output. */
   data: Record<string, unknown>;
   /** Save these jobs (unless --no-save). Left out for jobs read back from the store. */
-  save?: { wholeBoard?: { source: string; board: string }; minimal?: boolean };
+  save?: { wholeBoard?: { source: string; board: string } };
   /** When the search first saw each job, by job id (jobs read back from the store). */
   firstSeen?: Map<string, string>;
   /** Each job's role, by job id (jobs read back from the store): ads of one role are shown as one job. */
@@ -295,7 +295,6 @@ async function showJobs(r: Read, limit: number | undefined, f: Flags, out: Out):
       saved = saveJobs(store!, r.jobs, {
         seenAt: r.fetchedAt,
         sighting: (j) => companySighting(j, r.fetchedAt),
-        ...(r.save!.minimal ? { minimal: () => true } : {}),
         ...(r.save!.wholeBoard ? { wholeBoard: r.save!.wholeBoard } : {}),
         ...(who ? { search: who } : {}),
       });
@@ -461,7 +460,7 @@ async function searchCommand(args: string[], f: Flags, out: Out): Promise<void> 
       ...(source.credit ? { credit: source.credit } : {}),
       ...(source.creditEach ? { creditEach: source.creditEach } : {}),
       data: { source: source.id, queries: results.map((r) => ({ ...r.query, read: r.jobs.length, ...(r.totalAds ? { totalAds: r.totalAds } : {}) })) },
-      save: source.keep === "minimal" ? { minimal: true } : {},
+      save: {},
     },
     limit,
     f,
