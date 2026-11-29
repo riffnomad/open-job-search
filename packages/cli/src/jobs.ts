@@ -66,6 +66,29 @@ import {
   saveFacts,
   savedFacts,
   type FactsCheck,
+  combine,
+  type Evaluation,
+  checkFit,
+  factsHash,
+  FIT_QUESTION,
+  FIT_YAML_EXAMPLE,
+  fitNow,
+  fitPrompt,
+  fitState,
+  type FitContext,
+  type FitHashes,
+  mergePriorities,
+  onlyPriorities,
+  parseFitYaml,
+  personDir,
+  preferencesFor,
+  prefsHash,
+  readFit,
+  type SearchFit,
+  saveFit,
+  savedFit,
+  sayFitCounts,
+  type SavedFacts,
 } from "@ojs/core";
 
 type Out = (human: string, data: unknown) => void;
@@ -112,6 +135,12 @@ export const JOBS_HELP = `Jobs (fetching job ads from the sources):
                                   Save the facts read in conversation, after checking every quote against the ad
   jobs facts <id> --judge         Have your AI read them (its light model, then its stronger one when quotes
                                   fail); --again reads an ad whose facts are already saved
+  jobs fit <id>                   How a job fits this search: deal-breakers, priorities, requirements against the
+                                  profile brief, level; and the band that makes. Without --yaml: the question
+  jobs fit <id> --yaml "<fit>" | --file <path>
+                                  Save the fit judged in conversation, after checking every quote
+  jobs fit <id> --judge           Have your AI judge it (reads the facts first if needed; a borderline band is
+                                  judged twice more); --again judges a fit that's still current
   jobs judge --yaml "<list>"      Save verdicts: [{title: "<ad title>", verdict: core|related|open|different,
                                   level: same|below|above|unclear, of: "<their title>", why: "…"}]
                                   --by person for corrections the person made (kept when titles change)
@@ -788,6 +817,170 @@ async function factsCommand(args: string[], f: Flags, out: Out): Promise<void> {
   }
 }
 
+const BAND_WORD: Record<Evaluation["band"], string> = { strong: "Strong", good: "Good", maybe: "Maybe", weak: "Weak" };
+
+/** An evaluation as short lines: the band and what it rests on. */
+function sayEvaluation(e: Evaluation, fit: SearchFit): string[] {
+  const status = e.status === "ruled-out" ? " (ruled out)" : e.status === "cant-apply" ? " (can't apply)" : "";
+  const lines = [`${BAND_WORD[e.band]}${status} · confidence ${e.confidence.level}${e.confidence.why.length ? `: ${e.confidence.why.join("; ")}` : ""}`];
+  for (const r of e.ruledOutBy) lines.push(`Ruled out: ${r.rule}${r.quote ? `: "${r.quote}"` : ""}${r.why ? ` (${r.why})` : ""}`);
+  for (const g of e.cantApplyBy) lines.push(`Can't apply: ${g.text}${g.quote ? `: "${g.quote}"` : ""}${g.profile ? `; you: "${g.profile}"` : ""}`);
+  if (e.want) {
+    const parts = e.want.parts.map((p) => `${p.priority} ${p.from === "pay" ? `${Math.round(p.value! * 100) / 100} on your pay scale` : p.verdict}`);
+    lines.push(`Want: ${e.want.band}${e.want.cappedAt ? ` (held at ${e.want.cappedAt}: the ad says little about what matters to you)` : ""} · ${parts.join(", ")}`);
+  }
+  if (e.pay.flags.length) lines.push(`Pay: ${e.pay.flags.join("; ")}`);
+  if (e.fit) lines.push(`Fit: ${e.fit.band} · ${sayFitCounts(e.fit, fit)}`);
+  const level = { same: "about your level", below: "below your level: may be read as overqualified, so say why you want it", above: "above your level: a stretch", unclear: "level unclear" }[e.level.verdict];
+  lines.push(`Level: ${level}${e.level.why ? ` (${e.level.why})` : ""}`);
+  for (const x of fit.fits) lines.push(`+ ${x}`);
+  for (const x of fit.missing) lines.push(`- ${x}`);
+  return lines;
+}
+
+interface FitSetup {
+  person: string;
+  search: string;
+  role: { roleId: number; title: string; company: string };
+  full: boolean;
+  facts: SavedFacts;
+  ctx: FitContext;
+  hashes: FitHashes;
+}
+
+/** Everything a fit is judged from: the search, its preferences, the brief, the ad and its current facts. */
+async function fitSetup(store: Store, id: number, f: Flags, readFactsIfNeeded: boolean): Promise<FitSetup> {
+  const who = activeWho();
+  if (!who) throw new SourceError("no search chosen: a fit is judged for one search (`ojs search use <name>`, or --search)");
+  const view = await preferencesFor(personDir(undefined, who.person), searchDir(undefined, who.person));
+  const profile = await loadProfile();
+  if (!profile.exists && !profile.roles.length) throw new SourceError(`${who.person} has no profile yet (step 1: import a CV)`);
+  const brief = profileBrief(profile);
+  const config = await loadConfig();
+  const fetch = readFactsIfNeeded && !f["no-fetch"];
+  const r = await readFullAd(store, id, { detailsFor: fetch ? (s) => adDetailsFor(s, config.jobBoardsOn) : () => undefined, isOwnBoard, env: process.env });
+  if (!r) throw new SourceError(`no job ${id} in the store. jobs list --json gives each job's roleId`);
+  const text = r.ad?.job.description?.trim() ?? "";
+  if (!r.ad || !text) throw new SourceError(`job ${r.role.roleId} has no ad text to judge it from: open its link (jobs show ${r.role.roleId}).`);
+  let facts = savedFacts(store, r.role.roleId);
+  if (!factsAreCurrent(facts, text)) {
+    if (!readFactsIfNeeded) throw new SourceError(`job ${r.role.roleId}'s facts ${facts ? "are from an older ad" : "haven't been read yet"}: read them first (ojs jobs facts ${r.role.roleId}).`);
+    const light = resolveProvider(config, f.provider, process.env, { light: true });
+    const strong = resolveProvider(config, f.provider, process.env);
+    if (!f.json) process.stderr.write(`Reading the ad's facts with ${light.id}…\n`);
+    const read = await readFacts({ light, strong }, { title: r.role.title, company: r.role.company, text });
+    facts = saveFacts(store, { roleId: r.role.roleId, adId: r.ad.job.id, text, check: read.check, by: "ai", model: read.model });
+  }
+  const ctx: FitContext = { title: r.role.title, company: r.role.company, facts: facts!.facts, adText: text, brief, preferences: view.preferences };
+  return {
+    ...who,
+    role: { roleId: r.role.roleId, title: r.role.title, company: r.role.company },
+    full: r.full,
+    facts: facts!,
+    ctx,
+    hashes: { facts: factsHash(facts!), profile: briefHash(brief), prefs: prefsHash(view.preferences) },
+  };
+}
+
+async function fitCommand(args: string[], f: Flags, out: Out): Promise<void> {
+  const id = Number.parseInt(args[0] ?? "", 10);
+  if (!(id > 0)) throw new SourceError('usage: ojs jobs fit <id> [--yaml "<fit>" | --file <path> | --judge] (the roleId from jobs list --json)');
+  const answer = f.yaml ?? (f.file ? await readFile(f.file, "utf8") : undefined);
+  const by = f.by ?? "agent";
+  if (answer && by !== "agent" && by !== "person") throw new SourceError("--by takes agent or person");
+  const store = openStore(storePath());
+  try {
+    const s = await fitSetup(store, id, f, !!f.judge);
+    const { role, ctx } = s;
+    const before = savedFit(store, s.person, s.search, role.roleId);
+    const state = fitState(before, s.hashes, ctx.preferences);
+    const evaluate = (fit: SearchFit) => combine({ facts: ctx.facts, fit, preferences: ctx.preferences, fullText: s.full });
+    const head = `${role.title} at ${role.company} (job ${role.roleId}), for ${s.person}'s "${s.search}" search`;
+
+    const saved = (fit: SearchFit, check: { dropped: unknown[]; lowered: unknown[]; unmatched: string[]; quotes: { checked: number; failed: number } }, savedBy: "agent" | "ai" | "person", extra: Record<string, unknown> = {}) => {
+      const evaluation = evaluate(fit);
+      saveFit(store, { person: s.person, search: s.search, roleId: role.roleId, hashes: s.hashes, fit, evaluation, by: savedBy, ...(extra.model ? { model: extra.model as string } : {}), quotes: check.quotes });
+      const notes = [
+        ...(check.dropped as { what: string; quote: string; why: string }[]).map((d) => `Not counted, ${d.what}: "${d.quote}" ${d.why}.`),
+        ...(check.lowered as { id: string; text: string; why: string }[]).map((l) => `${l.id} ${l.text}: strong lowered to partial, ${l.why}.`),
+        ...check.unmatched.map((u) => `Not this search's: ${u}.`),
+      ];
+      const human = [`Saved: ${head}${extra.model ? `, judged by ${extra.model}${extra.runs && (extra.runs as number) > 1 ? ` (${extra.runs} runs)` : ""}` : ""}.`, ...sayEvaluation(evaluation, fit).map((l) => `  ${l}`), ...notes.map((l) => `  ${l}`)];
+      out(human.join("\n"), { roleId: role.roleId, person: s.person, search: s.search, saved: true, by: savedBy, ...extra, band: evaluation.band, status: evaluation.status, evaluation, fit, dropped: check.dropped, lowered: check.lowered, unmatched: check.unmatched, quotes: check.quotes });
+    };
+
+    if (answer) {
+      const input = parseFitYaml(answer);
+      const check = checkFit(input, { facts: ctx.facts, adText: ctx.adText, brief: ctx.brief, preferences: ctx.preferences });
+      // Only priorities, onto a fit that's otherwise current: merged, the rest kept.
+      if (onlyPriorities(input) && before && (state.state === "current" || state.state === "partial")) {
+        const names = input.priorities.map((x) => x.priority);
+        return saved(fitNow(mergePriorities(before.fit, check.fit, names), ctx.facts, ctx.preferences), check, by as "agent" | "person", { merged: names });
+      }
+      return saved(check.fit, check, by as "agent" | "person");
+    }
+
+    if (f.judge) {
+      if (state.state === "current" && !f.again) {
+        const fit = fitNow(before!.fit, ctx.facts, ctx.preferences);
+        const evaluation = evaluate(fit);
+        return out([`${head}: judged already (${before!.at.slice(0, 10)}), still current. --again judges it again.`, ...sayEvaluation(evaluation, fit).map((l) => `  ${l}`)].join("\n"), {
+          roleId: role.roleId,
+          person: s.person,
+          search: s.search,
+          saved: false,
+          state: state.state,
+          band: evaluation.band,
+          status: evaluation.status,
+          evaluation,
+          fit,
+        });
+      }
+      const provider = resolveProvider(await loadConfig(), f.provider, process.env);
+      const only = state.state === "partial" && !f.again ? state.newPriorities : undefined;
+      if (!f.json) process.stderr.write(`Judging ${only ? `${only.join(", ")} ` : "the fit "}with ${provider.id}…\n`);
+      const read = await readFit(provider, ctx, { fullText: s.full, ...(only ? { only } : {}) });
+      const check = { ...read.check, quotes: read.quotes };
+      if (only) return saved(fitNow(mergePriorities(before!.fit, read.fit, only), ctx.facts, ctx.preferences), check, "ai", { model: read.model, merged: only });
+      return saved(read.fit, check, "ai", { model: read.model, runs: read.runs });
+    }
+
+    // No answer: the question, or the saved fit when it's current.
+    const only = state.state === "partial" ? state.newPriorities : undefined;
+    const current = before && state.state !== "stale" ? fitNow(before.fit, ctx.facts, ctx.preferences) : undefined;
+    const evaluation = current ? evaluate(current) : undefined;
+    const saveWith = `ojs jobs fit ${role.roleId} --file <path>`;
+    const stateLine =
+      state.state === "none" ? "Not judged for this search yet." : state.state === "current" ? `Judged ${before!.at.slice(0, 10)}, still current.` : `Judged ${before!.at.slice(0, 10)}; ${state.why.join("; ")}: judge it again.`;
+    const asking = state.state !== "current";
+    out(
+      [
+        head,
+        stateLine,
+        ...(evaluation ? sayEvaluation(evaluation, current!).map((l) => `  ${l}`) : []),
+        ...(asking
+          ? ["", FIT_QUESTION, "", ...(only ? [`Judge only these priorities: ${only.join(", ")}; they're merged into the saved fit.`, ""] : []), "Hand the fit back as YAML, like this:", FIT_YAML_EXAMPLE, "", `Save with: ${saveWith} (or --yaml '…')`, "", fitPrompt(ctx, only)]
+          : []),
+      ].join("\n"),
+      {
+        roleId: role.roleId,
+        person: s.person,
+        search: s.search,
+        title: role.title,
+        company: role.company,
+        full: s.full,
+        state: state.state,
+        ...(state.why.length ? { why: state.why } : {}),
+        ...(only ? { only } : {}),
+        ...(evaluation ? { band: evaluation.band, status: evaluation.status, evaluation, fit: current } : {}),
+        ...(asking ? { question: FIT_QUESTION, yamlExample: FIT_YAML_EXAMPLE, prompt: fitPrompt(ctx, only), saveWith } : {}),
+      },
+    );
+  } finally {
+    store.close();
+  }
+}
+
 async function judgeCommand(f: Flags, out: Out): Promise<void> {
   if (!f.yaml) throw new SourceError('usage: ojs jobs judge --yaml "[{title: …, verdict: …, of: …, why: …}]" [--by person]');
   const by = f.by ?? "ai";
@@ -831,6 +1024,8 @@ export async function jobsCommand(rest: string[], f: Flags, out: Out): Promise<v
       return briefCommand(out);
     case "facts":
       return factsCommand(args, f, out);
+    case "fit":
+      return fitCommand(args, f, out);
     case "list":
       return listCommand(f, out);
     case "same":

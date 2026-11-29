@@ -177,7 +177,7 @@ describe("what it means for a search", () => {
     const r = fit({
       gates: [{ id: "r4", verdict: "unmet", profile: "Needs a visa", why: "made up" }],
       requirements: [
-        { id: "r1", verdict: "strong", profile: "Backend engineer, 6 years." },
+        { id: "r1", verdict: "strong", profile: "Backend engineer, 6 years.", why: "6 years of backend work" },
         { id: "r2", verdict: "strong", profile: "Ten years of Go at Google" },
         { id: "r3", verdict: "missing" },
         { id: "r9", verdict: "strong", profile: "x" },
@@ -187,6 +187,11 @@ describe("what it means for a search", () => {
     expect(r.fit.requirements.map((q) => [q.id, q.verdict])).toEqual([["r1", "strong"], ["r2", "unknown"], ["r3", "missing"]]);
     expect(r.unmatched).toEqual(["requirement r9"]);
     expect(r.quotes).toEqual({ checked: 3, failed: 2 });
+    expect(r.lowered).toEqual([]);
+    // Strong without saying how the line shows it: partial.
+    const bare = fit({ requirements: [{ id: "r1", verdict: "strong", profile: "Backend engineer, 6 years." }] });
+    expect(bare.fit.requirements[0]!.verdict).toBe("partial");
+    expect(bare.lowered).toEqual([{ id: "r1", text: expect.any(String), why: expect.stringMatching(/strong needs a why/) }]);
     const met = fit({ gates: [{ id: "r4", verdict: "met", profile: "Right to work: UK citizen." }] });
     expect(met.fit.gates[0]!.verdict).toBe("met");
   });
