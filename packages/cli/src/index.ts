@@ -140,6 +140,12 @@ const { values, positionals } = parseArgs({
     since: { type: "string" },
     closed: { type: "boolean", default: false },
     again: { type: "boolean", default: false },
+    band: { type: "string" },
+    "ruled-out": { type: "boolean", default: false },
+    dismissed: { type: "boolean", default: false },
+    reason: { type: "string" },
+    changed: { type: "boolean", default: false },
+    kept: { type: "boolean", default: false },
     yes: { type: "boolean", short: "y", default: false },
   },
 });

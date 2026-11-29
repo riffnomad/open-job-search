@@ -321,7 +321,7 @@ describe("adding it up", () => {
     expect(run(full({ requirements: [] })).fit).toBeUndefined();
   });
 
-  test("sorted: listed first, then band, then want, then the newest", () => {
+  test("sorted: listed first, then band, then the newest by day, then want", () => {
     const e = (band: Evaluation["band"], low: number, status: Evaluation["status"] = "listed") => ({ status, band, want: { low, high: low } }) as Evaluation;
     const list = [
       { name: "ruled out", evaluation: e("strong", 1, "ruled-out"), firstSeen: "2026-11-03" },
@@ -329,8 +329,9 @@ describe("adding it up", () => {
       { name: "strong, older", evaluation: e("strong", 0.8), firstSeen: "2026-11-01" },
       { name: "strong, newer", evaluation: e("strong", 0.8), firstSeen: "2026-11-02" },
       { name: "strong, wanted more", evaluation: e("strong", 0.9), firstSeen: "2026-10-01" },
+      { name: "strong, same day, wanted more", evaluation: e("strong", 0.9), firstSeen: "2026-11-02T08:00:00Z" },
     ];
-    expect(list.sort(compareEvaluations).map((x) => x.name)).toEqual(["strong, wanted more", "strong, newer", "strong, older", "good", "ruled out"]);
+    expect(list.sort(compareEvaluations).map((x) => x.name)).toEqual(["strong, same day, wanted more", "strong, newer", "strong, older", "strong, wanted more", "good", "ruled out"]);
   });
 
   test("an ad's age is shown, and stale after 30 days", () => {
@@ -341,12 +342,12 @@ describe("adding it up", () => {
 });
 
 describe("the store", () => {
-  test("version 4 holds facts, fits and each search's state for a role", () => {
-    expect(STORE_VERSION).toBe(4);
+  test("version 5 holds facts, fits, each search's state for a role, and dismiss nudges", () => {
+    expect(STORE_VERSION).toBe(5);
     const store = openStore(":memory:");
     const tables = (store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name);
-    expect(tables).toEqual(expect.arrayContaining(["role_facts", "search_fits", "quote_checks"]));
+    expect(tables).toEqual(expect.arrayContaining(["role_facts", "search_fits", "quote_checks", "dismiss_nudges"]));
     const cols = (store.db.prepare("PRAGMA table_info(search_roles)").all() as { name: string; dflt_value: string | null }[]).filter((c) => c.name.startsWith("state"));
-    expect(cols.map((c) => [c.name, c.dflt_value])).toEqual([["state", "'new'"], ["state_why", null], ["state_by", null], ["state_at", null]]);
+    expect(cols.map((c) => [c.name, c.dflt_value])).toEqual([["state", "'new'"], ["state_why", null], ["state_by", null], ["state_at", null], ["state_reason", null], ["state_band", null]]);
   });
 });

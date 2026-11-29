@@ -343,3 +343,89 @@ describe("ojs jobs fit", async () => {
     expect(run("jobs", "fit", id, "--yaml", "{requirements: [{id: r1, verdict: great}]}").json.error).toMatch(/that fit isn't valid/);
   });
 });
+
+describe("ojs jobs todo / list / save / dismiss", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ojs-triage-cli-"));
+  afterAll(() => rm(root, { recursive: true, force: true }));
+  const run = (...args: string[]) => {
+    const p = Bun.spawnSync(["bun", entry, ...args, "--json"], { env: { ...process.env, OJS_ROOT: root, REED_API_KEY: "" } });
+    const stdout = p.stdout.toString().trim();
+    return { code: p.exitCode, json: stdout ? JSON.parse(stdout) : undefined };
+  };
+  // Made-up companies and ads.
+  const AD = "Backend Engineer.\nFully remote.\nSalary: £70,000 - £80,000 per year.\n\nRequirements:\n- Go experience is essential\n- PostgreSQL";
+  const facts = '{workMode: {value: remote, quote: "Fully remote"}, pay: {value: {min: 70000, max: 80000, currency: GBP, period: year}, quote: "£70,000 - £80,000 per year"}, requirements: [{text: Go, kind: skill, importance: must, quote: "Go experience is essential"}, {text: PostgreSQL, kind: skill, importance: should, quote: PostgreSQL}]}';
+  const fit = '{priorities: [{quote: "Fully remote", priority: flexibility, verdict: meets, why: remote}], requirements: [{id: r1, verdict: strong, profile: "writing Go", why: "writes Go now"}, {id: r2, verdict: strong, profile: "PostgreSQL", why: "uses it daily"}], level: {verdict: same}}';
+
+  test("todo says what to read or judge; list leads with strong and good, a few per company; dismiss hides with a reason; repeats suggest a preference; save and restore", async () => {
+    expect(run("person", "add", "sam").code).toBe(0);
+    expect(run("search", "add", "backend").code).toBe(0);
+    expect(run("prefs", "set", "--yaml", "{priorities: [pay, flexibility], salary: {min: 60000, target: 75000, currency: GBP, period: year}}").code).toBe(0);
+    const { mkdir } = await import("node:fs/promises");
+    await mkdir(join(root, "data", "sam", "profile"), { recursive: true });
+    await writeFile(join(root, "data", "sam", "profile", "profile.yaml"), "version: 1\nbasics: { name: Sam Example, headline: Backend engineer writing Go and PostgreSQL }\n");
+
+    const store = openStore(join(root, "data", "jobs.db"));
+    const at = "2026-11-01T10:00:00.000Z";
+    const job = (n: number, company: string, board: string) => ({ id: `greenhouse:${board}:${n}`, source: "greenhouse", board, company, title: `Backend Engineer ${n}`, locations: ["Remote"], url: `https://example.com/${n}`, pay: [], description: AD.replace("Backend Engineer.", `Backend Engineer ${n}.`) });
+    const jobs = [job(1, "Northwind Labs", "northwind"), job(2, "Northwind Labs", "northwind"), job(3, "Northwind Labs", "northwind"), job(4, "Fernhill Analytics", "fernhill")];
+    const saved = saveJobs(store, jobs, { seenAt: at, sighting: (j) => companySighting(j, at), search: { person: "sam", search: "backend" } });
+    store.close();
+    const [a, b, c, d] = jobs.map((j) => String(saved.byJob.get(j.id)!.roleId));
+
+    const todo = run("jobs", "todo").json;
+    expect(todo.total).toBe(4);
+    expect(todo.todo[0]).toMatchObject({ need: "facts", run: expect.stringMatching(/^ojs jobs facts \d+$/) });
+    // No provider set up: the same failure twice stops it, and nothing is lost.
+    const judged = run("jobs", "todo", "--judge").json;
+    expect(judged.judged).toHaveLength(2);
+    expect(judged.judged.every((x: { error?: string }) => x.error === judged.judged[0].error)).toBe(true);
+    expect(judged.left).toBe(4);
+
+    for (const id of [a, b, c]) {
+      expect(run("jobs", "facts", id!, "--yaml", facts).code).toBe(0);
+      expect(run("jobs", "fit", id!, "--yaml", fit).code).toBe(0);
+    }
+    expect(run("jobs", "todo").json.todo.map((x: { roleId: number }) => String(x.roleId))).toEqual([d]);
+
+    const list = run("jobs", "list").json;
+    expect(list).toMatchObject({ list: true, total: 4, todo: 1, moreAt: { "Northwind Labs": 1 } });
+    expect(list.bands.notJudged).toBe(1);
+    const shown = list.jobs.map((j: { roleId: number }) => String(j.roleId));
+    expect(shown).toHaveLength(3);
+    expect(shown.at(-1)).toBe(d);
+    expect(list.jobs[0]).toMatchObject({ state: "new", status: "listed", fit: { of: 2, meets: 2 } });
+    expect(["strong", "good"]).toContain(list.jobs[0].band);
+    expect(list.jobs.at(-1)).toMatchObject({ needs: { need: "facts" } });
+    // Shown once: no longer new.
+    expect(run("jobs", "list").json.jobs[0].state).toBe("seen");
+
+    // Dismissed with a reason: hidden, and shown with --dismissed.
+    const dis = run("jobs", "dismiss", a!, b!, "--reason", "too-junior", "--why", "mid-level");
+    expect(dis.json.jobs).toEqual([expect.objectContaining({ state: "dismissed", reason: "too-junior", why: "mid-level" }), expect.objectContaining({ state: "dismissed" })]);
+    expect(dis.json.nudges).toBeUndefined();
+    expect(run("jobs", "dismiss", d!, "--reason", "boring").json.error).toMatch(/isn't a reason/);
+    const third = run("jobs", "dismiss", d!, "--reason", "too-junior").json;
+    expect(third.nudges[0]).toMatchObject({ reason: "too-junior", count: 3, prefs: ["seniority"] });
+    const after = run("jobs", "list").json;
+    expect(after.total).toBe(1);
+    expect(after.bands.dismissed).toBe(3);
+    expect(after.nudges[0].reason).toBe("too-junior");
+    expect(run("jobs", "list", "--dismissed").json.jobs.map((j: { reason: string }) => j.reason)).toEqual(["too-junior", "too-junior", "too-junior"]);
+    expect(run("jobs", "nudge", "too-junior", "--kept").json).toMatchObject({ reason: "too-junior", answer: "kept" });
+    expect(run("jobs", "list").json.nudges).toBeUndefined();
+    expect(run("jobs", "nudge", "too-junior").json.error).toMatch(/--changed \| --kept/);
+
+    // Saved: its own section, kept when the ad closes. Restored: back in the list.
+    expect(run("jobs", "save", c!).json.jobs[0]).toMatchObject({ state: "saved" });
+    const s2 = openStore(join(root, "data", "jobs.db"));
+    s2.db.prepare("UPDATE ads SET closed_at = ? WHERE id = ?").run("2026-11-20T00:00:00.000Z", jobs[2]!.id);
+    s2.close();
+    const withSaved = run("jobs", "list").json;
+    expect(withSaved.jobs[0]).toMatchObject({ state: "saved", open: false });
+    expect(run("jobs", "restore", a!).json.jobs[0]).toMatchObject({ state: "seen" });
+    expect(run("jobs", "list").json.bands.dismissed).toBe(2);
+    expect(run("jobs", "todo").json.total).toBe(0);
+    expect(run("jobs", "list", "--band", "great").json.error).toMatch(/--band takes strong, good, maybe, weak/);
+  });
+});
