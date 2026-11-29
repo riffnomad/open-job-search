@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FlowError, flowStatus, markStepDone, reopenStep } from "../src/flow.ts";
+import { companySighting, openStore, saveJobs, setRoleState } from "../src/index.ts";
 import { addBullets, createEntry } from "../src/profile/store.ts";
 
 const roots: string[] = [];
@@ -10,7 +11,7 @@ async function workspace() {
   const root = await mkdtemp(join(tmpdir(), "ojs-flow-"));
   roots.push(root);
   await mkdir(join(root, "documents", "sam"), { recursive: true });
-  return { person: join(root, "data", "sam"), profile: join(root, "data", "sam", "profile"), documents: join(root, "documents", "sam") };
+  return { person: join(root, "data", "sam"), profile: join(root, "data", "sam", "profile"), documents: join(root, "documents", "sam"), store: join(root, "data", "jobs.db") };
 }
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((r) => rm(r, { recursive: true, force: true })));
@@ -21,7 +22,7 @@ describe("flow", () => {
     const ws = await workspace();
     const s = await flowStatus(ws);
     expect(s.current).toBe("experience");
-    expect(s.steps.map((x) => [x.id, x.state])).toEqual([["experience", "current"], ["past-lives", "locked"], ["targets", "locked"], ["preferences", "locked"]]);
+    expect(s.steps.map((x) => [x.id, x.state])).toEqual([["experience", "current"], ["past-lives", "locked"], ["targets", "locked"], ["preferences", "locked"], ["jobs", "locked"]]);
     expect(s.steps[0]!.blockers).toEqual(["No roles yet: import a CV or add a role first."]);
     await expect(markStepDone("experience", ws)).rejects.toThrow(/No roles yet/);
     await expect(markStepDone("past-lives", ws)).rejects.toThrow(/Step 1 comes first/);
@@ -96,14 +97,30 @@ describe("flow", () => {
       "Check: The salary minimum (90,000 GBP a year) is above the target (80,000 GBP a year).",
     ]);
     const after4 = await markStepDone("preferences", eng);
-    expect(after4.complete).toBe(true);
+    expect(after4.current).toBe("jobs");
     expect(JSON.parse(await readFile(join(eng.search, "flow.json"), "utf8")).done.preferences).toBeString();
+
+    // Step 5 needs at least one job found; its progress comes from the job store.
+    expect(after4.steps[4]).toMatchObject({ progress: ["No jobs found yet", "Other searches still to do: Management"], blockers: [expect.stringMatching(/No jobs found/)] });
+    const store = openStore(ws.store);
+    const seenAt = "2026-11-20T10:00:00.000Z";
+    const jobs = [1, 2, 3].map((n) => ({ id: `greenhouse:acme:${n}`, source: "greenhouse", board: "acme", company: "Acme", title: `Engineer ${n}`, locations: ["London"], url: `https://example.com/${n}`, pay: [] }));
+    const saved = saveJobs(store, jobs, { seenAt, sighting: (j) => companySighting(j, seenAt), search: { person: "sam", search: "eng" } });
+    setRoleState(store, { person: "sam", search: "eng", roleId: saved.byJob.get(jobs[0]!.id)!.roleId, state: "dismissed", reason: "place", by: "person" });
+    store.close();
+    const s5 = (await flowStatus(eng)).steps[4]!;
+    expect(s5.progress).toEqual(["2 jobs found, 2 not looked at yet", "None judged yet", "0 saved, 1 dismissed", "Other searches still to do: Management"]);
+    expect(s5.suggestions[0]).toMatch(/ojs jobs todo/);
+    expect(s5.suggestions.at(-1)).toMatch(/make a plan/);
+    expect(s5.blockers).toEqual([]);
+    const after5 = await markStepDone("jobs", eng);
+    expect(after5.complete).toBe(true);
     // Another search starts step 4 afresh, without repeating steps 1 to 3.
     const mgmt = await flowStatus({ ...ws, search: join(ws.person, "searches", "mgmt") });
     expect(mgmt.current).toBe("preferences");
     expect(mgmt.steps[3]!.progress).toContain("2 preferences set (2 from their usual ones)");
 
-    expect(await reopenStep("experience", eng)).toEqual(["experience", "past-lives", "targets", "preferences"]);
+    expect(await reopenStep("experience", eng)).toEqual(["experience", "past-lives", "targets", "preferences", "jobs"]);
     expect((await flowStatus(ws)).current).toBe("experience");
     await expect(markStepDone("nope", ws)).rejects.toThrow(FlowError);
   });

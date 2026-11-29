@@ -9,11 +9,16 @@
  * second search starts those steps afresh, and never repeats discovery.
  *
  * Steps 1 and 2 are discovery: learn as much as possible about the person
- * before looking at any job. Step 3 turns that into searches, each with the titles it looks for; step 4 is done
- * for each search.
+ * before looking at any job. Step 3 turns that into searches, each with the titles it looks for; steps 4 and 5
+ * are done for each search: what they want, then finding and scoring jobs.
  */
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { isOwnBoard } from "./jobs/index.ts";
+import { openStore, storePath } from "./jobs/store.ts";
+import { dismissNudges, roleViews, todoFor } from "./jobs/triage.ts";
+import { profileBrief } from "./profile/brief.ts";
 import { documentsDir, personDir } from "./paths.ts";
 import { findGaps } from "./profile/gaps.ts";
 import { listDocuments } from "./profile/import.ts";
@@ -68,6 +73,14 @@ export const FLOW_STEPS: readonly FlowStepInfo[] = [
     title: "What you want from the job",
     about: "Where and how you want to work, pay, the kind of company, what rules a job out, and what matters most. With the reason for each.",
     skills: ["preferences"],
+    scope: "search",
+  },
+  {
+    id: "jobs",
+    n: 5,
+    title: "Finding and scoring jobs",
+    about: "Search the job boards that fit, read each promising ad, see how it fits you and why, keep the ones worth applying to, and plan how often to look again.",
+    skills: ["evaluate"],
     scope: "search",
   },
 ] as const;
@@ -132,6 +145,9 @@ export interface FlowOptions {
   documents?: string;
   /** The active search's folder, or null when they have none yet. Only read by search steps. */
   search?: string | null;
+  /** The job store. Defaults to data/jobs.db. */
+  store?: string;
+  now?: Date;
 }
 
 /** Where the person is, and what each step has so far. */
@@ -211,6 +227,11 @@ export async function flowStatus(opts: FlowOptions = {}): Promise<FlowStatus> {
       if (v.unexplained.length) suggestions.push(`Ask why: ${v.unexplained.join(", ")}`);
       for (const w of v.warnings) suggestions.push(`Check: ${w}`);
       if (v.empty) blockers.push("Nothing saved for this search yet: `ojs prefs set`.");
+    } else if (info.id === "jobs" && opts.search) {
+      const j = await jobsProgress(person, opts.search, profile, opts);
+      progress.push(...j.progress);
+      suggestions.push(...j.suggestions);
+      if (!j.found) blockers.push("No jobs found for this search yet: search a job board first (`ojs jobs sources`, then `ojs jobs search`).");
     }
 
     if (info.scope === "search") {
@@ -234,6 +255,53 @@ export async function flowStatus(opts: FlowOptions = {}): Promise<FlowStatus> {
     steps.push({ ...info, state: stepState, ...(doneAt ? { doneAt } : {}), progress, suggestions, blockers });
   }
   return { ...(current ? { current } : {}), steps, complete: !current };
+}
+
+/** What step 5 has so far, from the job store, without fetching or asking any AI. */
+async function jobsProgress(
+  person: string,
+  search: string,
+  profile: Awaited<ReturnType<typeof loadProfile>>,
+  opts: FlowOptions,
+): Promise<{ found: number; progress: string[]; suggestions: string[] }> {
+  const path = opts.store ?? storePath();
+  const none = { found: 0, progress: ["No jobs found yet"], suggestions: ["Pick the job boards that fit where and how they want to work (`ojs jobs sources`), and search them with this search's titles (`ojs jobs search <board>`)"] };
+  if (!existsSync(path)) return none;
+  const who = { person: basename(person), search: basename(search) };
+  const { preferences } = await preferencesFor(person, search);
+  const store = openStore(path);
+  try {
+    const views = [...roleViews(store, { ...who, brief: profile.roles.length ? profileBrief(profile, opts.now) : "", preferences, isOwnBoard, ...(opts.now ? { now: opts.now } : {}) }).values()];
+    if (!views.length) return none;
+    const live = views.filter((v) => v.state.state !== "dismissed" && (v.open || v.state.state === "saved"));
+    const count = (pred: (v: (typeof views)[number]) => boolean) => live.filter(pred).length;
+    const bands = { strong: 0, good: 0, maybe: 0, weak: 0 } as Record<string, number>;
+    let ruledOut = 0;
+    for (const v of live) {
+      const e = v.current?.evaluation;
+      if (!e) continue;
+      if (e.status !== "listed") ruledOut++;
+      else bands[e.band] = (bands[e.band] ?? 0) + 1;
+    }
+    const judged = live.filter((v) => v.current).length;
+    const saved = count((v) => v.state.state === "saved");
+    const dismissed = views.filter((v) => v.state.state === "dismissed").length;
+    const fresh = count((v) => v.state.state === "new");
+    const progress = [
+      `${plural(live.length, "job")} found${fresh ? `, ${fresh} not looked at yet` : ""}`,
+      judged ? `${judged} judged: ${Object.entries(bands).filter(([, n]) => n).map(([b, n]) => `${n} ${b}`).join(", ") || "none in a band"}${ruledOut ? `, ${ruledOut} ruled out` : ""}` : "None judged yet",
+      `${saved} saved, ${dismissed} dismissed`,
+    ];
+    const suggestions: string[] = [];
+    if (live.some((v) => todoFor(v))) suggestions.push("Some jobs still need reading or judging: `ojs jobs todo` lists the ones like theirs first");
+    if (bands.strong! + bands.good! > 0 && fresh) suggestions.push("Go through the strong and good jobs with them, with the reasons: `ojs jobs list`");
+    if (judged && !saved) suggestions.push("Save the ones they'd apply to (`ojs jobs save`), and ask why when they dismiss one");
+    for (const n of dismissNudges(store, who.person, who.search)) suggestions.push(`They've dismissed ${n.count} jobs as "${n.says}": ask whether ${n.prefs.join(" or ") || "a preference"} should change, then \`ojs jobs nudge ${n.reason}\``);
+    suggestions.push("Before finishing, make a plan with them: which job boards, how often to look again, and what to do with saved jobs");
+    return { found: views.length, progress, suggestions };
+  } finally {
+    store.close();
+  }
 }
 
 function findStep(id: string): FlowStepInfo {

@@ -30,7 +30,7 @@ const OpenAICompatibleProvider = z.object({
 
 const AgentCliProvider = z.object({
   type: z.literal("agent-cli"),
-  /** A built-in preset (claude, codex, agy, opencode) or "custom". */
+  /** A built-in preset (claude, codex, agy, hermes, opencode) or "custom". */
   preset: z.string(),
   /** For custom commands, or to override a preset. `{prompt}` in args is replaced with the prompt; otherwise it goes to stdin. */
   command: z.string().optional(),

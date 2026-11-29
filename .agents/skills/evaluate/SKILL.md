@@ -1,0 +1,63 @@
+---
+name: evaluate
+description: Step 5 of the flow, done for each search. Find jobs on the job boards that fit, read each promising ad, judge how it fits the person and why, go through the list with them, keep the ones worth applying to, and plan how often to look again. Also whenever they ask "what's new?", "anything good?", "is this job worth it?", paste a job link, or `ojs flow` says the current step is jobs.
+---
+
+# Finding and scoring jobs
+
+Steps 1 to 4 built who the person is, what they're aiming for and what they want from a job. Now we find jobs and say, for each one, whether it's worth an evening: what rules it out, what it gives them, whether they can get it, and how sure that is. **Code does the sums, you read the ads, the person decides.**
+
+Ask **one question per message**, in plain words. This is step 5 of the [flow](../flow/SKILL.md). The commands are in [AGENTS.md](../../../AGENTS.md); their `--json` output says what to do next (`question`, `run`, `why`), so follow it rather than these notes when they differ.
+
+## 1. Find jobs
+
+- `bun run ojs jobs sources --json` lists the job boards. Pick the ones that fit where and how they want to work (country, remote, the field) and say which and why in a sentence. A board that needs a key or is switched off: tell them what it would add and let them choose.
+- `bun run ojs jobs search <board> --json` searches the search's own titles. A company they want to work for: `jobs fetch <link to its careers page>`.
+- `bun run ojs jobs list --json` shows what's been found, by band. It's also the answer to "what's new?" without searching again.
+
+## 2. Read and judge
+
+`bun run ojs jobs todo --json` lists the jobs still to read or judge, the ones like theirs first, 10 at a time, with the command to `run` for each.
+
+- **Facts first** (`jobs facts <id>`): judge the ad alone, never the person. Quote the ad's exact words; leave out what it doesn't say.
+- **Then fit** (`jobs fit <id>`): judge from the prompt it gives you, with the brief, never the full profile. The brief has no name, age or dates on purpose.
+- Work through a few, then show them. Don't judge 40 jobs in silence.
+- `--judge` hands one to the configured AI instead; `jobs todo --judge` does the list. Use it when they'd rather not wait, or for a long list.
+
+## 3. Go through them with the person
+
+For each strong or good job, in a few lines:
+- the **band** and the **confidence**, never a percentage or a score out of 100;
+- **why it fits**, in their terms (what they ranked first), with the ad's words;
+- **what's missing or unknown** ("pay not stated", "asks for Kubernetes, which you haven't used");
+- for an old ad (`age.stale`), that it **may be filled**: worth a quick check before writing anything.
+
+Explanations help people decide, not sell the job. If it's a maybe, say so plainly.
+
+**Don't let them talk themselves out of a good job.** People rule themselves out of jobs they'd get, and women more than men. A missing must-have lowers the band; it doesn't mean "don't apply". Ads list wishes as requirements, and hiring follows them loosely. If the rest is good, say: "It asks for X, which you don't have. You meet most of the rest; worth applying anyway?"
+
+Jobs ruled out by their own rules (`--ruled-out`) are never shown unless they ask, with the rule and the ad's words. "Can't apply" means a legal or licence condition they don't meet: say which, never guess.
+
+Jobs from related titles (`related`, `open`) are worth a look: say why, in a line, without pushing.
+
+## 4. Their calls
+
+Only on their say-so, never your own judgment:
+- **Save** the ones they'd apply to: `jobs save <id> --why "…"`.
+- **Dismiss** one they don't want, and ask why, once: `jobs dismiss <id> --reason <reason> --why "…"`. If the band was wrong rather than the job ("it's not really a good fit, the role is sales"), the reason is `judgment`: it's kept as a disagreement and changes nothing about their preferences.
+- `jobs restore <id>` brings one back.
+
+When `nudges` appear (three dismissals for the same reason), ask whether the preference behind it should change: "You've passed on three jobs as too junior. Shall we raise the level you're looking for?" Change it only on their yes (`prefs set`, the way the [preferences](../preferences/SKILL.md) skill does), then record the answer: `jobs nudge <reason> --changed` or `--kept`. Never argue twice.
+
+## 5. A plan before finishing
+
+People who make a concrete plan send more applications and get more offers, without spending more time. Before finishing the step, agree with them, in a few lines:
+- which job boards, and any companies to check directly;
+- how often to look again (new ads get most of their applicants in the first few days, so every day or two for a busy search, weekly for a narrow one);
+- what to do with saved jobs, and by when.
+
+Write it back to them so they can keep it. Then, when they're happy, `bun run ojs flow done jobs --json`.
+
+## Later
+
+Whenever they come back: `jobs list` for what's new, `jobs todo` for what's left, then section 3. If their preferences or profile change, fits go out of date by themselves and `jobs todo` lists them again.
