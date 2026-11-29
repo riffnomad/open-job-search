@@ -41,6 +41,15 @@ export const AGENT_CLI_PRESETS: Record<string, AgentCliPreset> = {
     modelFlag: "--model",
     verified: true,
   },
+  // One-shot mode skips approvals and keeps tools on, so only the harmless to-do
+  // toolset is allowed: no terminal, files or MCP servers for an ad to steer.
+  // Its own config (provider, model) is kept.
+  hermes: {
+    command: "hermes",
+    args: ["--ignore-rules", "-t", "todo", "-z", "{prompt}"],
+    modelFlag: "-m",
+    verified: true,
+  },
   opencode: {
     command: "opencode",
     args: ["run", "{prompt}"],

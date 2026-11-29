@@ -24,3 +24,6 @@ docs/plan/
 *.rtf
 *.pages
 !packages/*/test/fixtures/**
+
+# The evaluation set and its runs: kept local, like docs/plan.
+/evals/

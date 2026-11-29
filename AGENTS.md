@@ -68,8 +68,9 @@ open-job-search goes step by step, and each step is finished before the next one
 2. **Past lives:** other jobs they've had, and what those gave them.
 3. **Roles to aim for:** what they want to look for and why, how well their profile backs it (gently, and their choice always wins), how many searches that makes, and the job titles each one looks for.
 4. **What you want from the job:** for each search, where and how they work, pay, the kind of company, what rules a job out and what matters most, each with the reason why.
+5. **Finding and scoring jobs:** for each search, the job boards that fit, each promising ad read and judged against them (band, why it fits, what's missing, how sure), the ones worth applying to saved, and a plan for how often to look again.
 
-More steps come later. Steps 1 and 2 are discovery: learn everything about them first. Step 3 turns that into searches. Steps 1 to 3 are done once per person; step 4 onwards is done per search, so a second search never repeats discovery. The person decides when a step is done (`ojs flow done <step>`); tell them the more they fill in, the better the roles we can find.
+More steps come later. Steps 1 and 2 are discovery: learn everything about them first. Step 3 turns that into searches. Steps 1 to 3 are done once per person; steps 4 and 5 are done per search, so a second search never repeats discovery. The person decides when a step is done (`ojs flow done <step>`); tell them the more they fill in, the better the roles we can find.
 
 The workflows are skills in [`.agents/skills/`](.agents/skills/) (Claude Code sees the same files through `.claude/skills/`). If your agent doesn't load skills by itself, read the `SKILL.md` and follow it.
 
@@ -81,6 +82,7 @@ The workflows are skills in [`.agents/skills/`](.agents/skills/) (Claude Code se
 | [past-lives](.agents/skills/past-lives/SKILL.md) | Step 2. Explains why other jobs matter, finds them, sets them up |
 | [targets](.agents/skills/targets/SKILL.md) | Step 3, and any new search later. Roles they want and why, fit against the profile, one search or several, the titles to search for |
 | [preferences](.agents/skills/preferences/SKILL.md) | Step 4, for each search, and whenever their circumstances change. What they want from a job and why, pay, deal-breakers, priorities |
+| [evaluate](.agents/skills/evaluate/SKILL.md) | Step 5, for each search, and "what's new?", "is this one worth it?". Find jobs, read and judge them, go through them with the person, save or dismiss on their say-so, plan the next look |
 
 In all of them: ask **one question per message**, in plain text, and show the exact lines before writing them.
 

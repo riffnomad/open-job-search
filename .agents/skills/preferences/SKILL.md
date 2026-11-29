@@ -76,6 +76,13 @@ Real preferences have conditions. From what they've said, ask about the ones tha
 
 ## 7. What matters most
 
+Before they rank, a moment on the things people tend to under-rate. Generic facts barely change anyone's mind; picturing their own week does. So ask one or two questions about their actual days, picking what fits what they've told you:
+- "Picture a normal week in that job. What would a 50-minute commute each way do to it?"
+- "Think of your best and worst manager. How much did that shape whether you liked the job?"
+- "How would you feel if the job was great but the company might not be there in a year?"
+
+Then one line, once: "Most people find pay matters less to how they feel day to day than they expect, and commute, flexibility and the team more. That's a tendency, not a rule." Don't push. **Their order wins.**
+
 Ask them to put what matters in order, most important first. Offer the usual ones if they're stuck: **pay, flexibility, growth, learning, mission, stability, culture, title, location**. Three to five is plenty. If two really are equal, they can share a place: `priorities: [pay, [flexibility, growth]]`; don't push for ties, an order is more useful. Use those words where they fit, so searches can be compared; their own words are fine too. Ask what's behind the order, and save it in `reasons.priorities`.
 
 Tell them what it's for: it decides which jobs come first. Someone who puts flexibility first sees a remote job paying a bit less above an office job paying more.
