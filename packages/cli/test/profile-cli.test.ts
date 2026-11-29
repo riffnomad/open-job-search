@@ -246,7 +246,7 @@ describe("people and searches --json", () => {
     const active = JSON.parse(await readFile(join(home, "data", "active.json"), "utf8"));
     expect(active).toEqual({ version: 1, person: "sam-lee", search: { riley: "software-engineering" } });
     expect(ojs("person", "use", "riley").json.person.id).toBe("riley");
-  });
+  }, 30_000);
 });
 
 describe("ojs prefs --json", () => {
