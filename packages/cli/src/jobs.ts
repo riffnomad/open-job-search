@@ -46,6 +46,15 @@ import {
   type MaybeSame,
   settlePair,
   type Store,
+  adAge,
+  adDetailsFor,
+  adTextHash,
+  briefHash,
+  hasFullText,
+  isOwnBoard,
+  loadProfile,
+  profileBrief,
+  readFullAd,
 } from "@ojs/core";
 
 type Out = (human: string, data: unknown) => void;
@@ -81,6 +90,11 @@ export const JOBS_HELP = `Jobs (fetching job ads from the sources):
   jobs on <job board>             Switch on a job board that's off by default because using it goes against
                                   the site's terms (linkedin). Shows why first; --yes switches it on
   jobs off <job board>            Switch it off again
+  jobs show <id>                  One job (roleId) in full: its ads, where it's listed, and the whole ad to judge
+                                  it by. When no ad has the whole text, reads one in full from its source
+                                  (Reed, Workday, LinkedIn when switched on); --no-fetch doesn't
+  jobs brief                      Their profile as the AI judges jobs from it: experience only, without name,
+                                  contact details, dates or career breaks
   jobs judge --yaml "<list>"      Save verdicts: [{title: "<ad title>", verdict: core|related|open|different,
                                   level: same|below|above|unclear, of: "<their title>", why: "…"}]
                                   --by person for corrections the person made (kept when titles change)
@@ -101,6 +115,7 @@ interface Flags {
   yes?: boolean;
   file?: string;
   "no-save"?: boolean;
+  "no-fetch"?: boolean;
   since?: string;
   closed?: boolean;
   source?: string;
@@ -568,6 +583,85 @@ async function settleCommand(verdict: "same" | "different", args: string[], f: F
   }
 }
 
+async function showCommand(args: string[], f: Flags, out: Out): Promise<void> {
+  const id = Number.parseInt(args[0] ?? "", 10);
+  if (!(id > 0)) throw new SourceError("usage: ojs jobs show <id> (the roleId from jobs list --json)");
+  const on = (await loadConfig()).jobBoardsOn;
+  const store = openStore(storePath());
+  try {
+    const r = await readFullAd(store, id, { detailsFor: f["no-fetch"] ? () => undefined : (s) => adDetailsFor(s, on), isOwnBoard, env: process.env });
+    if (!r) throw new SourceError(`no job ${id} in the store. jobs list --json gives each job's roleId`);
+    const { role, ad, full, read } = r;
+    const age = adAge(role.firstSeen);
+    const closesAt = role.ads.map((a) => a.job.closesAt).filter(Boolean).sort()[0];
+    const facts = store.db.prepare("SELECT ad_id, text_hash, facts, by, model, at FROM role_facts WHERE role_id = ?").get(role.roleId) as
+      | { ad_id: string; text_hash: string; facts: string; by: string; model: string | null; at: string }
+      | undefined;
+    const text = ad?.job.description?.trim() ?? "";
+    const ads = role.ads.map((a) => ({
+      id: a.job.id,
+      source: a.job.source,
+      url: a.job.url,
+      locations: a.job.locations,
+      pay: a.job.pay,
+      firstSeen: a.firstSeen,
+      lastSeen: a.lastSeen,
+      ...(a.closedAt ? { closedAt: a.closedAt } : {}),
+      fullText: hasFullText(a.job),
+    }));
+    const places = [...new Set(role.ads.flatMap((a) => a.job.locations))];
+    const pay = payLine(role.ads.flatMap((a) => a.job.pay));
+    const readLine = !read
+      ? ""
+      : read.result === "read"
+        ? `Read the whole ad from ${read.adId.split(":")[0]} just now.`
+        : read.result === "gone"
+          ? `${read.adId.split(":")[0]} says that ad is gone: marked closed.`
+          : read.result === "no text"
+            ? `Asked ${read.adId.split(":")[0]} for the whole ad: it had no text.`
+            : `Couldn't read the whole ad from ${read.adId.split(":")[0]}: ${read.why}`;
+    const textNote = !ad ? "No ads saved for this job." : full ? "" : text ? "Only the start of the ad: judge it with low confidence, or open the link." : "No ad text from these sources: open the link to read it.";
+    const human = [
+      `${role.title} at ${role.company}  (job ${role.roleId})`,
+      `  ${[places.slice(0, 3).join("; ") || "no location given", pay, `first seen ${role.firstSeen.slice(0, 10)} (${age.days} day${age.days === 1 ? "" : "s"} ago${age.stale ? ", likely stale" : ""})`, closesAt ? `closes ${closesAt}` : ""].filter(Boolean).join(" · ")}`,
+      "  Ads:",
+      ...ads.map((a) => `    ${a.source.padEnd(16)}${a.closedAt ? `closed ${a.closedAt.slice(0, 10)}` : "open".padEnd(17)}  ${a.url}`),
+      ...(readLine ? ["", `  ${readLine}`] : []),
+      ...(textNote ? ["", `  ${textNote}`] : []),
+      ...(facts ? ["", `  Facts read ${facts.at.slice(0, 10)}${facts.text_hash !== adTextHash(text) ? " (the ad has changed since: read again)" : ""}.`] : []),
+      ...(text ? ["", ...text.split("\n").map((l) => (l ? `  ${l}` : ""))] : []),
+    ];
+    out(human.join("\n").trimEnd(), {
+      roleId: role.roleId,
+      company: role.company,
+      title: role.title,
+      firstSeen: role.firstSeen,
+      lastSeen: role.lastSeen,
+      age,
+      ...(closesAt ? { closesAt } : {}),
+      ads,
+      text: ad ? { adId: ad.job.id, source: ad.job.source, full, hash: adTextHash(text), text } : null,
+      ...(read ? { read } : {}),
+      ...(facts ? { facts: { adId: facts.ad_id, current: facts.text_hash === adTextHash(text), by: facts.by, ...(facts.model ? { model: facts.model } : {}), at: facts.at, facts: JSON.parse(facts.facts) } } : {}),
+    });
+  } finally {
+    store.close();
+  }
+}
+
+async function briefCommand(out: Out): Promise<void> {
+  let person: string;
+  try {
+    person = activePerson();
+  } catch {
+    throw new SourceError("no one is set up in this workspace yet: start with the flow skill");
+  }
+  const profile = await loadProfile();
+  if (!profile.exists && !profile.roles.length) throw new SourceError(`${person} has no profile yet (step 1: import a CV)`);
+  const brief = profileBrief(profile);
+  out(brief, { brief, hash: briefHash(brief), roles: profile.roles.length, pastLives: profile.pastLives.length });
+}
+
 async function judgeCommand(f: Flags, out: Out): Promise<void> {
   if (!f.yaml) throw new SourceError('usage: ojs jobs judge --yaml "[{title: …, verdict: …, of: …, why: …}]" [--by person]');
   const by = f.by ?? "ai";
@@ -605,6 +699,10 @@ export async function jobsCommand(rest: string[], f: Flags, out: Out): Promise<v
       return searchCommand(args, f, out);
     case "judge":
       return judgeCommand(f, out);
+    case "show":
+      return showCommand(args, f, out);
+    case "brief":
+      return briefCommand(out);
     case "list":
       return listCommand(f, out);
     case "same":

@@ -7,22 +7,29 @@
  *       ?keywords=…&location=…&start=…
  *
  * Each page is a short HTML list of job cards (about 10). No login, no key.
+ * A job's own page, with the whole ad, is
+ *
+ *   GET https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{id}
+ *
+ * read only for a job the person is looking at closely (`details`), one at a
+ * time, never for a whole search.
  *
  * LinkedIn's terms forbid "robots or other automated means" without its
  * permission, and its robots.txt asks crawlers to keep out of /jobs-guest/.
  * So this source is the one exception to our rule of reading only what a
  * site's terms allow, and it's off until the person switches it on
  * (`optIn`), after reading why. We keep it gentle: our own name on every
- * request (never a browser's), a pause between pages, few pages, the search
- * results only (never each job's page), and a full stop the first time
+ * request (never a browser's), a pause between pages, few pages, a job's own
+ * page only when the person looks at that job, and a full stop the first time
  * LinkedIn refuses (403, 429, or its own 999).
  */
 import { decodeEntities, htmlToText } from "../html.ts";
 import { type Job, saysRemote } from "../job.ts";
-import { getText, type SearchOptions, type SearchQuery, type SearchResult, type SearchSource, SourceError } from "../source.ts";
+import { type AdDetails, getText, type SearchOptions, type SearchQuery, type SearchResult, type SearchSource, SourceError } from "../source.ts";
 import { parseSalary } from "./remotive.ts";
 
 const API = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search";
+const JOB_PAGE = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting";
 /** Three pages unless asked for more. */
 const DEFAULT_LIMIT = 30;
 /** Ten pages at most per search. */
@@ -33,7 +40,8 @@ const MAX_PAGES = 12;
 
 const NOTICE =
   "LinkedIn's terms forbid automated access without its permission, and its robots.txt asks crawlers to keep out of the pages this reads. " +
-  "ojs reads them anyway, gently: only the search results LinkedIn shows to anyone who isn't signed in, under our own name, a few pages at a time, " +
+  "ojs reads them anyway, gently: only what LinkedIn shows to anyone who isn't signed in, under our own name: a few pages of search results at a time, " +
+  "and a job's own page only when you look at that job closely, " +
   "stopping the moment LinkedIn says no. Nothing is signed in, so your LinkedIn account isn't involved, but LinkedIn may block requests from your " +
   "internet connection for a while. For your own job search only.";
 
@@ -108,6 +116,53 @@ export function parsePage(html: string): { cards: number; jobs: Job[] } {
   return { cards: cards.length, jobs };
 }
 
+/** Everything inside the first element with this class, nested elements of the same tag counted. */
+function innerOf(html: string, cls: string): string | undefined {
+  const open = new RegExp(`<([a-z0-9]+)\\b[^>]*class="[^"]*\\b${cls}\\b[^"]*"[^>]*>`, "i").exec(html);
+  if (!open) return undefined;
+  const tag = open[1]!.toLowerCase();
+  const re = new RegExp(`<(/?)${tag}\\b[^>]*>`, "gi");
+  re.lastIndex = open.index + open[0].length;
+  let depth = 1;
+  for (let m = re.exec(html); m; m = re.exec(html)) {
+    depth += m[1] ? -1 : 1;
+    if (depth === 0) return html.slice(open.index + open[0].length, m.index);
+  }
+  return undefined;
+}
+
+/**
+ * A job's own page: the whole ad, and LinkedIn's criteria (seniority,
+ * employment type, job function, industries) added at the end, labelled.
+ */
+export function parseJobPage(html: string): { text: string; closed: boolean } {
+  const markup = innerOf(html, "show-more-less-html__markup");
+  const text = markup ? htmlToText(markup).trim() : "";
+  const criteria = [...html.matchAll(/class="description__job-criteria-subheader"[^>]*>([\s\S]*?)<\/h3>\s*<span[^>]*class="[^"]*description__job-criteria-text[^"]*"[^>]*>([\s\S]*?)<\/span>/gi)]
+    .map((m) => [clean(htmlToText(m[1]!)), clean(htmlToText(m[2]!))])
+    .filter(([k, v]) => k && v)
+    .map(([k, v]) => `${k}: ${v}`);
+  const closed = /\bclosed-job\b|No longer accepting applications/i.test(html);
+  return { text: [text, criteria.join("\n")].filter(Boolean).join("\n\n"), closed };
+}
+
+/** The whole ad from the job's own page. */
+const details: AdDetails = async (job, opts = {}) => {
+  const id = job.id.split(":").pop() ?? "";
+  if (!/^\d+$/.test(id)) throw new SourceError(`"${job.id}" isn't a LinkedIn job`);
+  let html: string | null;
+  try {
+    html = await getText(`${JOB_PAGE}/${id}`, "LinkedIn", opts, "text/html");
+  } catch (e) {
+    if (e instanceof SourceError && /\b999\b/.test(e.message)) throw new SourceError("LinkedIn turned us away (999). We don't try to get round that; try again another day.");
+    throw e;
+  }
+  if (html === null) return null;
+  const page = parseJobPage(html);
+  if (page.closed && !page.text) return null;
+  return { ...job, ...(page.text ? { description: page.text } : {}) };
+};
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function search(query: SearchQuery, opts: SearchOptions = {}): Promise<SearchResult> {
@@ -153,4 +208,5 @@ export const linkedin: SearchSource = {
   optIn: NOTICE,
   credit: "Jobs from LinkedIn (https://www.linkedin.com/jobs), read unofficially",
   search,
+  details,
 };

@@ -35,7 +35,17 @@ export interface BoardSource {
    */
   parseBoard(input: string, opts?: { named?: boolean }): string | undefined;
   fetchBoard(board: string, opts?: FetchOptions): Promise<BoardResult>;
+  /** Reads one of its ads in full, for a board whose list leaves the text out. */
+  details?: AdDetails;
 }
+
+/**
+ * Reads one ad in full: its whole text, and whatever else only the ad itself
+ * says. Returns the job with that added, or null when the ad is gone. One
+ * call per ad, so only for the few jobs being looked at closely, never for a
+ * whole search.
+ */
+export type AdDetails = (job: Job, opts?: SearchOptions) => Promise<Job | null>;
 
 /** What to look for on a job board. */
 export interface SearchQuery {
@@ -83,6 +93,8 @@ export interface SearchSource {
    * it goes against the site's terms: why, in plain words, shown before they do.
    */
   optIn?: string;
+  /** Reads one of its ads in full, for a board whose search sends only part of the ad, or none. */
+  details?: AdDetails;
   search(query: SearchQuery, opts?: SearchOptions): Promise<SearchResult>;
 }
 

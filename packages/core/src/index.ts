@@ -18,3 +18,4 @@ export * from "./profile/gaps.ts";
 export * from "./profile/extract.ts";
 export * from "./profile/dates.ts";
 export * from "./profile/import.ts";
+export * from "./profile/brief.ts";
