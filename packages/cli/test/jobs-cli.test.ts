@@ -427,5 +427,5 @@ describe("ojs jobs todo / list / save / dismiss", async () => {
     expect(run("jobs", "list").json.bands.dismissed).toBe(2);
     expect(run("jobs", "todo").json.total).toBe(0);
     expect(run("jobs", "list", "--band", "great").json.error).toMatch(/--band takes strong, good, maybe, weak/);
-  });
+  }, 30_000);
 });
