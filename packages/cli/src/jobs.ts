@@ -89,6 +89,25 @@ import {
   savedFit,
   sayFitCounts,
   type SavedFacts,
+  answerNudge,
+  BANDS,
+  capPerCompany,
+  compareEvaluations,
+  dismissNudges,
+  DISMISS_REASONS,
+  DISMISS_REASON_IDS,
+  type DismissReason,
+  fitCounts,
+  LIST_LIMIT,
+  markSeen,
+  NUDGE_AFTER,
+  type Nudge,
+  type Preferences,
+  roleViews,
+  type RoleView,
+  setRoleState,
+  todoFor,
+  type TodoItem,
 } from "@ojs/core";
 
 type Out = (human: string, data: unknown) => void;
@@ -112,11 +131,25 @@ export const JOBS_HELP = `Jobs (fetching job ads from the sources):
                                   Jobs your AI found itself, from a source ojs can't reach (indeed: through
                                   Indeed's connector in Claude), judged and shown like any other.
                                   A YAML or JSON list of {title, company, url, location, pay, postedAt}
-  jobs list                       The jobs this search has found before, newest to it first, judged as above.
+  jobs list                       The jobs this search has found, by band: saved ones, then up to 10 strong and
+                                  good (newest first, at most 2 per company), then jobs not judged yet; the rest
+                                  counted. --band <strong|good|maybe|weak>, --ruled-out, --dismissed, --all.
+                                  An ad first seen over 30 days ago says it may be filled. Jobs shown stop being new.
                                   --since <date|7d|24h> only those first found since, --source <id> from one
                                   source, --closed also jobs whose ads have all closed
                                   fetch, search and from save what they find (data/jobs.db) and mark jobs the
                                   search hasn't seen before as new; --no-save just looks
+  jobs todo                       Open jobs still to read (facts) or judge (fit), or whose fit is out of date:
+                                  jobs like theirs by title first, newest first, 10 at a time (--limit <n>).
+                                  --judge has your AI do them one at a time
+  jobs save <id> [<id>…]          Keep a job: listed first, even after its ad closes. --why "…"
+  jobs dismiss <id> [<id>…] --reason <reason> [--why "…"]
+                                  Hide a job. Reasons: place, work-mode, pay, too-junior, too-senior, company,
+                                  contract, skills, judgment (the band was wrong, not what they want), other.
+                                  The same reason three times: jobs list asks whether a preference should change
+  jobs restore <id> [<id>…]       Undo a save or a dismissal
+  jobs nudge <reason> --changed | --kept
+                                  The person's answer to that question; asked again only after three more
   jobs same <id> <id>             Two jobs (roleId) are one, seen at different sources: merged, every ad kept
   jobs different <id> <id>        They're different jobs: never asked about again. Both take --why "…",
                                   and --by person for the person's own call. Jobs that may be the same come
@@ -166,6 +199,12 @@ interface Flags {
   closed?: boolean;
   source?: string;
   again?: boolean;
+  band?: string;
+  "ruled-out"?: boolean;
+  dismissed?: boolean;
+  reason?: string;
+  changed?: boolean;
+  kept?: boolean;
 }
 
 type Tag = TitleCall["verdict"] | "unjudged";
@@ -240,11 +279,23 @@ function activeWho(): { person: string; search: string } | undefined {
   }
 }
 
-type Shown = JobGroup & { tag?: Tag; match?: TitleCall; new?: boolean; firstSeen?: string; roleId?: number; alsoOn?: AlsoOn[]; maybeSame?: MaybeSame[] };
+type Shown = JobGroup & {
+  tag?: Tag;
+  match?: TitleCall;
+  new?: boolean;
+  firstSeen?: string;
+  roleId?: number;
+  alsoOn?: AlsoOn[];
+  maybeSame?: MaybeSame[];
+  /** Shown in place of the title verdict (jobs list: the band). */
+  label?: string;
+  /** Lines under the title (jobs list: how it fits, its age). */
+  lines?: string[];
+};
 
 function groupLines(g: Shown, full = false, company = false, label = ""): string[] {
   const m = g.match;
-  const tag = g.tag ? LABEL[g.tag] : "";
+  const tag = g.label ?? (g.tag ? LABEL[g.tag] : "");
   const notes = [m?.level && m.level !== "same" ? LEVEL_TEXT[m.level] : "", m?.verdict === "open" ? `if ${m.if ?? "its condition holds"}` : "", m?.verdict === "excluded" ? `"${m.word}"` : ""].filter(Boolean);
   const extra = notes.length ? `  (${notes.join("; ")})` : "";
   const why = m?.why && m.by !== "rule" && g.tag !== "different" ? m.why : "";
@@ -260,6 +311,7 @@ function groupLines(g: Shown, full = false, company = false, label = ""): string
   return [
     `${tag.padEnd(12)}${g.title}${extra}`,
     ...(why ? [`${pad}${why}${m?.by === "person" ? " (you said)" : ""}`] : []),
+    ...(g.lines ?? []).map((l) => `${pad}${l}`),
     `${pad}${facts.join(" · ")}`,
     `${pad}${g.jobs[0]!.url}${ads}`,
     ...(also.length ? [`${pad}Also on ${also.join(", ")}`] : []),
@@ -337,6 +389,14 @@ interface Read {
   firstSeen?: Map<string, string>;
   /** Each job's role, by job id (jobs read back from the store): ads of one role are shown as one job. */
   roleOf?: Map<string, number>;
+  /** jobs list: shown by band, with the search's own calls on each job. */
+  triage?: Triage;
+}
+
+interface Triage {
+  who: { person: string; search: string };
+  views: Map<number, RoleView>;
+  nudges: Nudge[];
 }
 
 /** Ads on the company's own board give a job its link before job boards' copies. */
@@ -403,6 +463,8 @@ async function showJobs(r: Read, limit: number | undefined, f: Flags, out: Out):
   });
   const lvl = (g: Shown) => (g.match?.level ? LEVEL_ORDER[g.match.level] : 9);
   groups.sort((a, b) => (has ? ORDER[a.tag!] - ORDER[b.tag!] || lvl(a) - lvl(b) : 0) || (b.postedAt ?? "").localeCompare(a.postedAt ?? ""));
+
+  if (r.triage) return showTriage(r, r.triage, groups, has ? st : undefined, limit, f, out);
 
   const counts = has ? Object.fromEntries((Object.keys(ORDER) as Tag[]).map((k) => [k, groups.filter((g) => g.tag === k).length])) as Record<Tag, number> : undefined;
   const levels = has ? Object.fromEntries(LEVELS.map((l) => [l, groups.filter((g) => SHOWN.has(g.tag!) && g.match?.level === l).length])) as Record<Level, number> : undefined;
@@ -570,17 +632,37 @@ export function parseSince(s: string, now = new Date()): string {
   return new Date(t).toISOString();
 }
 
+/** What a search's jobs are judged from: its preferences and the profile brief (empty before there's a profile). */
+async function judgingContext(who: { person: string; search: string }): Promise<{ preferences: Preferences; brief: string }> {
+  const view = await preferencesFor(personDir(undefined, who.person), searchDir(undefined, who.person));
+  const profile = await loadProfile();
+  return { preferences: view.preferences, brief: profile.exists || profile.roles.length ? profileBrief(profile) : "" };
+}
+
+/** How every role in the search stands now, from what's saved. */
+async function searchViews(store: Store, who: { person: string; search: string }, roleIds?: number[]): Promise<Map<number, RoleView>> {
+  const c = await judgingContext(who);
+  return roleViews(store, { ...who, ...c, isOwnBoard, ...(roleIds ? { roleIds } : {}) });
+}
+
 async function listCommand(f: Flags, out: Out): Promise<void> {
   const who = activeWho();
   if (!who) throw new SourceError("which search? Saved jobs belong to a search: `ojs search use <name>`, or --search");
+  if (f.band && !(BANDS as readonly string[]).includes(f.band)) throw new SourceError(`--band takes ${[...BANDS].reverse().join(", ")}`);
   const since = f.since ? parseSince(f.since) : undefined;
   const store = openStore(storePath());
   let roles;
+  let views: Map<number, RoleView>;
+  let nudges: Nudge[];
   try {
-    roles = searchRoles(store, who.person, who.search, { ...(since ? { since } : {}), ...(f.source ? { source: f.source.toLowerCase() } : {}), ...(f.closed ? { closed: true } : {}) });
+    // Closed ones too: a saved job whose ad has closed is still shown, saying so.
+    roles = searchRoles(store, who.person, who.search, { ...(since ? { since } : {}), ...(f.source ? { source: f.source.toLowerCase() } : {}), closed: true });
+    views = await searchViews(store, who, roles.map((r) => r.roleId));
+    nudges = dismissNudges(store, who.person, who.search);
   } finally {
     store.close();
   }
+  roles = roles.filter((r) => { const v = views.get(r.roleId); return !v || v.open || f.closed || v.state.state === "saved" || (f.dismissed && v.state.state === "dismissed"); });
   const firstSeen = new Map<string, string>();
   const roleOf = new Map<string, number>();
   for (const r of roles)
@@ -590,7 +672,7 @@ async function listCommand(f: Flags, out: Out): Promise<void> {
     }
   return showJobs(
     {
-      heading: `${who.person}'s "${who.search}" search, saved jobs${since ? ` first found since ${since.slice(0, 16).replace("T", " ")}` : ""}${f.source ? ` from ${f.source}` : ""}`,
+      heading: `${who.person}'s "${who.search}" search${since ? `, jobs first found since ${since.slice(0, 16).replace("T", " ")}` : ""}${f.source ? ` from ${f.source}` : ""}`,
       jobs: roles.flatMap((r) => r.jobs),
       ms: 0,
       fetchedAt: new Date().toISOString(),
@@ -599,12 +681,266 @@ async function listCommand(f: Flags, out: Out): Promise<void> {
       manyCompanies: true,
       firstSeen,
       roleOf,
+      triage: { who, views, nudges },
       data: { list: true, search: who, ...(since ? { since } : {}), ...(f.source ? { source: f.source } : {}), ...(f.closed ? { closed: true } : {}) },
     },
     parseLimit(f),
     f,
     out,
   );
+}
+
+const BAND_LABEL: Record<Evaluation["band"], string> = { strong: "strong", good: "good", maybe: "maybe", weak: "weak" };
+
+type Item = Shown & { view: RoleView };
+
+/** The lines under a job in the list: how it fits and anything worth knowing before opening it. */
+function itemLines(v: RoleView): string[] {
+  const e = v.current?.evaluation;
+  const first = [`job ${v.roleId}`];
+  if (e) {
+    if (e.fit) first.push(sayFitCounts(e.fit, v.current!.fit));
+    first.push(`confidence ${e.confidence.level}`);
+    if (e.ruledOutBy[0]) first.push(`ruled out: ${e.ruledOutBy[0].rule}`);
+    if (e.cantApplyBy[0]) first.push(`can't apply: ${e.cantApplyBy[0].text}`);
+  } else {
+    const todo = todoFor(v);
+    if (v.oldBand && todo) first.push(`was ${v.oldBand}; ${todo.why}`);
+    else if (todo) first.push(`next: ${todo.why} (${todo.run})`);
+  }
+  const notes: string[] = [];
+  if (v.state.state === "saved") notes.push(`saved ${v.state.at?.slice(0, 10) ?? ""}`.trim());
+  if (v.state.state === "dismissed") notes.push(`dismissed${v.state.reason ? `: ${DISMISS_REASONS[v.state.reason].says}` : ""}${v.state.why ? ` (${v.state.why})` : ""}`);
+  if (!v.open) notes.push(`the ad closed ${v.closedAt?.slice(0, 10) ?? ""}`.trim());
+  else if (v.age.stale) notes.push(`may be filled: first seen ${v.age.days} days ago`);
+  return [first.join(" · "), ...(notes.length ? [notes.join(" · ")] : [])];
+}
+
+/** jobs list: saved jobs, then the strong and good ones, then those not judged yet; the rest counted. */
+function showTriage(r: Read, t: Triage, groups: Shown[], st: { person: string; search: string; titles: Titles } | undefined, limit: number | undefined, f: Flags, out: Out): void {
+  const items: Item[] = groups.flatMap((g) => {
+    const view = g.roleId !== undefined ? t.views.get(g.roleId) : undefined;
+    if (!view) return [];
+    const e = view.current?.evaluation;
+    const label = e ? (e.status === "ruled-out" ? "ruled out" : e.status === "cant-apply" ? "can't apply" : BAND_LABEL[e.band]) : g.tag ? LABEL[g.tag] : "to judge";
+    return [{ ...g, view, new: view.state.state === "new", label, lines: itemLines(view) }];
+  });
+  const byEval = (a: Item, b: Item) => compareEvaluations({ evaluation: a.view.current!.evaluation, firstSeen: a.view.firstSeen }, { evaluation: b.view.current!.evaluation, firstSeen: b.view.firstSeen });
+  const dismissed = items.filter((x) => x.view.state.state === "dismissed");
+  const active = items.filter((x) => x.view.state.state !== "dismissed");
+  const saved = active.filter((x) => x.view.state.state === "saved");
+  const rest = active.filter((x) => x.view.state.state !== "saved" && (x.view.open || f.closed));
+  const scored = rest.filter((x) => x.view.current).sort(byEval);
+  const listed = scored.filter((x) => x.view.current!.evaluation.status === "listed");
+  const ruledOut = scored.filter((x) => x.view.current!.evaluation.status !== "listed");
+  const notJudged = rest.filter((x) => !x.view.current);
+  const inBand = (b: string) => listed.filter((x) => x.view.current!.evaluation.band === b);
+  const bands = Object.fromEntries([...BANDS].reverse().map((b) => [b, inBand(b).length])) as Record<string, number>;
+  const looksLike = (x: Item) => !st || SHOWN.has(x.tag!);
+  const cap = limit ?? LIST_LIMIT;
+
+  const sections: { title: string; items: Item[] }[] = [];
+  const more = new Map<string, number>();
+  const capped = (xs: Item[]) => {
+    if (f.all) return xs;
+    const c = capPerCompany(xs);
+    for (const [k, n] of c.more) more.set(k, (more.get(k) ?? 0) + n);
+    return c.kept.slice(0, cap);
+  };
+  if (f.dismissed) sections.push({ title: "Dismissed (jobs restore <id> brings one back)", items: dismissed });
+  else if (f["ruled-out"]) sections.push({ title: "Ruled out or can't apply", items: ruledOut });
+  else if (f.band) sections.push({ title: `${BAND_WORD[f.band as Evaluation["band"]]}`, items: capped(inBand(f.band)) });
+  else {
+    if (saved.length) sections.push({ title: "Saved", items: saved });
+    const top = capped([...inBand("strong"), ...inBand("good")]);
+    if (f.all) for (const b of ["maybe", "weak"]) if (inBand(b).length) sections.push({ title: BAND_WORD[b as Evaluation["band"]], items: inBand(b) });
+    sections.splice(saved.length ? 1 : 0, 0, { title: "Strong and good", items: top });
+    if (f.all && ruledOut.length) sections.push({ title: "Ruled out or can't apply", items: ruledOut });
+    const waiting = f.all ? notJudged : notJudged.filter(looksLike).slice(0, cap);
+    if (waiting.length) sections.push({ title: "Not judged yet", items: waiting });
+  }
+  const shown = sections.flatMap((s) => s.items);
+
+  const summary = [
+    ...[...BANDS].reverse().filter((b) => bands[b]).map((b) => `${bands[b]} ${b}`),
+    ruledOut.length && `${ruledOut.length} ruled out`,
+    notJudged.length && `${notJudged.length} not judged yet`,
+    saved.length && `${saved.length} saved`,
+    dismissed.length && `${dismissed.length} dismissed`,
+  ].filter(Boolean);
+  const human: string[] = [`${r.heading}: ${active.length} job${active.length === 1 ? "" : "s"}${summary.length ? ` · ${summary.join(" · ")}` : ""}`, ...r.notes];
+  for (const s of sections) {
+    if (!s.items.length && s.title !== "Strong and good") continue;
+    while (human.at(-1) === "") human.pop();
+    human.push("", `${s.title}${s.items.length ? "" : ": none yet"}`);
+    if (s.items.length) human.push("", ...s.items.flatMap((g) => [...groupLines(g, f.full, r.manyCompanies), ""]));
+  }
+  const hints: string[] = [];
+  for (const [company, n] of more) hints.push(`+${n} more at ${company} (a few per company keeps the list varied): --all shows them`);
+  if (!f.band && !f.all && !f.dismissed && !f["ruled-out"]) {
+    const lower = ["maybe", "weak"].filter((b) => bands[b]);
+    if (lower.length) hints.push(`${lower.map((b) => `${bands[b]} ${b}`).join(", ")}: --band ${lower.join("|")}`);
+    const hiddenTop = inBand("strong").length + inBand("good").length - (sections.find((s) => s.title === "Strong and good")?.items.length ?? 0) - [...more.values()].reduce((a, b) => a + b, 0);
+    if (hiddenTop > 0) hints.push(`${hiddenTop} more strong or good: --limit <n> or --all`);
+    if (ruledOut.length) hints.push(`${ruledOut.length} ruled out: --ruled-out`);
+    if (dismissed.length) hints.push(`${dismissed.length} dismissed: --dismissed`);
+    const notShown = notJudged.length - (sections.find((s) => s.title === "Not judged yet")?.items.length ?? 0);
+    if (notShown > 0) hints.push(`${notShown} more not judged yet${st ? " (some are different jobs by title)" : ""}: --all shows them`);
+  }
+  const todo = notJudged.filter((x) => todoFor(x.view)).length;
+  if (todo) hints.push(`${todo} job${todo === 1 ? "" : "s"} to read or judge: ojs jobs todo`);
+  if (hints.length) human.push(...hints);
+  for (const n of t.nudges) {
+    human.push(
+      "",
+      `You've dismissed ${n.count} jobs as "${n.says}" (${n.roles.slice(0, 3).map((x) => `${x.title} at ${x.company}`).join("; ")}${n.count > 3 ? "…" : ""}).`,
+      `  Worth a look at ${n.prefs.join(", ")} in this search's preferences? Change them only if they agree (ojs prefs set), then ojs jobs nudge ${n.reason} --changed; or ojs jobs nudge ${n.reason} --kept to leave them.`,
+    );
+  }
+  human.push(`\nRead from the store, ${r.fetchedAt}.`);
+
+  // Shown to the person: no longer new.
+  if (!f.dismissed) {
+    const store = openStore(storePath());
+    try {
+      markSeen(store, t.who.person, t.who.search, shown.map((x) => x.view.roleId));
+    } finally {
+      store.close();
+    }
+  }
+
+  out(human.join("\n").trimEnd(), {
+    ...r.data,
+    fetchedAt: r.fetchedAt,
+    total: active.length,
+    titlesFrom: st ? { person: st.person, search: st.search } : null,
+    bands: { ...bands, ruledOut: ruledOut.length, notJudged: notJudged.length, saved: saved.length, dismissed: dismissed.length },
+    todo,
+    ...(more.size ? { moreAt: Object.fromEntries(more) } : {}),
+    ...(t.nudges.length ? { nudges: t.nudges } : {}),
+    shown: shown.length,
+    jobs: shown.map(({ view, lines: _l, label: _b, ...g }) => {
+      const e = view.current?.evaluation;
+      return {
+        ...(f.full ? g : { ...g, jobs: g.jobs.map(({ description, ...x }) => x) }),
+        state: view.state.state,
+        ...(view.state.reason ? { reason: view.state.reason } : {}),
+        ...(view.state.why ? { stateWhy: view.state.why } : {}),
+        age: view.age,
+        open: view.open,
+        ...(e
+          ? { band: e.band, status: e.status, confidence: e.confidence.level, ...(e.fit ? { fit: fitCounts(view.current!.fit) } : {}) }
+          : { needs: todoFor(view) ?? null, ...(view.oldBand ? { oldBand: view.oldBand } : {}) }),
+      };
+    }),
+  });
+}
+
+/** Title order for the to-do list: jobs like theirs first. */
+const TODO_ORDER: Record<Tag, number> = { core: 0, related: 1, open: 2, unjudged: 3, different: 9, excluded: 9 };
+
+async function todoCommand(f: Flags, out: Out): Promise<void> {
+  const who = activeWho();
+  if (!who) throw new SourceError("which search? Jobs are read and judged for a search: `ojs search use <name>`, or --search");
+  const limit = parseLimit(f) ?? LIST_LIMIT;
+  const store = openStore(storePath());
+  let views: Map<number, RoleView>;
+  try {
+    views = await searchViews(store, who);
+  } finally {
+    store.close();
+  }
+  const st = await searchTitles();
+  const calls = "titles" in st ? (await knownCalls([...views.values()].map((v) => v.title), st.titles, searchDir())).calls : undefined;
+  const tagOf = (v: RoleView): Tag => (calls ? (calls.get(v.title)?.verdict ?? "unjudged") : "unjudged");
+  const all = [...views.values()]
+    .filter((v) => TODO_ORDER[tagOf(v)] < 9)
+    .map((v) => ({ v, todo: todoFor(v) }))
+    .filter((x): x is { v: RoleView; todo: TodoItem } => !!x.todo)
+    .sort((a, b) => TODO_ORDER[tagOf(a.v)] - TODO_ORDER[tagOf(b.v)] || b.v.firstSeen.localeCompare(a.v.firstSeen));
+  const items = all.slice(0, limit);
+  const head = `${who.person}'s "${who.search}" search: ${all.length} job${all.length === 1 ? "" : "s"} to read or judge${all.length > items.length ? ` (the first ${items.length}: jobs like theirs by title, newest first)` : ""}`;
+
+  if (!f.judge) {
+    const lines = items.map((x) => `  job ${String(x.todo.roleId).padEnd(5)} ${x.todo.title} at ${x.todo.company}: ${x.todo.why}  (${x.todo.run})`);
+    return out(
+      [head, ...(items.length ? ["", ...lines, "", "Each command shows the question and the ad; --judge has your AI do them one at a time."] : ["", "Nothing to do: every open job has a band that holds."])].join("\n"),
+      { search: who, total: all.length, todo: items.map((x) => ({ ...x.todo, title: x.todo.title, tag: tagOf(x.v) })) },
+    );
+  }
+
+  // The provider path: each job's facts (if needed) and fit, one at a time, as `jobs fit <id> --judge` does.
+  const done: { roleId: number; title: string; company: string; band?: string; status?: string; error?: string }[] = [];
+  for (const [i, x] of items.entries()) {
+    if (!f.json) process.stderr.write(`  ${i + 1}/${items.length} ${x.todo.title} at ${x.todo.company}…\n`);
+    let data: { band?: string; status?: string } | undefined;
+    try {
+      await fitCommand([String(x.todo.roleId)], { ...f, judge: true, json: true, again: false }, (_h, d) => { data = d as typeof data; });
+      done.push({ roleId: x.todo.roleId, title: x.todo.title, company: x.todo.company, ...(data?.band ? { band: data.band } : {}), ...(data?.status ? { status: data.status } : {}) });
+    } catch (e) {
+      const error = (e as Error).message;
+      const again = done.at(-1)?.error === error;
+      done.push({ roleId: x.todo.roleId, title: x.todo.title, company: x.todo.company, error });
+      // The same failure twice running (a provider that isn't set up, a key that's wrong): the rest would fail too.
+      if (again) break;
+    }
+  }
+  const lines = done.map((d) => `  job ${String(d.roleId).padEnd(5)} ${d.title} at ${d.company}: ${d.error ? `not judged: ${d.error}` : (d.status === "ruled-out" ? "ruled out" : d.status === "cant-apply" ? "can't apply" : d.band)}`);
+  const left = all.length - done.filter((d) => !d.error).length;
+  out([head, "", ...lines, ...(left ? ["", `${left} still to do: run it again, or --limit <n>.`] : []), "", "ojs jobs list shows them by band."].join("\n"), { search: who, total: all.length, judged: done, left });
+}
+
+async function stateCommand(state: "saved" | "dismissed" | "seen", args: string[], f: Flags, out: Out): Promise<void> {
+  const verb = { saved: "save", dismissed: "dismiss", seen: "restore" }[state];
+  const ids = args.map((a) => Number.parseInt(a, 10));
+  if (!ids.length || ids.some((n) => !(n > 0)))
+    throw new SourceError(`usage: ojs jobs ${verb} <id> [<id>…]${state === "dismissed" ? ` --reason <${DISMISS_REASON_IDS.join("|")}> [--why "…"]` : state === "saved" ? ' [--why "…"]' : ""} (the roleId from jobs list)`);
+  const reason = f.reason?.trim().toLowerCase();
+  if (reason && state !== "dismissed") throw new SourceError("--reason is for jobs dismiss");
+  if (reason && !(DISMISS_REASON_IDS as string[]).includes(reason)) throw new SourceError(`"${f.reason}" isn't a reason. Reasons: ${DISMISS_REASON_IDS.map((r) => `${r} (${DISMISS_REASONS[r as DismissReason].says})`).join(", ")}`);
+  const by = f.by ?? "person";
+  if (by !== "person" && by !== "agent") throw new SourceError("--by takes person or agent");
+  const who = activeWho();
+  if (!who) throw new SourceError("which search? A job is saved or dismissed for a search: `ojs search use <name>`, or --search");
+  const why = f.why?.join("; ");
+  const store = openStore(storePath());
+  try {
+    const views = await searchViews(store, who, ids);
+    const done = store.tx(() =>
+      ids.map((id) => {
+        const v = views.get(id);
+        const band = v?.current?.evaluation.band;
+        const s = setRoleState(store, { ...who, roleId: id, state, by, ...(reason ? { reason: reason as DismissReason } : {}), ...(why ? { why } : {}), ...(band ? { band } : {}) });
+        return { roleId: id, title: v?.title ?? "", company: v?.company ?? "", ...s };
+      }),
+    );
+    const nudges = state === "dismissed" ? dismissNudges(store, who.person, who.search) : [];
+    const said = { saved: "Saved", dismissed: "Dismissed", seen: "Restored" }[state];
+    const lines = done.map((d) => `${said} job ${d.roleId}${d.title ? `: ${d.title} at ${d.company}` : ""}${d.reason ? ` (${DISMISS_REASONS[d.reason].says})` : ""}.`);
+    if (state === "dismissed" && !reason) lines.push(`No reason given. A reason (--reason ${DISMISS_REASON_IDS.join("|")}) helps: when one keeps coming up, the list asks whether a preference should change.`);
+    if (state === "dismissed") lines.push(`Hidden from jobs list; jobs restore ${ids.join(" ")} brings ${ids.length === 1 ? "it" : "them"} back.`);
+    if (reason === "judgment") lines.push("Kept as a disagreement with the judgment: it doesn't change any preference.");
+    for (const n of nudges) lines.push(`That's ${n.count} dismissed as "${n.says}": worth a look at ${n.prefs.join(", ")}? Only if they agree (ojs prefs set), then ojs jobs nudge ${n.reason} --changed; or --kept.`);
+    out(lines.join("\n"), { search: who, state, jobs: done, ...(nudges.length ? { nudges } : {}) });
+  } finally {
+    store.close();
+  }
+}
+
+async function nudgeCommand(args: string[], f: Flags, out: Out): Promise<void> {
+  const reason = args[0]?.trim().toLowerCase();
+  if (!reason || f.changed === f.kept) throw new SourceError(`usage: ojs jobs nudge <reason> --changed | --kept. Reasons: ${DISMISS_REASON_IDS.join(", ")}`);
+  if (!(DISMISS_REASON_IDS as string[]).includes(reason)) throw new SourceError(`"${reason}" isn't a reason. Reasons: ${DISMISS_REASON_IDS.join(", ")}`);
+  const who = activeWho();
+  if (!who) throw new SourceError("which search? `ojs search use <name>`, or --search");
+  const answer = f.changed ? "changed" : "kept";
+  const store = openStore(storePath());
+  try {
+    answerNudge(store, { ...who, reason: reason as DismissReason, answer });
+  } finally {
+    store.close();
+  }
+  out(`Noted: preferences ${answer === "changed" ? "changed" : "kept as they are"}. Asked again only after another ${NUDGE_AFTER} jobs dismissed for that reason.`, { search: who, reason, answer });
 }
 
 async function settleCommand(verdict: "same" | "different", args: string[], f: Flags, out: Out): Promise<void> {
@@ -643,6 +979,9 @@ async function showCommand(args: string[], f: Flags, out: Out): Promise<void> {
     const closesAt = role.ads.map((a) => a.job.closesAt).filter(Boolean).sort()[0];
     const facts = savedFacts(store, role.roleId);
     const text = ad?.job.description?.trim() ?? "";
+    // Looked at closely: no longer new to the search.
+    const who = activeWho();
+    if (who) markSeen(store, who.person, who.search, [id, role.roleId]);
     const ads = role.ads.map((a) => ({
       id: a.job.id,
       source: a.job.source,
@@ -1028,6 +1367,16 @@ export async function jobsCommand(rest: string[], f: Flags, out: Out): Promise<v
       return fitCommand(args, f, out);
     case "list":
       return listCommand(f, out);
+    case "todo":
+      return todoCommand(f, out);
+    case "save":
+      return stateCommand("saved", args, f, out);
+    case "dismiss":
+      return stateCommand("dismissed", args, f, out);
+    case "restore":
+      return stateCommand("seen", args, f, out);
+    case "nudge":
+      return nudgeCommand(args, f, out);
     case "same":
     case "different":
       return settleCommand(sub, args, f, out);

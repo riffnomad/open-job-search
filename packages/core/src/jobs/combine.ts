@@ -272,14 +272,18 @@ export function adAge(firstSeen: string, now: Date = new Date()): { days: number
   return { days, stale: days > STALE_DAYS };
 }
 
-/** For sorting: listed before ruled out, then band, then Want, then the freshest ad (newest first seen). */
+/**
+ * For sorting: listed before ruled out, then band, then the freshest (by the
+ * day first seen: about half of applications go to ads under two days old),
+ * then Want.
+ */
 export function compareEvaluations(a: { evaluation: Evaluation; firstSeen: string }, b: { evaluation: Evaluation; firstSeen: string }): number {
   const status = (e: Evaluation) => (e.status === "listed" ? 0 : 1);
   const mid = (e: Evaluation) => (e.want ? (e.want.low + e.want.high) / 2 : 0);
   return (
     status(a.evaluation) - status(b.evaluation) ||
     bandIndex(b.evaluation.band) - bandIndex(a.evaluation.band) ||
-    mid(b.evaluation) - mid(a.evaluation) ||
-    b.firstSeen.localeCompare(a.firstSeen)
+    b.firstSeen.slice(0, 10).localeCompare(a.firstSeen.slice(0, 10)) ||
+    mid(b.evaluation) - mid(a.evaluation)
   );
 }

@@ -130,6 +130,18 @@ const MIGRATIONS: string[] = [
      failed INTEGER NOT NULL DEFAULT 0,
      PRIMARY KEY (model, kind)
    );`,
+  // 5: triage. Why a job was dismissed (a reason from a short list, mapped to preferences), the band it had then,
+  // and the person's answer when repeated reasons suggested a preference change.
+  `ALTER TABLE search_roles ADD COLUMN state_reason TEXT;
+   ALTER TABLE search_roles ADD COLUMN state_band TEXT;
+   CREATE TABLE dismiss_nudges (
+     person TEXT NOT NULL,
+     search TEXT NOT NULL,
+     reason TEXT NOT NULL,
+     answer TEXT NOT NULL CHECK (answer IN ('changed', 'kept')),
+     at TEXT NOT NULL,
+     PRIMARY KEY (person, search, reason)
+   );`,
 ];
 
 export const STORE_VERSION = MIGRATIONS.length;
