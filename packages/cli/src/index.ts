@@ -26,6 +26,7 @@ import pkg from "../package.json" with { type: "json" };
 import { FLOW_HELP, flowCommand } from "./flow.ts";
 import { JOBS_HELP, jobsCommand } from "./jobs.ts";
 import { PAY_HELP, payCommand } from "./pay.ts";
+import { COMPANIES_HELP, companiesCommand } from "./companies.ts";
 import { PEOPLE_HELP, personCommand, searchCommand, workingOnSummary } from "./people.ts";
 import { PREFS_HELP, prefsCommand } from "./prefs.ts";
 import { PRIVACY_HELP, privacyCommand } from "./privacy.ts";
@@ -57,6 +58,7 @@ ${FLOW_HELP}
 ${PROFILE_HELP}
 ${JOBS_HELP}
 ${PAY_HELP}
+${COMPANIES_HELP}
 ${PRIVACY_HELP}
 Global options:
   --json                   Machine-readable output (for scripts and AI agents)
@@ -133,6 +135,9 @@ const { values, positionals } = parseArgs({
     paste: { type: "boolean", default: false },
     extracted: { type: "string" },
     file: { type: "string" },
+    "no-save": { type: "boolean", default: false },
+    since: { type: "string" },
+    closed: { type: "boolean", default: false },
     yes: { type: "boolean", short: "y", default: false },
   },
 });
@@ -298,6 +303,9 @@ async function main(): Promise<void> {
       return jobsCommand(rest, values, out);
     case "pay":
       return payCommand(rest, values, out);
+    case "companies":
+    case "company":
+      return companiesCommand(cmd, rest, values, out);
     case "doctor":
       return doctor();
     default:

@@ -1,3 +1,5 @@
+import { sightingOf, type CompanySighting } from "./companies.ts";
+import type { Job } from "./job.ts";
 import type { BoardSource, SearchSource } from "./source.ts";
 import { SourceError } from "./source.ts";
 import { adzuna } from "./sources/adzuna.ts";
@@ -27,6 +29,10 @@ export * from "./judge.ts";
 export * from "./xml.ts";
 export * from "./mcp.ts";
 export * from "./handed.ts";
+export * from "./store.ts";
+export * from "./companies.ts";
+export * from "./saved.ts";
+export * from "./same.ts";
 export { LEVELSFYI_CREDIT, lookUpPay, splitLevel, type CompanyPay, type LevelPay, type PayAnswer, type PayQuestion } from "./sources/levelsfyi.ts";
 export { adzuna, arbeitnow, ashby, dice, greenhouse, hackernews, lever, levelsfyi, linkedin, personio, recruitee, reed, remoteok, remotive, smartrecruiters, teamtailor, usajobs, workable, workday };
 
@@ -38,6 +44,11 @@ export const BOARD_SOURCES: Record<string, BoardSource> = { greenhouse, ashby, l
  * many companies, unlike hiring systems, which are read one company at a time.
  */
 export const SEARCH_SOURCES: Record<string, SearchSource> = { adzuna, remotive, remoteok, arbeitnow, reed, usajobs, dice, levelsfyi, hackernews, linkedin };
+
+/** What a job says about its company, knowing which sources are hiring systems (whose board names the company). */
+export function companySighting(job: Job, seenAt: string): CompanySighting {
+  return sightingOf(job, new Set(Object.keys(BOARD_SOURCES)), seenAt);
+}
 
 export function searchSource(id: string): SearchSource {
   const s = SEARCH_SOURCES[id.toLowerCase()];

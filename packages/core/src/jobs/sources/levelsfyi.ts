@@ -169,6 +169,8 @@ export const levelsfyi: SearchSource = {
   name: "levels.fyi",
   covers: "Tech jobs worldwide with the pay their ads state, in US dollars",
   places: true,
+  // Saved without ad text or pay: its terms forbid compiling its data.
+  keep: "minimal",
   credit: LEVELSFYI_CREDIT,
   search,
 };

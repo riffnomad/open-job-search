@@ -4,6 +4,7 @@ What open-job-search builds. Everything in this folder except this README is ign
 
 - `config.json`: your AI providers, shared by everyone here (no API keys; those stay in environment variables)
 - `active.json`: who, and which search, you're working on (`ojs person use`, `ojs search use`)
+- `jobs.db`: every job ad found and every company met, shared by everyone here (public facts), and which jobs each search has seen. A SQLite database: `ojs jobs list` reads it. Deleting it forgets what's been found, nothing else
 - `<person>/`: one folder per person
   - `person.json`: their name
   - `profile/`: who they are, the same whatever they apply for
@@ -18,7 +19,7 @@ What open-job-search builds. Everything in this folder except this README is ign
     - `search.yaml`: what this search is looking for: roles and why, the job titles to search for, how well the profile backs them, preferences that differ from the usual ones (pay, priorities, deal-breakers…), and the angle to lead with
     - `flow.json`: which of the per-search steps are done
     - `history.md`: every change to it
-    - later: the jobs found and applications made for it
+    - later: applications made for it (the jobs it found are in `jobs.db`)
   - `cache/`: saved AI results, safe to delete
 
 The files are yours to read. Every change the tool makes is logged in a `history.md` first, so nothing is lost.

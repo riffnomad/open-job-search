@@ -83,6 +83,11 @@ export interface SearchSource {
    * it goes against the site's terms: why, in plain words, shown before they do.
    */
   optIn?: string;
+  /**
+   * "minimal" for a source whose terms don't allow keeping its ads: only what
+   * telling jobs apart and "seen before" need is saved (no ad text or pay).
+   */
+  keep?: "minimal";
   search(query: SearchQuery, opts?: SearchOptions): Promise<SearchResult>;
 }
 

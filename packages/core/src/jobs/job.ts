@@ -91,14 +91,21 @@ export interface JobGroup {
 
 const norm = (s: string | undefined) => (s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
 
-export function groupJobs(jobs: Job[]): JobGroup[] {
+export interface GroupOptions {
+  /** What makes ads one job; by default company, title and department. */
+  key?: (j: Job) => string;
+  /** Ads ranked lower come first (and give the group its link); then newest first. */
+  rank?: (j: Job) => number;
+}
+
+export function groupJobs(jobs: Job[], o: GroupOptions = {}): JobGroup[] {
   const byKey = new Map<string, Job[]>();
   for (const j of jobs) {
-    const k = [norm(j.company), norm(j.title), norm(j.department)].join("\u0000");
+    const k = o.key ? o.key(j) : [norm(j.company), norm(j.title), norm(j.department)].join("\u0000");
     byKey.set(k, [...(byKey.get(k) ?? []), j]);
   }
   return [...byKey.values()].map((list) => {
-    const ads = [...list].sort((a, b) => (b.postedAt ?? "").localeCompare(a.postedAt ?? ""));
+    const ads = [...list].sort((a, b) => (o.rank ? o.rank(a) - o.rank(b) : 0) || (b.postedAt ?? "").localeCompare(a.postedAt ?? ""));
     const first = ads[0]!;
     const pay: Pay[] = [];
     for (const p of ads.flatMap((a) => a.pay)) if (!pay.some((q) => JSON.stringify(q) === JSON.stringify(p))) pay.push(p);
