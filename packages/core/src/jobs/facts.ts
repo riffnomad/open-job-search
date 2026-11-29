@@ -241,7 +241,8 @@ export function checkFacts(input: FactsInput, ad: { text: string; title: string 
       }
       const q = normaliseForQuote(r.quote);
       const section = sectionAt(lines, lineOf(m.start!));
-      if (NICE_WORDS.test(q) || section === "nice") lower("nice", "the ad lists it as nice to have");
+      // The quote's own words beat the heading above it: "you must have…" after a "Nice to have" list is still a must.
+      if (NICE_WORDS.test(q) || (section === "nice" && !MUST_WORDS.test(q))) lower("nice", "the ad lists it as nice to have");
       else if (importance === "must" && !MUST_WORDS.test(q) && section !== "must" && !findQuote(ad.title, r.quote).ok)
         lower("should", 'the ad doesn\'t say it\'s required ("required", "must", "essential" or a requirements heading)');
       facts.requirements.push({ id, text: r.text, kind: r.kind, importance, quote: r.quote });

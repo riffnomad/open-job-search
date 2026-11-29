@@ -203,6 +203,7 @@ describe("ojs jobs show / brief", async () => {
     return { code: p.exitCode, json: stdout ? JSON.parse(stdout) : undefined };
   };
 
+  let shownRole = 0;
   test("show: a job's ads and the fullest ad's text; a snippet is said to be one", () => {
     expect(run("person", "add", "sam").code).toBe(0);
     const store = openStore(join(root, "data", "jobs.db"));
@@ -211,6 +212,7 @@ describe("ojs jobs show / brief", async () => {
     const saved = saveJobs(store, [ad("reed:gb:1", "reed", "We need a…", true), ad("hackernews:x:2", "hackernews", "We need a data engineer. Python required.")], { seenAt: at, sighting: (j) => companySighting(j, at) });
     store.close();
     const roleId = saved.byJob.get("reed:gb:1")!.roleId;
+    shownRole = roleId;
 
     const r = run("jobs", "show", String(roleId), "--no-fetch");
     expect(r.code).toBe(0);
@@ -219,6 +221,36 @@ describe("ojs jobs show / brief", async () => {
     expect(r.json.read).toBeUndefined();
     expect(run("jobs", "show", "999").json.error).toMatch(/no job 999/);
     expect(run("jobs", "show").json.error).toMatch(/usage: ojs jobs show/);
+  });
+
+  test("facts: the question and the ad; an answer saved after its quotes are checked; show includes them", () => {
+    const roleId = shownRole;
+    const asked = run("jobs", "facts", String(roleId), "--no-fetch");
+    expect(asked.code).toBe(0);
+    expect(asked.json).toMatchObject({ roleId, title: "Data Engineer", full: true, current: false, saveWith: `ojs jobs facts ${roleId} --file <path>` });
+    expect(asked.json.question).toMatch(/Every fact needs a quote/);
+    expect(asked.json.ad).toContain("Python required.");
+
+    const yaml = '{workMode: {value: remote, quote: "Fully remote"}, requirements: [{text: Python, kind: skill, importance: must, quote: "Python required"}, {text: Go, kind: skill, importance: must, inferred: true}]}';
+    const r = run("jobs", "facts", String(roleId), "--yaml", yaml);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ roleId, saved: true, by: "agent", adId: "hackernews:x:2", quotes: { checked: 2, failed: 1 } });
+    expect(r.json.facts.workMode).toBeUndefined();
+    expect(r.json.dropped).toEqual([{ fact: "workMode", quote: "Fully remote", why: expect.any(String) }]);
+    expect(r.json.facts.requirements).toEqual([
+      { id: "r1", text: "Python", kind: "skill", importance: "must", quote: "Python required" },
+      { id: "r2", text: "Go", kind: "skill", importance: "should", inferred: true },
+    ]);
+    expect(r.json.lowered).toEqual([expect.objectContaining({ id: "r2", from: "must", to: "should" })]);
+
+    const shown = run("jobs", "show", String(roleId), "--no-fetch").json;
+    expect(shown.facts).toMatchObject({ adId: "hackernews:x:2", current: true, by: "agent" });
+    expect(run("jobs", "facts", String(roleId), "--no-fetch").json.current).toBe(true);
+
+    expect(run("jobs", "facts", String(roleId), "--yaml", "workMode: {value: sometimes}").json.error).toMatch(/aren't valid, so nothing was saved/);
+    expect(run("jobs", "facts", String(roleId), "--yaml", "{}", "--by", "robot").json.error).toMatch(/--by takes agent or person/);
+    expect(run("jobs", "facts").json.error).toMatch(/usage: ojs jobs facts/);
+    expect(run("jobs", "facts", "999", "--no-fetch").json.error).toMatch(/no job 999/);
   });
 
   test("brief: their experience without name or contact details", async () => {

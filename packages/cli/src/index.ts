@@ -139,6 +139,7 @@ const { values, positionals } = parseArgs({
     "no-fetch": { type: "boolean", default: false },
     since: { type: "string" },
     closed: { type: "boolean", default: false },
+    again: { type: "boolean", default: false },
     yes: { type: "boolean", short: "y", default: false },
   },
 });

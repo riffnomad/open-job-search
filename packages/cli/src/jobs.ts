@@ -55,6 +55,17 @@ import {
   loadProfile,
   profileBrief,
   readFullAd,
+  checkFacts,
+  factsAreCurrent,
+  FACTS_QUESTION,
+  FACTS_YAML_EXAMPLE,
+  factsPrompt,
+  parseFactsYaml,
+  readFacts,
+  type RoleFacts,
+  saveFacts,
+  savedFacts,
+  type FactsCheck,
 } from "@ojs/core";
 
 type Out = (human: string, data: unknown) => void;
@@ -95,6 +106,12 @@ export const JOBS_HELP = `Jobs (fetching job ads from the sources):
                                   (Reed, Workday, LinkedIn when switched on); --no-fetch doesn't
   jobs brief                      Their profile as the AI judges jobs from it: experience only, without name,
                                   contact details, dates or career breaks
+  jobs facts <id>                 What the ad says (work mode, pay, level, requirements…), each with its quote.
+                                  Without --yaml: the question to answer and the ad to answer it from
+  jobs facts <id> --yaml "<facts>" | --file <path>
+                                  Save the facts read in conversation, after checking every quote against the ad
+  jobs facts <id> --judge         Have your AI read them (its light model, then its stronger one when quotes
+                                  fail); --again reads an ad whose facts are already saved
   jobs judge --yaml "<list>"      Save verdicts: [{title: "<ad title>", verdict: core|related|open|different,
                                   level: same|below|above|unclear, of: "<their title>", why: "…"}]
                                   --by person for corrections the person made (kept when titles change)
@@ -119,6 +136,7 @@ interface Flags {
   since?: string;
   closed?: boolean;
   source?: string;
+  again?: boolean;
 }
 
 type Tag = TitleCall["verdict"] | "unjudged";
@@ -594,9 +612,7 @@ async function showCommand(args: string[], f: Flags, out: Out): Promise<void> {
     const { role, ad, full, read } = r;
     const age = adAge(role.firstSeen);
     const closesAt = role.ads.map((a) => a.job.closesAt).filter(Boolean).sort()[0];
-    const facts = store.db.prepare("SELECT ad_id, text_hash, facts, by, model, at FROM role_facts WHERE role_id = ?").get(role.roleId) as
-      | { ad_id: string; text_hash: string; facts: string; by: string; model: string | null; at: string }
-      | undefined;
+    const facts = savedFacts(store, role.roleId);
     const text = ad?.job.description?.trim() ?? "";
     const ads = role.ads.map((a) => ({
       id: a.job.id,
@@ -628,7 +644,7 @@ async function showCommand(args: string[], f: Flags, out: Out): Promise<void> {
       ...ads.map((a) => `    ${a.source.padEnd(16)}${a.closedAt ? `closed ${a.closedAt.slice(0, 10)}` : "open".padEnd(17)}  ${a.url}`),
       ...(readLine ? ["", `  ${readLine}`] : []),
       ...(textNote ? ["", `  ${textNote}`] : []),
-      ...(facts ? ["", `  Facts read ${facts.at.slice(0, 10)}${facts.text_hash !== adTextHash(text) ? " (the ad has changed since: read again)" : ""}.`] : []),
+      ...(facts ? ["", `  Facts read ${facts.at.slice(0, 10)}${factsAreCurrent(facts, text) ? "" : " (the ad has changed since: read again)"}:`, ...sayFacts(facts.facts).map((l) => `    ${l}`)] : []),
       ...(text ? ["", ...text.split("\n").map((l) => (l ? `  ${l}` : ""))] : []),
     ];
     out(human.join("\n").trimEnd(), {
@@ -642,7 +658,7 @@ async function showCommand(args: string[], f: Flags, out: Out): Promise<void> {
       ads,
       text: ad ? { adId: ad.job.id, source: ad.job.source, full, hash: adTextHash(text), text } : null,
       ...(read ? { read } : {}),
-      ...(facts ? { facts: { adId: facts.ad_id, current: facts.text_hash === adTextHash(text), by: facts.by, ...(facts.model ? { model: facts.model } : {}), at: facts.at, facts: JSON.parse(facts.facts) } } : {}),
+      ...(facts ? { facts: { adId: facts.adId, current: factsAreCurrent(facts, text), by: facts.by, ...(facts.model ? { model: facts.model } : {}), at: facts.at, facts: facts.facts } } : {}),
     });
   } finally {
     store.close();
@@ -660,6 +676,116 @@ async function briefCommand(out: Out): Promise<void> {
   if (!profile.exists && !profile.roles.length) throw new SourceError(`${person} has no profile yet (step 1: import a CV)`);
   const brief = profileBrief(profile);
   out(brief, { brief, hash: briefHash(brief), roles: profile.roles.length, pastLives: profile.pastLives.length });
+}
+
+/** Facts as short lines: what the ad says, then its requirements. */
+function sayFacts(f: RoleFacts): string[] {
+  const pay = f.pay?.value;
+  const money = (n?: number) => (n === undefined ? "" : n.toLocaleString("en-GB"));
+  const lines = [
+    [f.workMode && `${f.workMode.value}${f.officeDays ? `, ${f.officeDays.value} office day${f.officeDays.value === 1 ? "" : "s"} a week` : ""}`, f.places && f.places.value.join("; "), f.contract?.value, f.hours?.value, f.start && `starts ${f.start.value}`]
+      .filter(Boolean)
+      .join(" · "),
+    pay ? `Pay: ${pay.currency} ${[money(pay.min), money(pay.max)].filter(Boolean).join("–")} a ${pay.period}${pay.covers ? ` (${pay.covers})` : ""}` : "Pay: not stated",
+    f.level && [f.level.years && `${f.level.years.value}+ years`, f.level.leads && `leads ${f.level.leads.value}`, f.level.scope && `scope: ${f.level.scope.value}`, f.level.reportsTo && `reports to ${f.level.reportsTo.value}`, f.level.mixed && `mixed level: ${f.level.mixed.value}`].filter(Boolean).join(" · "),
+    f.visa && `Visa sponsorship: ${f.visa.value}`,
+    f.languages && `Languages: ${f.languages.value.join(", ")}`,
+    ...f.requirements.map((r) => `${r.id} ${r.importance.padEnd(6)} ${r.kind === "gate" ? "[gate] " : ""}${r.text}${r.inferred ? " (guessed, not in the ad)" : ""}`),
+    ...f.notes.map((n) => `Note: ${n}`),
+  ];
+  return lines.filter((l): l is string => !!l);
+}
+
+/** What checking the facts changed: quotes not found, importance lowered. */
+function sayCheck(c: FactsCheck): string[] {
+  return [
+    ...c.dropped.map((d) => `Dropped ${d.fact}: "${d.quote}" ${d.why}.`),
+    ...c.lowered.map((l) => `${l.id} ${l.text}: ${l.from} lowered to ${l.to}, ${l.why}.`),
+  ];
+}
+
+async function factsCommand(args: string[], f: Flags, out: Out): Promise<void> {
+  const id = Number.parseInt(args[0] ?? "", 10);
+  if (!(id > 0)) throw new SourceError('usage: ojs jobs facts <id> [--yaml "<facts>" | --file <path> | --judge] (the roleId from jobs list --json)');
+  const answer = f.yaml ?? (f.file ? await readFile(f.file, "utf8") : undefined);
+  const by = f.by ?? "agent";
+  if (answer && by !== "agent" && by !== "person") throw new SourceError("--by takes agent or person");
+  const config = await loadConfig();
+  const store = openStore(storePath());
+  try {
+    // The answer is checked against the ad as it is now, so no fetch then: it was read before (jobs facts or show).
+    const fetch = !answer && !f["no-fetch"];
+    const r = await readFullAd(store, id, { detailsFor: fetch ? (s) => adDetailsFor(s, config.jobBoardsOn) : () => undefined, isOwnBoard, env: process.env });
+    if (!r) throw new SourceError(`no job ${id} in the store. jobs list --json gives each job's roleId`);
+    const { role, ad, full } = r;
+    const text = ad?.job.description?.trim() ?? "";
+    if (!ad || !text) throw new SourceError(`job ${role.roleId} has no ad text to read facts from: open its link (jobs show ${role.roleId}) and read it there.`);
+    const adInfo = { title: role.title, company: role.company, text };
+    const before = savedFacts(store, role.roleId);
+    const lowConfidence = full ? "" : "Only the start of the ad was there: these facts are partial.";
+
+    const saved = (check: FactsCheck, savedBy: "agent" | "ai" | "person", model?: string, tried?: unknown) => {
+      const s = saveFacts(store, { roleId: role.roleId, adId: ad.job.id, text, check, by: savedBy, ...(model ? { model } : {}) });
+      const human = [
+        `Saved the facts for ${role.title} at ${role.company} (job ${role.roleId})${model ? `, read by ${model}` : ""}: ${check.quotes.checked - check.quotes.failed} of ${check.quotes.checked} quotes found in the ad.`,
+        ...sayFacts(s.facts).map((l) => `  ${l}`),
+        ...sayCheck(check).map((l) => `  ${l}`),
+        ...(lowConfidence ? ["", `  ${lowConfidence}`] : []),
+      ];
+      out(human.join("\n"), { roleId: role.roleId, saved: true, by: savedBy, ...(model ? { model } : {}), adId: ad.job.id, full, facts: s.facts, dropped: check.dropped, lowered: check.lowered, quotes: check.quotes, ...(tried ? { tried } : {}) });
+    };
+
+    if (answer) return saved(checkFacts(parseFactsYaml(answer), adInfo), by as "agent" | "person");
+
+    if (f.judge) {
+      if (factsAreCurrent(before, text) && !f.again) {
+        return out(`The facts for job ${role.roleId} were read from this ad already (${before!.at.slice(0, 10)}): --again reads it again.\n${sayFacts(before!.facts).map((l) => `  ${l}`).join("\n")}`, {
+          roleId: role.roleId,
+          saved: false,
+          current: true,
+          facts: before!.facts,
+        });
+      }
+      const light = resolveProvider(config, f.provider, process.env, { light: true });
+      const strong = resolveProvider(config, f.provider, process.env);
+      if (!f.json) process.stderr.write(`Reading the ad with ${light.id}…\n`);
+      const read = await readFacts({ light, strong }, adInfo);
+      return saved(read.check, "ai", read.model, read.tried);
+    }
+
+    // No answer yet: the question, for the agent to answer in conversation.
+    const saveWith = `ojs jobs facts ${role.roleId} --file <path>`;
+    out(
+      [
+        `${role.title} at ${role.company} (job ${role.roleId})`,
+        before ? `Facts saved ${before.at.slice(0, 10)}${factsAreCurrent(before, text) ? "" : " (the ad has changed since: read again)"}.` : "No facts saved yet.",
+        ...(lowConfidence ? [lowConfidence] : []),
+        "",
+        FACTS_QUESTION,
+        "",
+        "Hand the facts back as YAML, like this:",
+        FACTS_YAML_EXAMPLE,
+        "",
+        `Save with: ${saveWith} (or --yaml '…')`,
+        "",
+        factsPrompt(adInfo),
+      ].join("\n"),
+      {
+        roleId: role.roleId,
+        company: role.company,
+        title: role.title,
+        full,
+        current: factsAreCurrent(before, text),
+        ...(before ? { facts: before.facts } : {}),
+        question: FACTS_QUESTION,
+        yamlExample: FACTS_YAML_EXAMPLE,
+        ad: factsPrompt(adInfo),
+        saveWith,
+      },
+    );
+  } finally {
+    store.close();
+  }
 }
 
 async function judgeCommand(f: Flags, out: Out): Promise<void> {
@@ -703,6 +829,8 @@ export async function jobsCommand(rest: string[], f: Flags, out: Out): Promise<v
       return showCommand(args, f, out);
     case "brief":
       return briefCommand(out);
+    case "facts":
+      return factsCommand(args, f, out);
     case "list":
       return listCommand(f, out);
     case "same":
