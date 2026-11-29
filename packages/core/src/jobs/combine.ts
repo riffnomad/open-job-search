@@ -131,12 +131,49 @@ export interface Evaluation {
     steps: number;
     missing: { id: string; text: string; importance: Importance }[];
     partial: { id: string; text: string; importance: Importance }[];
+    /** Counts, as people read them: meets 4 of 6, 1 partly, 1 missing. */
+    counts: FitCounts;
   };
   pay: PayValue;
   level: SearchFit["level"];
   ruledOutBy: { rule: string; quote?: string; why?: string }[];
   cantApplyBy: { id: string; text: string; quote?: string; profile?: string; why?: string }[];
   confidence: { level: "low" | "medium" | "high"; why: string[] };
+}
+
+export interface FitCounts {
+  of: number;
+  meets: number;
+  partly: number;
+  missing: number;
+  /** Not settled: no checkable profile line, or runs that disagreed. */
+  unsettled: number;
+}
+
+/** How many of a fit's requirements are met, partly met, missing, and not settled. */
+export function fitCounts(fit: Pick<SearchFit, "requirements">): FitCounts {
+  const c: FitCounts = { of: fit.requirements.length, meets: 0, partly: 0, missing: 0, unsettled: 0 };
+  for (const r of fit.requirements) {
+    if (r.verdict === "strong") c.meets++;
+    else if (r.verdict === "partial") c.partly++;
+    else if (r.verdict === "missing") c.missing++;
+    else c.unsettled++;
+  }
+  return c;
+}
+
+/** "Meets 4 of 6 requirements, 1 partly, 1 missing (Kubernetes, nice to have)". */
+export function sayFitCounts(e: NonNullable<Evaluation["fit"]>, fit: Pick<SearchFit, "requirements">): string {
+  const c = e.counts;
+  const missing = fit.requirements.filter((r) => r.verdict === "missing").map((r) => `${r.text}, ${r.importance === "nice" ? "nice to have" : r.importance}`);
+  return [
+    `Meets ${c.meets} of ${c.of} requirement${c.of === 1 ? "" : "s"}`,
+    c.partly && `${c.partly} partly`,
+    c.missing && `${c.missing} missing${missing.length ? ` (${missing.join("; ")})` : ""}`,
+    c.unsettled && `${c.unsettled} not settled`,
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
 
 export interface CombineInput {
@@ -186,7 +223,7 @@ export function combine({ facts, fit, preferences, fullText }: CombineInput): Ev
     const missing: NonNullable<Evaluation["fit"]>["missing"] = [];
     const partial: NonNullable<Evaluation["fit"]>["partial"] = [];
     let steps = 0;
-    const counted = (v: SkillVerdict) => (v === "missing" ? "missing" : v === "partial" || v === "unknown" ? "partial" : undefined);
+    const counted = (v: SkillVerdict) => (v === "missing" ? "missing" : v === "partial" || v === "unknown" || v === "unsure" ? "partial" : undefined);
     for (const r of fit.requirements) {
       const c = counted(r.verdict);
       if (!c) continue;
@@ -194,7 +231,7 @@ export function combine({ facts, fit, preferences, fullText }: CombineInput): Ev
       (c === "missing" ? missing : partial).push({ id: r.id, text: r.text, importance: r.importance });
     }
     const band = BANDS[Math.max(0, bandIndex("strong") - Math.floor(steps + 1e-9))]!;
-    fitOut = { band, steps, missing, partial };
+    fitOut = { band, steps, missing, partial, counts: fitCounts(fit) };
   }
 
   // The band: Want leads; Fit lowers it only when more than one band below.
@@ -219,7 +256,9 @@ export function combine({ facts, fit, preferences, fullText }: CombineInput): Ev
   const unknownRules = fit.hardRules.filter((r) => r.verdict === "unknown").length;
   if (unknownMust) why.push(`${unknownMust} must-have${unknownMust === 1 ? "" : "s"} not settled`);
   if (unknownRules) why.push(`${unknownRules} hard rule${unknownRules === 1 ? "" : "s"} not settled`);
-  if (level === "high" && (unknownMust || unknownRules)) level = "medium";
+  const unsure = fit.requirements.filter((r) => r.verdict === "unsure").length;
+  if (unsure) why.push(`${unsure} requirement${unsure === 1 ? "" : "s"} judged differently on repeated runs`);
+  if (level === "high" && (unknownMust || unknownRules || unsure)) level = "medium";
 
   return { status, band, ...(want ? { want } : {}), ...(fitOut ? { fit: fitOut } : {}), pay, level: fit.level, ruledOutBy, cantApplyBy, confidence: { level, why } };
 }

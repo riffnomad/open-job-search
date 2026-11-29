@@ -30,8 +30,11 @@ export const LEVEL_VERDICTS = ["same", "below", "above", "unclear"] as const;
 export type RuleVerdict = (typeof RULE_VERDICTS)[number];
 export type GateVerdict = (typeof GATE_VERDICTS)[number];
 export type PriorityVerdict = (typeof PRIORITY_VERDICTS)[number];
-/** "unknown" only when code couldn't check the profile line behind it. */
-export type SkillVerdict = (typeof SKILL_VERDICTS)[number] | "unknown";
+/**
+ * "unknown" when code couldn't check the profile line behind it; "unsure"
+ * when repeated runs judged it differently. Both count like partial.
+ */
+export type SkillVerdict = (typeof SKILL_VERDICTS)[number] | "unknown" | "unsure";
 export type LevelVerdict = (typeof LEVEL_VERDICTS)[number];
 
 const text = z.string().min(1);
@@ -44,7 +47,11 @@ export const RoleFitInput = z.object({
   gates: z.array(z.object({ id: text, verdict: z.enum(GATE_VERDICTS), profile: text.optional(), why: text.optional() })).default([]),
   /** Each priority: the ad's quote first, then the verdict, then why. */
   priorities: z.array(z.object({ quote: text.optional(), priority: text, verdict: z.enum(PRIORITY_VERDICTS), why: text.optional() })).default([]),
-  /** Each `skill` requirement, by id, with the profile line behind it. Earlier careers and past lives count as partial, never missing. */
+  /**
+   * Each `skill` requirement, by id, with the profile line behind it. Strong
+   * needs a why saying how that line shows it. Earlier careers, past lives and
+   * fewer years than asked count as partial, never missing.
+   */
   requirements: z.array(z.object({ id: text, verdict: z.enum(SKILL_VERDICTS), profile: text.optional(), why: text.optional() })).default([]),
   level: z.object({ verdict: z.enum(LEVEL_VERDICTS), why: text.optional() }).default({ verdict: "unclear" }),
   /** Why it fits: 1 to 3 lines, plain words, with the quotes. */
@@ -77,6 +84,8 @@ export interface RoleFitCheck {
   fit: SearchFit;
   /** Claims turned to unknown because their quote isn't where it says. */
   dropped: { what: string; quote: string; why: string }[];
+  /** Strong verdicts lowered to partial because they didn't say how the profile shows it. */
+  lowered: { id: string; text: string; why: string }[];
   /** Names the AI used that aren't this search's (a priority or rule it doesn't have, a requirement id the facts don't). */
   unmatched: string[];
   quotes: { checked: number; failed: number };
@@ -107,6 +116,7 @@ export function payBreaksMinimum(pay: AdPay | undefined, salary: Preferences["sa
 export function checkFit(input: RoleFitInput, ctx: { facts: RoleFacts; adText: string; brief: string; preferences: Preferences }): RoleFitCheck {
   const dropped: RoleFitCheck["dropped"] = [];
   const unmatched: string[] = [];
+  const lowered: RoleFitCheck["lowered"] = [];
   const quotes = { checked: 0, failed: 0 };
   const found = (what: string, where: string, quote: string | undefined): boolean => {
     if (!quote) return false;
@@ -160,6 +170,11 @@ export function checkFit(input: RoleFitInput, ctx: { facts: RoleFacts; adText: s
         if (found(`requirement ${req.id} (${req.text})`, ctx.brief, r.profile)) profile = r.profile;
         else verdict = "unknown";
       }
+      // AI judges are generous: strong has to say how the line shows it, or it's partial.
+      if (verdict === "strong" && !r?.why?.trim()) {
+        verdict = "partial";
+        lowered.push({ id: req.id, text: req.text, why: "strong needs a why saying how the profile line shows it" });
+      }
       requirements.push({ id: req.id, text: req.text, importance: req.importance, verdict, ...(profile ? { profile } : {}), ...(r?.why ? { why: r.why } : {}) });
     }
   }
@@ -176,5 +191,5 @@ export function checkFit(input: RoleFitInput, ctx: { facts: RoleFacts; adText: s
   });
   unmatched.push(...[...priIn.values()].map((x) => `priority "${x.priority}"`));
 
-  return { fit: { hardRules: rules, gates, priorities, requirements, level: input.level, fits: input.fits, missing: input.missing }, dropped, unmatched, quotes };
+  return { fit: { hardRules: rules, gates, priorities, requirements, level: input.level, fits: input.fits, missing: input.missing }, dropped, lowered, unmatched, quotes };
 }

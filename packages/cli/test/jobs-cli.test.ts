@@ -267,3 +267,79 @@ describe("ojs jobs show / brief", async () => {
     expect(r.json.hash).toMatch(/^[0-9a-f]{16}$/);
   });
 });
+
+describe("ojs jobs fit", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ojs-fit-cli-"));
+  afterAll(() => rm(root, { recursive: true, force: true }));
+  const run = (...args: string[]) => {
+    const p = Bun.spawnSync(["bun", entry, ...args, "--json"], { env: { ...process.env, OJS_ROOT: root, REED_API_KEY: "" } });
+    const stdout = p.stdout.toString().trim();
+    return { code: p.exitCode, json: stdout ? JSON.parse(stdout) : undefined };
+  };
+  // A made-up company and ad.
+  const AD = "Northwind Labs: Backend Engineer.\nFully remote.\nSalary: £70,000 - £80,000 per year.\n\nRequirements:\n- Go experience is essential\n- PostgreSQL\n\nYou must have the right to work in the UK.";
+
+  test("facts first; then the question; a fit saved with its band; new priorities merged; reordering needs no AI; a profile change makes it stale", async () => {
+    expect(run("person", "add", "sam").code).toBe(0);
+    expect(run("search", "add", "backend").code).toBe(0);
+    expect(run("prefs", "set", "--yaml", '{priorities: [pay, flexibility], salary: {min: 60000, currency: GBP, period: year}, dealBreakers: ["No defence work"]}').code).toBe(0);
+    const { mkdir } = await import("node:fs/promises");
+    const profileDir = join(root, "data", "sam", "profile");
+    await mkdir(profileDir, { recursive: true });
+    await writeFile(join(profileDir, "profile.yaml"), "version: 1\nbasics: { name: Sam Example, headline: Backend engineer writing Go and PostgreSQL }\n");
+
+    const store = openStore(join(root, "data", "jobs.db"));
+    const at = "2026-11-01T10:00:00.000Z";
+    const job = { id: "greenhouse:northwind:1", source: "greenhouse", board: "northwind", company: "Northwind Labs", title: "Backend Engineer", locations: ["Remote"], url: "https://example.com/1", pay: [], description: AD };
+    const roleId = saveJobs(store, [job], { seenAt: at, sighting: (j) => companySighting(j, at) }).byJob.get(job.id)!.roleId;
+    store.close();
+    const id = String(roleId);
+
+    expect(run("jobs", "fit", id).json.error).toMatch(/facts haven't been read yet: read them first \(ojs jobs facts/);
+    const facts = '{workMode: {value: remote, quote: "Fully remote"}, pay: {value: {min: 70000, max: 80000, currency: GBP, period: year}, quote: "£70,000 - £80,000 per year"}, requirements: [{text: Go, kind: skill, importance: must, quote: "Go experience is essential"}, {text: PostgreSQL, kind: skill, importance: should, quote: PostgreSQL}, {text: UK right to work, kind: gate, importance: must, quote: "right to work in the UK"}]}';
+    expect(run("jobs", "facts", id, "--yaml", facts).code).toBe(0);
+
+    const asked = run("jobs", "fit", id);
+    expect(asked.code).toBe(0);
+    expect(asked.json).toMatchObject({ roleId, person: "sam", search: "backend", state: "none", saveWith: `ojs jobs fit ${roleId} --file <path>` });
+    expect(asked.json.prompt).toContain("r1 [skill, must] Go");
+    expect(asked.json.prompt).toContain("Headline: Backend engineer writing Go and PostgreSQL");
+    expect(asked.json.prompt).not.toContain("Sam");
+    expect(asked.json.question).toMatch(/judge what they've done/);
+
+    const fit =
+      '{hardRules: [{rule: "No defence work", verdict: ok}], gates: [{id: r3, verdict: unknown}], priorities: [{quote: "Fully remote", priority: flexibility, verdict: meets, why: remote}], requirements: [{id: r1, verdict: strong, profile: "writing Go", why: "writes Go now"}, {id: r2, verdict: strong, profile: "PostgreSQL"}], level: {verdict: same}, fits: ["Go, as now"]}';
+    const r = run("jobs", "fit", id, "--yaml", fit);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ saved: true, by: "agent", status: "listed", evaluation: { fit: { counts: { of: 2, meets: 1, partly: 1, missing: 0, unsettled: 0 } } } });
+    expect(r.json.lowered).toEqual([expect.objectContaining({ id: "r2" })]);
+    expect(r.json.evaluation.ruledOutBy).toEqual([]);
+    expect(r.json.fit.hardRules.find((x: { by: string }) => x.by === "code")).toMatchObject({ verdict: "ok" });
+    const band = r.json.band;
+
+    expect(run("jobs", "fit", id).json).toMatchObject({ state: "current", band });
+
+    // A new priority: only it is asked, and merged into the saved fit.
+    expect(run("prefs", "set", "--yaml", "{priorities: [pay, flexibility, mission]}").code).toBe(0);
+    const partial = run("jobs", "fit", id).json;
+    expect(partial).toMatchObject({ state: "partial", only: ["mission"] });
+    expect(partial.prompt).toContain("Judge only these priorities: mission");
+    const merged = run("jobs", "fit", id, "--yaml", '{priorities: [{priority: mission, verdict: unknown}]}').json;
+    expect(merged).toMatchObject({ saved: true, merged: ["mission"] });
+    expect(merged.fit.requirements.map((x: { verdict: string }) => x.verdict)).toEqual(["strong", "partial"]);
+    expect(run("jobs", "fit", id).json.state).toBe("current");
+
+    // Reordered, and a higher minimum: still current, recombined by code.
+    expect(run("prefs", "set", "--yaml", "{priorities: [mission, flexibility, pay], salary: {min: 90000, currency: GBP, period: year}}").code).toBe(0);
+    const now = run("jobs", "fit", id).json;
+    expect(now).toMatchObject({ state: "current", status: "ruled-out" });
+    expect(now.evaluation.ruledOutBy[0]).toMatchObject({ rule: expect.stringMatching(/Pay at least/), quote: "£70,000 - £80,000 per year" });
+
+    // The profile changes: stale, asked again in full.
+    await writeFile(join(profileDir, "profile.yaml"), "version: 1\nbasics: { name: Sam Example, headline: Backend engineer writing Go, PostgreSQL and Rust }\n");
+    expect(run("jobs", "fit", id).json).toMatchObject({ state: "stale", why: ["the profile has changed"] });
+
+    expect(run("jobs", "fit").json.error).toMatch(/usage: ojs jobs fit/);
+    expect(run("jobs", "fit", id, "--yaml", "{requirements: [{id: r1, verdict: great}]}").json.error).toMatch(/that fit isn't valid/);
+  });
+});

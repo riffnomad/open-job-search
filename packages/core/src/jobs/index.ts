@@ -39,6 +39,7 @@ export * from "./facts.ts";
 export * from "./fit.ts";
 export * from "./combine.ts";
 export * from "./rolefacts.ts";
+export * from "./searchfit.ts";
 export { LEVELSFYI_CREDIT, lookUpPay, splitLevel, type CompanyPay, type LevelPay, type PayAnswer, type PayQuestion } from "./sources/levelsfyi.ts";
 export { adzuna, arbeitnow, ashby, dice, greenhouse, hackernews, lever, levelsfyi, linkedin, personio, recruitee, reed, remoteok, remotive, smartrecruiters, teamtailor, usajobs, workable, workday };
 
