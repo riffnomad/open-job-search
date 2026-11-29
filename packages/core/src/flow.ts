@@ -20,6 +20,7 @@ import { listDocuments } from "./profile/import.ts";
 import { loadProfile } from "./profile/load.ts";
 import { sectionBullets } from "./profile/role-file.ts";
 import { preferencesFor, searchSummaries } from "./people.ts";
+import { sayPriorities } from "./preferences.ts";
 import { checkTitles, titlesEmpty } from "./titles.ts";
 
 export const FLOW_FILE = "flow.json";
@@ -198,7 +199,7 @@ export async function flowStatus(opts: FlowOptions = {}): Promise<FlowStatus> {
       const set = Object.keys(v.from);
       const usual = set.filter((k) => v.from[k as keyof typeof v.from] === "usual").length;
       progress.push(set.length ? `${plural(set.length, "preference")} set${usual ? ` (${usual} from their usual ones)` : ""}` : "Nothing set yet");
-      if (p.priorities.length) progress.push(`Priorities: ${p.priorities.join(", ")}`);
+      if (p.priorities.length) progress.push(`Priorities: ${sayPriorities(p.priorities)}`);
       if (v.hardRules.length) progress.push(`${plural(v.hardRules.length, "hard rule")}: ${v.hardRules.map((r) => r.rule).join("; ")}`);
       const here = searches.find((x) => join(person, "searches", x.id) === opts.search);
       if (here && titlesEmpty(here.titles)) suggestions.push("This search has no titles to search for yet (step 3's list): build them with `ojs search titles` (see the targets skill)");

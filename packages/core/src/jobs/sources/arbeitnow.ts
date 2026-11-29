@@ -149,8 +149,6 @@ export const arbeitnow: SearchSource = {
   name: "Arbeitnow",
   covers: "Jobs in Europe, mostly Germany, many remote or with visa sponsorship: its newest 900 or so, matched by title and tags",
   places: false,
-  // Saved without ad text or pay: its terms allow "transitory viewing" only.
-  keep: "minimal",
   credit: "Jobs from Arbeitnow (https://www.arbeitnow.com)",
   search,
 };

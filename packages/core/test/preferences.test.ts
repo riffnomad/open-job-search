@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { searchDir } from "../src/paths.ts";
 import { addPerson, addSearch, preferencesFor, setFit, setPreferences } from "../src/people.ts";
-import { checkPreferences, effectivePreferences, hardRules, Preferences, priorityWeights, setTopLevelKey, unexplained } from "../src/preferences.ts";
+import { checkPreferences, effectivePreferences, exactPriorityWeights, hardRules, Preferences, priorityWeights, sayPriorities, setTopLevelKey, unexplained } from "../src/preferences.ts";
 import { readHistory } from "../src/profile/history.ts";
 
 const prefs = (p: Record<string, unknown>) => Preferences.parse(p);
@@ -29,10 +29,21 @@ describe("preferences", () => {
     ]);
   });
 
-  test("priority order becomes weights that add to 1", () => {
-    expect(priorityWeights(["Pay", "flexibility", "growth"])).toEqual({ pay: 0.5, flexibility: 0.33, growth: 0.17 });
+  test("priority order becomes sum-reciprocal weights that add to 1; equals share", () => {
+    // n = 3: 1/1 + 3/3 = 2, 1/2 + 2/3 = 7/6, 1/3 + 1/3 = 2/3; total 23/6.
+    expect(priorityWeights(["Pay", "flexibility", "growth"])).toEqual({ pay: 0.52, flexibility: 0.3, growth: 0.17 });
     expect(priorityWeights(["mission"])).toEqual({ mission: 1 });
     expect(priorityWeights([])).toEqual({});
+    // Equals share their places: flexibility and growth split places 2 and 3.
+    const tied = exactPriorityWeights(["pay", ["Flexibility", "growth"]]);
+    expect(tied.get("flexibility")).toBeCloseTo(tied.get("growth")!);
+    expect(tied.get("flexibility")).toBeCloseTo((7 / 6 + 2 / 3) / 2 / (23 / 6));
+    // Always adds to 1, and a repeat keeps its first place.
+    for (const list of [["a", "b", "c", "d", "e", "f", "g"], ["a", ["b", "c", "d"], "e"], ["a", "b", "A"]]) {
+      expect([...exactPriorityWeights(list).values()].reduce((x, y) => x + y, 0)).toBeCloseTo(1);
+    }
+    expect([...exactPriorityWeights(["a", "b", "A"]).keys()]).toEqual(["a", "b"]);
+    expect(sayPriorities(["pay", ["flexibility", "growth"], "mission"])).toBe("pay, flexibility = growth, mission");
   });
 
   test("checks things that don't fit together, and asks for missing reasons", () => {

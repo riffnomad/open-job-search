@@ -92,6 +92,44 @@ const MIGRATIONS: string[] = [
      PRIMARY KEY (a, b),
      CHECK (a < b)
    );`,
+  // 4: evaluation. What each role's ad says (shared), what each search makes of it, and each search's state for a role.
+  `CREATE TABLE role_facts (
+     role_id INTEGER PRIMARY KEY REFERENCES roles(id) ON DELETE CASCADE,
+     ad_id TEXT NOT NULL,
+     text_hash TEXT NOT NULL,
+     facts TEXT NOT NULL,
+     by TEXT NOT NULL CHECK (by IN ('agent', 'ai', 'person')),
+     model TEXT,
+     at TEXT NOT NULL,
+     version INTEGER NOT NULL
+   );
+   CREATE TABLE search_fits (
+     person TEXT NOT NULL,
+     search TEXT NOT NULL,
+     role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+     facts_hash TEXT NOT NULL,
+     profile_hash TEXT NOT NULL,
+     prefs_hash TEXT NOT NULL,
+     fit TEXT NOT NULL,
+     band TEXT NOT NULL CHECK (band IN ('strong', 'good', 'maybe', 'weak')),
+     status TEXT NOT NULL CHECK (status IN ('listed', 'ruled-out', 'cant-apply')),
+     by TEXT NOT NULL CHECK (by IN ('agent', 'ai', 'person')),
+     model TEXT,
+     at TEXT NOT NULL,
+     version INTEGER NOT NULL,
+     PRIMARY KEY (person, search, role_id)
+   );
+   ALTER TABLE search_roles ADD COLUMN state TEXT NOT NULL DEFAULT 'new' CHECK (state IN ('new', 'seen', 'saved', 'dismissed', 'applied'));
+   ALTER TABLE search_roles ADD COLUMN state_why TEXT;
+   ALTER TABLE search_roles ADD COLUMN state_by TEXT;
+   ALTER TABLE search_roles ADD COLUMN state_at TEXT;
+   CREATE TABLE quote_checks (
+     model TEXT NOT NULL,
+     kind TEXT NOT NULL CHECK (kind IN ('facts', 'fit')),
+     checked INTEGER NOT NULL DEFAULT 0,
+     failed INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (model, kind)
+   );`,
 ];
 
 export const STORE_VERSION = MIGRATIONS.length;

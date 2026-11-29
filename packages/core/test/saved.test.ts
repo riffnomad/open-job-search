@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { allCompanies, companyHiring, companyJobs, companySighting, type Job, minimalJob, openStore, roleTitleKey, saveJobs, searchRoles, type SaveOptions } from "../src/index.ts";
+import { allCompanies, companyHiring, companyJobs, companySighting, type Job, openStore, roleTitleKey, saveJobs, searchRoles, type SaveOptions } from "../src/index.ts";
 
 // Made-up companies and ads.
 const T1 = "2026-11-01T10:00:00.000Z";
@@ -76,15 +76,6 @@ describe("saving jobs", () => {
     // Another search meets the same role: new to it.
     const other = saveJobs(store, [gh(1, "Staff Engineer")], opts(T2, { search: { person: "alex", search: "engineering" } }));
     expect(other.counts.newToSearch).toBe(1);
-  });
-
-  test("sources whose terms don't allow keeping ads keep only what dedup needs", () => {
-    const store = openStore(":memory:");
-    const ad = gh(1, "Staff Engineer", { id: "arbeitnow:jobs:1", source: "arbeitnow", board: "jobs", signals: ["Visa sponsorship"], companyLogo: "https://img.example/a.png", remote: true, postedAt: "2026-10-30" });
-    saveJobs(store, [ad], opts(T1, { minimal: (j) => j.source === "arbeitnow" }));
-    const saved = JSON.parse((store.db.prepare("SELECT data FROM ads").get() as { data: string }).data);
-    expect(saved).toEqual(minimalJob(ad));
-    expect(saved).toEqual({ id: "arbeitnow:jobs:1", source: "arbeitnow", board: "jobs", company: "Acme", title: "Staff Engineer", locations: ["London"], remote: true, url: ad.url, postedAt: "2026-10-30", pay: [] });
   });
 });
 

@@ -16,34 +16,11 @@ import { type CompanySighting, recordCompany } from "./companies.ts";
 import { findNearMisses, roleTitleKey, rootRole } from "./same.ts";
 import type { Store } from "./store.ts";
 
-/**
- * Only what telling jobs apart and "seen before" need: for sources whose
- * terms don't allow keeping ads (Arbeitnow: "transitory viewing"; levels.fyi:
- * no compiling). No ad text, pay or notes; the link leads back to the ad.
- */
-export function minimalJob(j: Job): Job {
-  return {
-    id: j.id,
-    source: j.source,
-    board: j.board,
-    company: j.company,
-    title: j.title,
-    locations: j.locations,
-    ...(j.remote ? { remote: true as const } : {}),
-    url: j.url,
-    ...(j.postedAt ? { postedAt: j.postedAt } : {}),
-    ...(j.updatedAt ? { updatedAt: j.updatedAt } : {}),
-    pay: [],
-  };
-}
-
 export interface SaveOptions {
   /** ISO 8601, the same for every job in one run. */
   seenAt: string;
   /** What each job says about its company (`companySighting`). */
   sighting: (job: Job) => CompanySighting;
-  /** Keep only what dedup needs for this job (`minimalJob`). */
-  minimal?: (job: Job) => boolean;
   /**
    * Set when these jobs are a company's whole board, read to the end: its
    * ads not among them have closed. Never for a search, which shows a slice.
@@ -87,7 +64,6 @@ export function saveJobs(store: Store, jobs: Job[], o: SaveOptions): SaveResult 
   return store.tx(() => {
     for (const job of jobs) {
       if (byJob.has(job.id)) continue;
-      const kept = o.minimal?.(job) ? minimalJob(job) : job;
       const { company, created } = recordCompany(store, o.sighting(job));
       if (created) counts.newCompanies++;
 
@@ -106,7 +82,7 @@ export function saveJobs(store: Store, jobs: Job[], o: SaveOptions): SaveResult 
       }
 
       const before = db.prepare("SELECT closed_at FROM ads WHERE id = ?").get(job.id) as { closed_at: string | null } | undefined;
-      const data = JSON.stringify(kept);
+      const data = JSON.stringify(job);
       if (!before) {
         db.prepare("INSERT INTO ads (id, role_id, source, board, url, data, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(job.id, role.id, job.source, job.board, job.url, data, o.seenAt, o.seenAt);
         counts.newAds++;
