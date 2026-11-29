@@ -130,6 +130,7 @@ describe("adzuna", () => {
       // No period: Adzuna doesn't say, and full_time/permanent aren't pay periods.
       pay: [{ min: 40000, max: 50000, currency: "GBP" }],
       description: "Globex is hiring & growing. Apply now…",
+      partialText: true,
     });
   });
 

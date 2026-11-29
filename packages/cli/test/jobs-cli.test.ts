@@ -193,3 +193,45 @@ describe("ojs companies / company", async () => {
     expect(run("company").json.error).toMatch(/usage: ojs company/);
   });
 });
+
+describe("ojs jobs show / brief", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ojs-show-cli-"));
+  afterAll(() => rm(root, { recursive: true, force: true }));
+  const run = (...args: string[]) => {
+    const p = Bun.spawnSync(["bun", entry, ...args, "--json"], { env: { ...process.env, OJS_ROOT: root, REED_API_KEY: "" } });
+    const stdout = p.stdout.toString().trim();
+    return { code: p.exitCode, json: stdout ? JSON.parse(stdout) : undefined };
+  };
+
+  test("show: a job's ads and the fullest ad's text; a snippet is said to be one", () => {
+    expect(run("person", "add", "sam").code).toBe(0);
+    const store = openStore(join(root, "data", "jobs.db"));
+    const at = "2026-11-01T10:00:00.000Z";
+    const ad = (id: string, source: string, description: string, partial = false) => ({ id, source, board: "x", company: "Acme", title: "Data Engineer", locations: ["Leeds"], url: `https://example.com/${id}`, pay: [], description, ...(partial ? { partialText: true as const } : {}) });
+    const saved = saveJobs(store, [ad("reed:gb:1", "reed", "We need a…", true), ad("hackernews:x:2", "hackernews", "We need a data engineer. Python required.")], { seenAt: at, sighting: (j) => companySighting(j, at) });
+    store.close();
+    const roleId = saved.byJob.get("reed:gb:1")!.roleId;
+
+    const r = run("jobs", "show", String(roleId), "--no-fetch");
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ roleId, company: "Acme", title: "Data Engineer", text: { adId: "hackernews:x:2", full: true, text: "We need a data engineer. Python required." } });
+    expect(r.json.ads.map((a: { source: string; fullText: boolean }) => [a.source, a.fullText])).toEqual(expect.arrayContaining([["reed", false], ["hackernews", true]]));
+    expect(r.json.read).toBeUndefined();
+    expect(run("jobs", "show", "999").json.error).toMatch(/no job 999/);
+    expect(run("jobs", "show").json.error).toMatch(/usage: ojs jobs show/);
+  });
+
+  test("brief: their experience without name or contact details", async () => {
+    expect(run("jobs", "brief").json.error).toMatch(/no profile yet/);
+    const dir = join(root, "data", "sam", "profile");
+    await writeFile(join(dir, "profile.yaml"), "version: 1\nbasics: { name: Sam Example, email: sam@example.com, headline: Data engineer }\n").catch(async () => {
+      const { mkdir } = await import("node:fs/promises");
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "profile.yaml"), "version: 1\nbasics: { name: Sam Example, email: sam@example.com, headline: Data engineer }\n");
+    });
+    const r = run("jobs", "brief");
+    expect(r.code).toBe(0);
+    expect(r.json.brief).toBe("Headline: Data engineer");
+    expect(r.json.hash).toMatch(/^[0-9a-f]{16}$/);
+  });
+});

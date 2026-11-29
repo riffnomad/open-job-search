@@ -12,12 +12,19 @@
  * own name only (never a browser's), a pause between pages, a cap on how many
  * we read, and if Workday turns us away we stop and say so.
  *
+ * The list has no ad text. Each ad's own JSON, at the ad's path,
+ *
+ *   GET https://{tenant}.wd{N}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/job/…
+ *
+ * has the whole ad and every place it's for (`details`): one call per ad, so
+ * only for a job being looked at closely.
+ *
  * The board is "tenant/wdN/site", e.g. "acme/wd5/AcmeCareers", or a link.
  */
 import { z } from "zod";
-import { decodeEntities } from "../html.ts";
+import { decodeEntities, htmlToText } from "../html.ts";
 import { type BoardResult, type Job, saysRemote, splitLocations } from "../job.ts";
-import { asUrl, type BoardSource, type FetchOptions, isBoardName, postJson, SourceError } from "../source.ts";
+import { type AdDetails, asUrl, type BoardSource, getJson, type FetchOptions, isBoardName, postJson, SourceError } from "../source.ts";
 
 /** The most Workday sends in one page; it refuses more. */
 const PAGE = 20;
@@ -149,10 +156,48 @@ async function fetchBoard(board: string, opts: FetchOptions = {}): Promise<Board
   };
 }
 
+const WdDetails = z.object({
+  jobPostingInfo: z.object({
+    title: z.string().nullish(),
+    jobDescription: z.string().nullish(),
+    location: z.string().nullish(),
+    additionalLocations: z.array(z.string()).nullish(),
+    timeType: z.string().nullish(),
+    remoteType: z.string().nullish(),
+  }),
+});
+
+/** The whole ad from its own JSON, with every place it's for. */
+const details: AdDetails = async (job, opts = {}) => {
+  const b = splitBoard(job.board);
+  const url = asUrl(job.url);
+  if (!b || !url) throw new SourceError(`"${job.id}" isn't a Workday job`);
+  // ojs writes the ad's link as {site}{externalPath}; its JSON is at the same path under /wday/cxs/{tenant}.
+  const prefix = `/${b.site}/job/`;
+  if (!url.pathname.startsWith(prefix)) throw new SourceError(`can't find the ad's path in ${job.url}`);
+  const path = url.pathname.slice(b.site.length + 1);
+  const raw = await getJson(`https://${b.tenant}.${b.pod}.myworkdayjobs.com/wday/cxs/${b.tenant}/${b.site}${path}`, `Workday (site "${boardName(b)}")`, opts);
+  if (raw === null) return null;
+  const d = WdDetails.safeParse(raw);
+  if (!d.success) throw new SourceError(`Workday (site "${boardName(b)}") sent a job in a shape we don't recognise`);
+  const p = d.data.jobPostingInfo;
+  const text = p.jobDescription ? htmlToText(p.jobDescription) : "";
+  const places = splitLocations(p.location, ...(p.additionalLocations ?? []));
+  const locations = job.locations.length ? job.locations : places;
+  const hours = p.timeType?.trim();
+  return {
+    ...job,
+    locations,
+    ...(/^remote$/i.test(p.remoteType?.trim() ?? "") || saysRemote(locations) ? { remote: true as const } : {}),
+    ...(text ? { description: hours ? `${text}\n\nHours: ${hours}` : text } : {}),
+  };
+};
+
 export const workday: BoardSource = {
   id: "workday",
   name: "Workday",
   boardHint: "tenant/wdN/site, or a link like acme.wd5.myworkdayjobs.com/AcmeCareers (unofficial)",
   parseBoard,
   fetchBoard,
+  details,
 };

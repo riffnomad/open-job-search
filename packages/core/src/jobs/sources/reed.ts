@@ -13,18 +13,22 @@
  * terms allow copying "for your own private or domestic purposes", which a
  * person's own job search is. We read few pages and pause between them.
  *
- * Reed also has a details call (/api/1.0/jobs/{id}) with the full ad, the
- * salary type (per hour, day, week, month or annum) and the contract type.
- * We don't call it per job: one search would become a hundred calls. It's
- * the way to get pay periods and full text later, for the few jobs a person
- * keeps.
+ * The search sends only the start of each ad. Reed's details call,
+ *
+ *   GET https://www.reed.co.uk/api/1.0/jobs/{id}
+ *
+ * has the whole ad, the pay period (per hour, day, week, month or annum), the
+ * contract type and the closing date. It's one call per job, so it's made only
+ * for a job being looked at closely (`details`), never for a whole search.
+ * For a job that's gone it answers 200 with every field empty (jobId 0).
  */
 import { z } from "zod";
 import { decodeEntities, htmlToText } from "../html.ts";
 import { type Job, type Pay, saysRemote } from "../job.ts";
-import { getJson, type SearchOptions, type SearchQuery, type SearchResult, type SearchSource, SourceError } from "../source.ts";
+import { type AdDetails, getJson, type SearchOptions, type SearchQuery, type SearchResult, type SearchSource, SourceError } from "../source.ts";
 
 const API = "https://www.reed.co.uk/api/1.0/search";
+const DETAILS = "https://www.reed.co.uk/api/1.0/jobs";
 const SIGNUP = "https://www.reed.co.uk/developers/jobseeker";
 const KEY_ENV = "REED_API_KEY";
 const COUNTRIES = ["gb"];
@@ -70,7 +74,7 @@ function isoDate(s: string | null | undefined): string | undefined {
  * they are, next to yearly ones, so `period` is left out. The currency is the
  * ad's own; without one, the pay is left out rather than assumed to be pounds.
  */
-function payOf(r: z.infer<typeof ReedJob>): Pay[] {
+function payOf(r: { currency?: string | null; minimumSalary?: number | null; maximumSalary?: number | null }): Pay[] {
   const currency = r.currency?.trim().toUpperCase();
   if (!currency || !/^[A-Z]{3}$/.test(currency)) return [];
   const min = r.minimumSalary ?? undefined;
@@ -101,9 +105,60 @@ function toJob(r: z.infer<typeof ReedJob>): Job | undefined {
     url: r.jobUrl,
     ...(postedAt ? { postedAt } : {}),
     pay: payOf(r),
-    ...(description ? { description } : {}),
+    ...(description ? { description, partialText: true as const } : {}),
   };
 }
+
+const ReedDetails = z.object({
+  jobId: z.number().int(),
+  jobTitle: z.string().nullish(),
+  minimumSalary: z.number().nullish(),
+  maximumSalary: z.number().nullish(),
+  currency: z.string().nullish(),
+  salaryType: z.string().nullish(),
+  /** "dd/mm/yyyy" */
+  expirationDate: z.string().nullish(),
+  contractType: z.string().nullish(),
+  partTime: z.boolean().nullish(),
+  fullTime: z.boolean().nullish(),
+  jobDescription: z.string().nullish(),
+});
+
+const PERIODS: Record<string, Pay["period"]> = { "per annum": "year", "per month": "month", "per day": "day", "per hour": "hour" };
+
+/** The whole ad from Reed's details call, with the pay period and closing date the search leaves out. */
+const details: AdDetails = async (job, opts = {}) => {
+  const key = opts.env?.[KEY_ENV]?.trim();
+  if (!key) throw new SourceError(`Reed needs a free key. Get one at ${SIGNUP}, then set ${KEY_ENV} in your environment.`);
+  const id = job.id.split(":").pop() ?? "";
+  if (!/^\d+$/.test(id)) throw new SourceError(`"${job.id}" isn't a Reed job`);
+  const auth = `Basic ${btoa(`${key}:`)}`;
+  let raw: unknown;
+  try {
+    raw = await getJson(`${DETAILS}/${id}`, "Reed", opts, { authorization: auth });
+  } catch (e) {
+    if (e instanceof SourceError) throw new SourceError(redact(e.message, [key, auth]));
+    throw new SourceError("couldn't reach Reed");
+  }
+  if (raw === null) return null;
+  const d = ReedDetails.safeParse(raw);
+  if (!d.success) throw new SourceError("Reed sent a job in a shape we don't recognise");
+  if (d.data.jobId === 0 || !d.data.jobTitle) return null;
+  const text = d.data.jobDescription ? htmlToText(d.data.jobDescription) : "";
+  // Contract and hours aren't always in the ad's own words: added at the end, labelled.
+  const hours = d.data.fullTime ? "full time" : d.data.partTime ? "part time" : "";
+  const extra = [d.data.contractType ? `Contract type: ${d.data.contractType}` : "", hours ? `Hours: ${hours}` : ""].filter(Boolean).join("\n");
+  const period = PERIODS[(d.data.salaryType ?? "").trim().toLowerCase()];
+  const pay = payOf(d.data).map((p) => ({ ...p, ...(period ? { period } : {}) }));
+  const closesAt = isoDate(d.data.expirationDate);
+  const { partialText: _, ...rest } = job;
+  return {
+    ...rest,
+    ...(text ? { description: extra ? `${text}\n\n${extra}` : text } : {}),
+    ...(pay.length ? { pay } : {}),
+    ...(closesAt ? { closesAt } : {}),
+  };
+};
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -176,4 +231,5 @@ export const reed: SearchSource = {
   // Reed asks for no credit that we could find; we name it anyway, and each job links to its Reed page.
   credit: "Jobs by reed.co.uk (https://www.reed.co.uk)",
   search,
+  details,
 };

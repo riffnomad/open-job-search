@@ -104,7 +104,7 @@ function toJob(country: string, a: z.infer<typeof AzJob>): Job | undefined {
     url: a.redirect_url,
     ...(a.created ? { postedAt: a.created } : {}),
     pay: payOf(a, CURRENCY[country]!),
-    ...(description ? { description } : {}),
+    ...(description ? { description, partialText: true as const } : {}),
   };
 }
 

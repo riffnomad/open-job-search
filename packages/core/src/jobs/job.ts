@@ -38,6 +38,12 @@ export interface Job {
   pay: Pay[];
   /** The full ad as plain text. */
   description?: string;
+  /** Set when `description` is only the start of the ad (a search's snippet); the whole ad is at `url`. */
+  partialText?: true;
+  /** ISO 8601: when the whole ad was read with the source's details call. */
+  textReadAt?: string;
+  /** ISO date: when applications close, if the source says. */
+  closesAt?: string;
   /** The company's own page at this source, where the ad links one ("https://www.linkedin.com/company/acme"). The same for all its ads. */
   companyPage?: string;
   /** A link to the company's logo, as the source gives it. */

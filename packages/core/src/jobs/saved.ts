@@ -12,6 +12,7 @@
  * Code only; the AI never decides what's stored.
  */
 import type { Job } from "./job.ts";
+import { keepReadText } from "./adtext.ts";
 import { type CompanySighting, recordCompany } from "./companies.ts";
 import { findNearMisses, roleTitleKey, rootRole } from "./same.ts";
 import type { Store } from "./store.ts";
@@ -81,8 +82,8 @@ export function saveJobs(store: Store, jobs: Job[], o: SaveOptions): SaveResult 
         db.prepare("UPDATE roles SET last_seen = max(last_seen, ?), first_seen = min(first_seen, ?) WHERE id = ?").run(o.seenAt, o.seenAt, role.id);
       }
 
-      const before = db.prepare("SELECT closed_at FROM ads WHERE id = ?").get(job.id) as { closed_at: string | null } | undefined;
-      const data = JSON.stringify(job);
+      const before = db.prepare("SELECT closed_at, data FROM ads WHERE id = ?").get(job.id) as { closed_at: string | null; data: string } | undefined;
+      const data = JSON.stringify(keepReadText(before ? (JSON.parse(before.data) as Job) : undefined, job));
       if (!before) {
         db.prepare("INSERT INTO ads (id, role_id, source, board, url, data, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(job.id, role.id, job.source, job.board, job.url, data, o.seenAt, o.seenAt);
         counts.newAds++;

@@ -136,6 +136,7 @@ const { values, positionals } = parseArgs({
     extracted: { type: "string" },
     file: { type: "string" },
     "no-save": { type: "boolean", default: false },
+    "no-fetch": { type: "boolean", default: false },
     since: { type: "string" },
     closed: { type: "boolean", default: false },
     yes: { type: "boolean", short: "y", default: false },

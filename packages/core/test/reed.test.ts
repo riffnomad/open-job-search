@@ -141,6 +141,7 @@ describe("reed", () => {
       // No period: the search reply doesn't say.
       pay: [{ min: 40000, max: 50000, currency: "GBP" }],
       description: "Globex is hiring & growing. Apply now...",
+      partialText: true,
     });
 
     const remote = fakeFetch({ 0: reply([ad(2, { locationName: "Remote" })]) });
