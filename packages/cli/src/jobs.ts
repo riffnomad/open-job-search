@@ -1163,13 +1163,14 @@ function sayEvaluation(e: Evaluation, fit: SearchFit): string[] {
   const status = e.status === "ruled-out" ? " (ruled out)" : e.status === "cant-apply" ? " (can't apply)" : "";
   const lines = [`${BAND_WORD[e.band]}${status} · confidence ${e.confidence.level}${e.confidence.why.length ? `: ${e.confidence.why.join("; ")}` : ""}`];
   for (const r of e.ruledOutBy) lines.push(`Ruled out: ${r.rule}${r.quote ? `: "${r.quote}"` : ""}${r.why ? ` (${r.why})` : ""}`);
-  for (const g of e.cantApplyBy) lines.push(`Can't apply: ${g.text}${g.quote ? `: "${g.quote}"` : ""}${g.profile ? `; you: "${g.profile}"` : ""}`);
+  for (const g of e.cantApplyBy) lines.push(`Can't apply: ${g.text}${g.quote ? `: "${g.quote}"` : ""}${g.profile ? `; you: "${g.profile}"` : "; your profile doesn't show it"}`);
+  for (const g of e.checkFirst) lines.push(`Check first: ${g.text}${g.quote ? `: "${g.quote}"` : ""}; your profile doesn't say, so this is held at maybe`);
   if (e.want) {
     const parts = e.want.parts.map((p) => `${p.priority} ${p.from === "pay" ? `${Math.round(p.value! * 100) / 100} on your pay scale` : p.verdict}`);
     lines.push(`Want: ${e.want.band}${e.want.cappedAt ? ` (held at ${e.want.cappedAt}: the ad says little about what matters to you)` : ""} · ${parts.join(", ")}`);
   }
   if (e.pay.flags.length) lines.push(`Pay: ${e.pay.flags.join("; ")}`);
-  if (e.fit) lines.push(`Fit: ${e.fit.band} · ${sayFitCounts(e.fit, fit)}`);
+  if (e.fit) lines.push(`Fit: ${e.fit.band}${e.fit.above ? " (a band lower: above your level)" : ""} · ${sayFitCounts(e.fit, fit)}`);
   const level = { same: "about your level", below: "below your level: may be read as overqualified, so say why you want it", above: "above your level: a stretch", unclear: "level unclear" }[e.level.verdict];
   lines.push(`Level: ${level}${e.level.why ? ` (${e.level.why})` : ""}`);
   for (const x of fit.fits) lines.push(`+ ${x}`);

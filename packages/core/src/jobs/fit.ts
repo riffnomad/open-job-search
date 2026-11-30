@@ -20,7 +20,7 @@ import type { AdPay, RoleFacts } from "./facts.ts";
 import { findQuote } from "./quotes.ts";
 
 /** Bump when the question asked of the AI changes, so old fits are judged again. */
-export const FIT_VERSION = 1;
+export const FIT_VERSION = 2;
 
 export const RULE_VERDICTS = ["breaks", "ok", "unknown"] as const;
 export const GATE_VERDICTS = ["met", "unmet", "unknown"] as const;
@@ -43,7 +43,11 @@ const text = z.string().min(1);
 export const RoleFitInput = z.object({
   /** Each deal-breaker, by its words. The pay minimum is code's to decide when the ad states pay. */
   hardRules: z.array(z.object({ rule: text, verdict: z.enum(RULE_VERDICTS), quote: text.optional(), why: text.optional() })).default([]),
-  /** Each `gate` requirement, by id: met or unmet need the profile line that shows it. */
+  /**
+   * Each `gate` requirement, by id. met needs the profile line that shows it;
+   * unmet needs that line, or a why when a profile would list it and the
+   * brief doesn't (a registration, licence or clearance).
+   */
   gates: z.array(z.object({ id: text, verdict: z.enum(GATE_VERDICTS), profile: text.optional(), why: text.optional() })).default([]),
   /** Each priority: the ad's quote first, then the verdict, then why. */
   priorities: z.array(z.object({ quote: text.optional(), priority: text, verdict: z.enum(PRIORITY_VERDICTS), why: text.optional() })).default([]),
@@ -157,9 +161,13 @@ export function checkFit(input: RoleFitInput, ctx: { facts: RoleFacts; adText: s
     if (req.kind === "gate") {
       const g = gatesIn.get(req.id);
       gatesIn.delete(req.id);
-      // Met or unmet is never guessed: it needs the profile line that shows it.
-      const ok = g && g.verdict !== "unknown" ? found(`gate ${req.id} (${req.text})`, ctx.brief, g.profile) : false;
-      gates.push({ id: req.id, text: req.text, verdict: ok ? g!.verdict : "unknown", ...(req.quote ? { quote: req.quote } : {}), ...(ok ? { profile: g!.profile } : {}), ...(g?.why ? { why: g.why } : {}) });
+      // Met needs the profile line that shows it. Unmet needs that line, or a
+      // why: a brief can't quote what someone doesn't hold, but a profile
+      // lists the registrations, licences and clearances they do.
+      const absent = g?.verdict === "unmet" && !g.profile && !!g.why?.trim();
+      const shown = g && g.verdict !== "unknown" && !absent ? found(`gate ${req.id} (${req.text})`, ctx.brief, g.profile) : false;
+      const ok = shown || absent;
+      gates.push({ id: req.id, text: req.text, verdict: ok ? g!.verdict : "unknown", ...(req.quote ? { quote: req.quote } : {}), ...(shown ? { profile: g!.profile } : {}), ...(g?.why ? { why: g.why } : {}) });
     } else {
       const r = skillsIn.get(req.id);
       skillsIn.delete(req.id);

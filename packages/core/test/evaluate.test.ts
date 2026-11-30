@@ -10,6 +10,8 @@ import {
   type Evaluation,
   FactsInput,
   findQuote,
+  fitShare,
+  type Importance,
   openStore,
   payBreaksMinimum,
   payValue,
@@ -194,6 +196,12 @@ describe("what it means for a search", () => {
     expect(bare.lowered).toEqual([{ id: "r1", text: expect.any(String), why: expect.stringMatching(/strong needs a why/) }]);
     const met = fit({ gates: [{ id: "r4", verdict: "met", profile: "Right to work: UK citizen." }] });
     expect(met.fit.gates[0]!.verdict).toBe("met");
+    // Unmet can rest on a why alone: a brief can't quote what someone doesn't hold. Met can't.
+    const absent = fit({ gates: [{ id: "r4", verdict: "unmet", why: "the brief lists no right to work" }] });
+    expect(absent.fit.gates[0]).toMatchObject({ verdict: "unmet", why: "the brief lists no right to work" });
+    expect(absent.fit.gates[0]!.profile).toBeUndefined();
+    expect(fit({ gates: [{ id: "r4", verdict: "unmet" }] }).fit.gates[0]!.verdict).toBe("unknown");
+    expect(fit({ gates: [{ id: "r4", verdict: "met", why: "surely" }] }).fit.gates[0]!.verdict).toBe("unknown");
   });
 
   test("every priority is there, unknown unless the ad's words back it", () => {
@@ -258,7 +266,7 @@ describe("adding it up", () => {
     missing: [],
     ...over,
   });
-  const noPay: RoleFacts = { requirements: [], notes: [] };
+  const noPay: RoleFacts = { requirements: [{ id: "r4", text: "UK right to work", kind: "gate", importance: "must", quote: "x" }], notes: [] };
   const run = (fit: SearchFit, o: { facts?: RoleFacts; preferences?: Preferences; fullText?: boolean } = {}) =>
     combine({ facts: o.facts ?? noPay, fit, preferences: o.preferences ?? P, fullText: o.fullText ?? true });
 
@@ -268,7 +276,7 @@ describe("adding it up", () => {
 
   test("meets everything and has every requirement: strong, sure", () => {
     const e = run(full());
-    expect(e).toMatchObject({ status: "listed", band: "strong", want: { band: "strong", low: 1, high: 1, coverage: 1 }, fit: { band: "strong", steps: 0 }, confidence: { level: "high", why: [] } });
+    expect(e).toMatchObject({ status: "listed", band: "strong", want: { band: "strong", low: 1, high: 1, coverage: 1 }, fit: { band: "strong", share: 1 }, checkFirst: [], confidence: { level: "high", why: [] } });
   });
 
   test("the ad's pay replaces the AI's verdict on pay", () => {
@@ -290,15 +298,41 @@ describe("adding it up", () => {
     expect(g.want).toMatchObject({ band: "good", cappedAt: "good" });
   });
 
-  test("fit lowers the band only when more than one band below want", () => {
-    const req = (verdicts: ("strong" | "partial" | "missing")[]) =>
-      verdicts.map((verdict, i) => ({ id: `r${i + 1}`, text: `R${i + 1}`, importance: "must" as const, verdict }));
-    expect(run(full({ requirements: req(["missing", "strong", "strong"]) }))).toMatchObject({ band: "strong", fit: { band: "good", steps: 1 } });
-    expect(run(full({ requirements: req(["missing", "missing", "strong"]) }))).toMatchObject({ band: "good", fit: { band: "maybe" } });
-    expect(run(full({ requirements: req(["missing", "missing", "missing"]) }))).toMatchObject({ band: "maybe", fit: { band: "weak" } });
-    // Two partial musts are one step; a missing nice hardly counts.
-    expect(run(full({ requirements: req(["partial", "partial", "strong"]) })).fit).toMatchObject({ band: "good", steps: 1 });
-    expect(run(full({ requirements: [{ id: "r1", text: "K8s", importance: "nice", verdict: "missing" }] })).fit).toMatchObject({ band: "strong", steps: 0.1 });
+  test("fit is the share met, musts counting most; the band is the lower of want and fit", () => {
+    const req = (verdicts: ("strong" | "partial" | "missing")[], importance: Importance = "must") =>
+      verdicts.map((verdict, i) => ({ id: `r${i + 1}`, text: `R${i + 1}`, importance, verdict }));
+    // About 60% of the list is still good.
+    expect(run(full({ requirements: req(["missing", "strong", "strong"]) }))).toMatchObject({ band: "good", fit: { band: "good", share: 0.666667 } });
+    expect(run(full({ requirements: req(["missing", "missing", "strong"]) }))).toMatchObject({ band: "maybe", fit: { band: "maybe" } });
+    expect(run(full({ requirements: req(["missing", "missing", "missing"]) }))).toMatchObject({ band: "weak", fit: { band: "weak", share: 0 } });
+    // Partly met counts half; a missing nice-to-have weighs a third of a must.
+    expect(run(full({ requirements: req(["partial", "partial", "partial"]) })).fit).toMatchObject({ band: "good", share: 0.5 });
+    expect(fitShare([...req(["strong", "strong"]), ...req(["missing"], "nice")])).toBeCloseTo(6 / 7);
+    expect(fitShare([...req(["missing"]), ...req(["strong"], "nice")])).toBeCloseTo(1 / 4);
+    // Not settled counts as partly met, never as missing.
+    expect(fitShare([{ importance: "must", verdict: "unknown" }, { importance: "must", verdict: "unsure" }])).toBe(0.5);
+    // Fit can't lift a job they don't want.
+    const meh = full({ priorities: [{ priority: "pay", verdict: "no" }, { priority: "flexibility", verdict: "no", quote: "x" }, { priority: "growth", verdict: "meets", quote: "x" }] });
+    expect(run(meh)).toMatchObject({ band: "weak", fit: { band: "strong" } });
+  });
+
+  test("a job above their level is a band lower on fit", () => {
+    const e = run(full({ level: { verdict: "above", why: "leads a department" } }));
+    expect(e).toMatchObject({ band: "good", fit: { band: "good", share: 1, above: true } });
+    expect(run(full({ level: { verdict: "below" } })).fit).toMatchObject({ band: "strong" });
+    expect(run(full({ level: { verdict: "below" } })).fit!.above).toBeUndefined();
+  });
+
+  test("a gate the brief doesn't settle holds the band at maybe, to check first", () => {
+    const e = run(full({ gates: [{ id: "r4", text: "NMC registration", verdict: "unknown", quote: "Current NMC registration" }] }));
+    expect(e).toMatchObject({ status: "listed", band: "maybe", checkFirst: [{ id: "r4", text: "NMC registration", quote: "Current NMC registration" }] });
+    // Only a must-have gate counts: "a DBS check would be a plus" neither holds it nor rules it out.
+    const plus: RoleFacts = { requirements: [{ id: "r4", text: "DBS check", kind: "gate", importance: "nice", quote: "x" }], notes: [] };
+    expect(run(full({ gates: [{ id: "r4", text: "DBS check", verdict: "unknown" }] }), { facts: plus })).toMatchObject({ band: "strong", checkFirst: [] });
+    expect(run(full({ gates: [{ id: "r4", text: "DBS check", verdict: "unmet", why: "not listed" }] }), { facts: plus })).toMatchObject({ status: "listed", cantApplyBy: [] });
+    // Never raised: a weak job stays weak.
+    const weak = run(full({ gates: [{ id: "r4", text: "x", verdict: "unknown" }], requirements: [{ id: "r1", text: "Go", importance: "must", verdict: "missing" }] }));
+    expect(weak.band).toBe("weak");
   });
 
   test("a broken rule or an unmet gate sets the job apart, with the band still worked out", () => {

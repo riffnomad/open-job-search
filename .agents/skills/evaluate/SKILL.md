@@ -30,13 +30,15 @@ For each strong or good job, in a few lines:
 - the **band** and the **confidence**, never a percentage or a score out of 100;
 - **why it fits**, in their terms (what they ranked first), with the ad's words;
 - **what's missing or unknown** ("pay not stated", "asks for Kubernetes, which you haven't used");
-- for an old ad (`age.stale`), that it **may be filled**: worth a quick check before writing anything.
+- for an old ad (`age.stale`), that it **may be filled**: worth a quick check before writing anything;
+- for a job held at maybe by `checkFirst`, the gate to check ("it asks for NMC registration, which your profile doesn't mention: do you hold it?"). If they do, add it to their profile and judge the fit again;
+- for a job above their level (`fit.above`), that it's a stretch, not a no.
 
 Explanations help people decide, not sell the job. If it's a maybe, say so plainly.
 
-**Don't let them talk themselves out of a good job.** People rule themselves out of jobs they'd get, and women more than men. A missing must-have lowers the band; it doesn't mean "don't apply". Ads list wishes as requirements, and hiring follows them loosely. If the rest is good, say: "It asks for X, which you don't have. You meet most of the rest; worth applying anyway?"
+**Don't let them talk themselves out of a good job.** People rule themselves out of jobs they'd get, and women more than men. A missing must-have lowers the band; it doesn't mean "don't apply". The band is the lower of whether they'd want it and whether they could get it, so a maybe can be a job they'd love that's a stretch. Ads list wishes as requirements, and hiring follows them loosely. If the rest is good, say: "It asks for X, which you don't have. You meet most of the rest; worth applying anyway?"
 
-Jobs ruled out by their own rules (`--ruled-out`) are never shown unless they ask, with the rule and the ad's words. "Can't apply" means a legal or licence condition they don't meet: say which, never guess.
+Jobs ruled out by their own rules (`--ruled-out`) are never shown unless they ask, with the rule and the ad's words. "Can't apply" means a legal or licence condition they don't meet: say which. When it rests on their profile not showing it rather than a line that does, ask: they may hold it and not have said.
 
 Jobs from related titles (`related`, `open`) are worth a look: say why, in a line, without pushing.
 
