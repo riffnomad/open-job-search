@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { pathsCommand } from "./contacts.ts";
 import {
   activePerson,
   activeSearch,
@@ -180,6 +181,7 @@ export const JOBS_HELP = `Jobs (fetching job ads from the sources):
 `;
 
 interface Flags {
+  text?: string[];
   why?: string[];
   all?: boolean;
   where?: string;
@@ -1378,6 +1380,8 @@ export async function jobsCommand(rest: string[], f: Flags, out: Out): Promise<v
       return stateCommand("seen", args, f, out);
     case "nudge":
       return nudgeCommand(args, f, out);
+    case "paths":
+      return pathsCommand(args, f, out);
     case "same":
     case "different":
       return settleCommand(sub, args, f, out);

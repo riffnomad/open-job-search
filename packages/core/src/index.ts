@@ -9,6 +9,7 @@ export * from "./preferences.ts";
 export * from "./titles.ts";
 export * from "./jobs/index.ts";
 export * from "./privacy.ts";
+export * from "./network/index.ts";
 export * from "./profile/role-file.ts";
 export * from "./profile/schema.ts";
 export * from "./profile/load.ts";

@@ -142,6 +142,16 @@ const MIGRATIONS: string[] = [
      at TEXT NOT NULL,
      PRIMARY KEY (person, search, reason)
    );`,
+  // 6: warm paths. Pairs of company names (tidied) the person settled as the same company or different ones.
+  `CREATE TABLE company_name_verdicts (
+     a TEXT NOT NULL,
+     b TEXT NOT NULL,
+     verdict TEXT NOT NULL CHECK (verdict IN ('same', 'different')),
+     by TEXT NOT NULL,
+     at TEXT NOT NULL,
+     PRIMARY KEY (a, b),
+     CHECK (a < b)
+   );`,
 ];
 
 export const STORE_VERSION = MIGRATIONS.length;

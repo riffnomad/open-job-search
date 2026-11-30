@@ -376,11 +376,11 @@ describe("adding it up", () => {
 });
 
 describe("the store", () => {
-  test("version 5 holds facts, fits, each search's state for a role, and dismiss nudges", () => {
-    expect(STORE_VERSION).toBe(5);
+  test("version 6 holds facts, fits, each search's state for a role, dismiss nudges, and settled company names", () => {
+    expect(STORE_VERSION).toBe(6);
     const store = openStore(":memory:");
     const tables = (store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name);
-    expect(tables).toEqual(expect.arrayContaining(["role_facts", "search_fits", "quote_checks", "dismiss_nudges"]));
+    expect(tables).toEqual(expect.arrayContaining(["role_facts", "search_fits", "quote_checks", "dismiss_nudges", "company_name_verdicts"]));
     const cols = (store.db.prepare("PRAGMA table_info(search_roles)").all() as { name: string; dflt_value: string | null }[]).filter((c) => c.name.startsWith("state"));
     expect(cols.map((c) => [c.name, c.dflt_value])).toEqual([["state", "'new'"], ["state_why", null], ["state_by", null], ["state_at", null], ["state_reason", null], ["state_band", null]]);
   });
