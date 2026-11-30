@@ -35,7 +35,10 @@ Every claim needs a quote, copied exactly: from the ad for what the job offers, 
 
 Give:
 - hardRules: each of their deal-breakers by its words. breaks only with the ad's words that break it (quote); ok when the job plainly doesn't; unknown otherwise. The pay minimum isn't yours to judge: code compares the numbers.
-- gates: each gate requirement by id (right to work, registrations, clearances, licences). met or unmet only with the brief's line that shows it (profile); unknown when the brief doesn't say. Never guess someone can't apply.
+- gates: each gate requirement by id (right to work, registrations, clearances, licences).
+  - met: only with the brief's line that shows it (profile).
+  - unmet: with the brief's line that shows it, or, for a professional registration, a licence to practise or a security clearance (what a CV lists when someone holds it) that the brief doesn't list, no profile and a why saying so.
+  - unknown: anything else. Right to work, driving licences and background checks stay unknown unless the brief shows them: CVs often leave them out. Never guess from where someone lives or who they might be.
 - priorities: each of their priorities by name. quote first (the ad's words), then the verdict: meets, partly or no; unknown when the ad doesn't say. Their reasons and trade-offs decide partly. Pay: say what the ad says; code values the numbers.
 - requirements: each skill requirement by id: strong, partial or missing, with the brief's line behind it (profile).
   - strong: the line clearly shows they've done it. Say how in why; a line that's only nearby is partial.
@@ -51,6 +54,7 @@ export const FIT_YAML_EXAMPLE = `hardRules:
   - {rule: "No defence work", verdict: ok, why: "a payments company"}
 gates:
   - {id: r3, verdict: met, profile: "Right to work: UK, citizen"}
+  - {id: r5, verdict: unmet, why: "asks for NMC registration; the brief lists no nursing registration"}
 priorities:
   - {quote: "two days a week in the office", priority: flexibility, verdict: partly, why: "they want fully remote, but accept 2 days for a shorter commute"}
   - {priority: growth, verdict: unknown}
@@ -260,19 +264,16 @@ export function saveFit(
 
 // Repeated runs on the provider path.
 
-/** Starting number: a Want this close to a band edge, or Fit steps this close to a whole step, is borderline. */
-const NEAR = { want: 0.05, steps: 0.25 };
+/** Starting number: a Want or Fit this close to a band edge is borderline. */
+const NEAR = 0.05;
 
 /** True when a small change in one verdict could move the band. */
 export function isBorderline(e: Evaluation): boolean {
   if (e.want) {
     const mid = (e.want.low + e.want.high) / 2;
-    if (bandOf(mid - NEAR.want) !== bandOf(mid + NEAR.want)) return true;
+    if (bandOf(mid - NEAR) !== bandOf(mid + NEAR)) return true;
   }
-  if (e.fit) {
-    const s = e.fit.steps;
-    if (Math.floor(Math.max(0, s - NEAR.steps) + 1e-9) !== Math.floor(s + NEAR.steps + 1e-9)) return true;
-  }
+  if (e.fit && bandOf(e.fit.share - NEAR) !== bandOf(e.fit.share + NEAR)) return true;
   return false;
 }
 

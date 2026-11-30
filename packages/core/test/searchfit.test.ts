@@ -226,13 +226,13 @@ describe("repeated runs", () => {
     expect(e.confidence).toMatchObject({ level: "medium", why: expect.arrayContaining(["1 requirement judged differently on repeated runs"]) });
   });
 
-  test("borderline: a Want near a band edge, or Fit steps near a whole step", () => {
+  test("borderline: a Want or a Fit near a band edge", () => {
     const e = combine({ facts, fit: fitOf({}), preferences: prefs(), fullText: true });
-    const at = (mid: number, steps = 0) => isBorderline({ ...e, want: { ...e.want!, low: mid, high: mid }, fit: { ...e.fit!, steps } });
+    const at = (mid: number, share = 0.9) => isBorderline({ ...e, want: { ...e.want!, low: mid, high: mid }, fit: { ...e.fit!, share } });
     expect(at(0.62)).toBe(false);
     expect(at(0.52)).toBe(true);
-    expect(at(0.62, 0.9)).toBe(true);
-    expect(at(0.62, 1.5)).toBe(false);
+    expect(at(0.62, 0.73)).toBe(true);
+    expect(at(0.62, 0.62)).toBe(false);
   });
 
   test("readFit: one run when clear, three when borderline; only the new priorities when asked", async () => {

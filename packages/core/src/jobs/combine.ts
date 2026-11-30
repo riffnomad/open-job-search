@@ -8,17 +8,20 @@
  *   order. What a job offers against what someone wants predicts how happy
  *   they'll be and whether they stay better than anything else
  *   (Kristof-Brown et al. 2005: .61 against .41).
- * - **Fit**: could they get it? How their experience covers its
- *   requirements. Counted, not a percentage, and it never hides a job:
- *   people who apply with 60% of the list get hired, and the ones who screen
- *   themselves out are disproportionately women.
+ * - **Fit**: could they get it? The share of its requirements their
+ *   experience covers, musts counting most, partly met as half. It never
+ *   hides a job, and 60% of the list is still good: people who apply with
+ *   60% get hired, and the ones who screen themselves out are
+ *   disproportionately women. A job above their level is one band lower.
  *
- * The band is Want's, lowered only when Fit is more than one band below it.
+ * The band is the lower of the two: a job is worth an evening only if they
+ * want it and could get it. A gate the brief doesn't settle (a registration,
+ * a clearance) holds it at maybe until they check.
  * People see bands and the parts behind them, never a percentage: a number
  * like 73% promises a precision nobody has.
  *
- * The starting numbers (band edges, coverage caps, the pay curve, the step
- * sizes) are marked; a made-up test set tunes them later.
+ * The starting numbers (band edges, coverage caps, the pay curve, the
+ * requirement weights) are marked; a made-up test set tunes them.
  */
 import { exactPriorityWeights, priorityKey, type Preferences } from "../preferences.ts";
 import type { AdPay, Importance, RoleFacts } from "./facts.ts";
@@ -91,12 +94,16 @@ export function payValue(pay: AdPay | undefined, salary: Preferences["salary"]):
   return { value, middle, flags };
 }
 
-/** Starting numbers: how far a requirement lowers Fit, in bands. */
-const STEP: Record<Importance, Record<"missing" | "partial", number>> = {
-  must: { missing: 1, partial: 0.5 },
-  should: { missing: 0.5, partial: 0.25 },
-  nice: { missing: 0.1, partial: 0.05 },
-};
+/** Starting numbers: how much each requirement counts towards Fit. */
+const WEIGHT: Record<Importance, number> = { must: 3, should: 2, nice: 1 };
+/** What each verdict is worth: not settled counts as partly met, never as missing. */
+const MET: Record<SkillVerdict, number> = { strong: 1, partial: 0.5, unknown: 0.5, unsure: 0.5, missing: 0 };
+
+/** Fit's share of the requirements met, from 0 to 1: musts weigh 3, shoulds 2, nice-to-haves 1. */
+export function fitShare(requirements: Pick<SearchFit["requirements"][number], "importance" | "verdict">[]): number {
+  const total = requirements.reduce((s, r) => s + WEIGHT[r.importance], 0);
+  return total ? Math.round((requirements.reduce((s, r) => s + WEIGHT[r.importance] * MET[r.verdict], 0) / total) * 1e6) / 1e6 : 1;
+}
 
 export interface WantPart {
   priority: string;
@@ -127,8 +134,10 @@ export interface Evaluation {
   };
   fit?: {
     band: Band;
-    /** How many bands the requirements took off. */
-    steps: number;
+    /** The share of the requirements met, musts counting most, partly met as half. */
+    share: number;
+    /** Set when the job is above their level, which took Fit down a band. */
+    above?: true;
     missing: { id: string; text: string; importance: Importance }[];
     partial: { id: string; text: string; importance: Importance }[];
     /** Counts, as people read them: meets 4 of 6, 1 partly, 1 missing. */
@@ -138,6 +147,8 @@ export interface Evaluation {
   level: SearchFit["level"];
   ruledOutBy: { rule: string; quote?: string; why?: string }[];
   cantApplyBy: { id: string; text: string; quote?: string; profile?: string; why?: string }[];
+  /** Gates the brief doesn't settle: the band is held at maybe until they check. */
+  checkFirst: { id: string; text: string; quote?: string }[];
   confidence: { level: "low" | "medium" | "high"; why: string[] };
 }
 
@@ -217,30 +228,31 @@ export function combine({ facts, fit, preferences, fullText }: CombineInput): Ev
     want = { band, low, high, coverage, ...(cappedAt ? { cappedAt } : {}), unknown: parts.filter((p) => p.value === undefined).map((p) => p.priority), parts };
   }
 
-  // Fit: counted steps down from the top, by how much each requirement matters.
+  // Fit: the share of the requirements met, by how much each matters; a band lower above their level.
   let fitOut: Evaluation["fit"];
   if (fit.requirements.length) {
     const missing: NonNullable<Evaluation["fit"]>["missing"] = [];
     const partial: NonNullable<Evaluation["fit"]>["partial"] = [];
-    let steps = 0;
-    const counted = (v: SkillVerdict) => (v === "missing" ? "missing" : v === "partial" || v === "unknown" || v === "unsure" ? "partial" : undefined);
     for (const r of fit.requirements) {
-      const c = counted(r.verdict);
-      if (!c) continue;
-      steps += STEP[r.importance][c];
-      (c === "missing" ? missing : partial).push({ id: r.id, text: r.text, importance: r.importance });
+      if (r.verdict === "strong") continue;
+      (r.verdict === "missing" ? missing : partial).push({ id: r.id, text: r.text, importance: r.importance });
     }
-    const band = BANDS[Math.max(0, bandIndex("strong") - Math.floor(steps + 1e-9))]!;
-    fitOut = { band, steps, missing, partial, counts: fitCounts(fit) };
+    const share = fitShare(fit.requirements);
+    const above = fit.level.verdict === "above";
+    const band = BANDS[Math.max(0, bandIndex(bandOf(share)) - (above ? 1 : 0))]!;
+    fitOut = { band, share, ...(above ? { above: true as const } : {}), missing, partial, counts: fitCounts(fit) };
   }
 
-  // The band: Want leads; Fit lowers it only when more than one band below.
-  let band: Band;
-  if (want && fitOut) band = BANDS[Math.min(bandIndex(want.band), bandIndex(fitOut.band) + 1)]!;
-  else band = want?.band ?? fitOut?.band ?? "maybe";
+  // The band: the lower of Want and Fit; an unsettled gate holds it at maybe.
+  let band: Band = want && fitOut ? BANDS[Math.min(bandIndex(want.band), bandIndex(fitOut.band))]! : (want?.band ?? fitOut?.band ?? "maybe");
+  // Only a must-have gate decides whether they can apply: "a DBS check would be a plus" doesn't.
+  const mustGate = new Set(facts.requirements.filter((r) => r.kind === "gate" && r.importance === "must").map((r) => r.id));
+  const gates = fit.gates.filter((g) => mustGate.has(g.id));
+  const checkFirst = gates.filter((g) => g.verdict === "unknown").map((g) => ({ id: g.id, text: g.text, ...(g.quote ? { quote: g.quote } : {}) }));
+  if (checkFirst.length && bandIndex(band) > bandIndex("maybe")) band = "maybe";
 
   const ruledOutBy = fit.hardRules.filter((r) => r.verdict === "breaks").map((r) => ({ rule: r.rule, ...(r.quote ? { quote: r.quote } : {}), ...(r.why ? { why: r.why } : {}) }));
-  const cantApplyBy = fit.gates
+  const cantApplyBy = gates
     .filter((g) => g.verdict === "unmet")
     .map((g) => ({ id: g.id, text: g.text, ...(g.quote ? { quote: g.quote } : {}), ...(g.profile ? { profile: g.profile } : {}), ...(g.why ? { why: g.why } : {}) }));
   const status: Evaluation["status"] = ruledOutBy.length ? "ruled-out" : cantApplyBy.length ? "cant-apply" : "listed";
@@ -252,7 +264,7 @@ export function combine({ facts, fit, preferences, fullText }: CombineInput): Ev
   if (want && want.coverage < 0.3 - 1e-9) why.push("the ad says little about what matters to them");
   if (!parts.length) why.push("no priorities set for this search");
   if (why.length) level = "low";
-  const unknownMust = fit.requirements.filter((r) => r.importance === "must" && r.verdict === "unknown").length + fit.gates.filter((g) => g.verdict === "unknown").length;
+  const unknownMust = fit.requirements.filter((r) => r.importance === "must" && r.verdict === "unknown").length + gates.filter((g) => g.verdict === "unknown").length;
   const unknownRules = fit.hardRules.filter((r) => r.verdict === "unknown").length;
   if (unknownMust) why.push(`${unknownMust} must-have${unknownMust === 1 ? "" : "s"} not settled`);
   if (unknownRules) why.push(`${unknownRules} hard rule${unknownRules === 1 ? "" : "s"} not settled`);
@@ -260,7 +272,7 @@ export function combine({ facts, fit, preferences, fullText }: CombineInput): Ev
   if (unsure) why.push(`${unsure} requirement${unsure === 1 ? "" : "s"} judged differently on repeated runs`);
   if (level === "high" && (unknownMust || unknownRules || unsure)) level = "medium";
 
-  return { status, band, ...(want ? { want } : {}), ...(fitOut ? { fit: fitOut } : {}), pay, level: fit.level, ruledOutBy, cantApplyBy, confidence: { level, why } };
+  return { status, band, ...(want ? { want } : {}), ...(fitOut ? { fit: fitOut } : {}), pay, level: fit.level, ruledOutBy, cantApplyBy, checkFirst, confidence: { level, why } };
 }
 
 /** Starting number: an ad first seen longer ago than this is likely filled or stale. */
