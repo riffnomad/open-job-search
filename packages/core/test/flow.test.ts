@@ -22,7 +22,7 @@ describe("flow", () => {
     const ws = await workspace();
     const s = await flowStatus(ws);
     expect(s.current).toBe("experience");
-    expect(s.steps.map((x) => [x.id, x.state])).toEqual([["experience", "current"], ["past-lives", "locked"], ["targets", "locked"], ["preferences", "locked"], ["jobs", "locked"]]);
+    expect(s.steps.map((x) => [x.id, x.state])).toEqual([["experience", "current"], ["past-lives", "locked"], ["targets", "locked"], ["preferences", "locked"], ["jobs", "locked"], ["warm-paths", "locked"]]);
     expect(s.steps[0]!.blockers).toEqual(["No roles yet: import a CV or add a role first."]);
     await expect(markStepDone("experience", ws)).rejects.toThrow(/No roles yet/);
     await expect(markStepDone("past-lives", ws)).rejects.toThrow(/Step 1 comes first/);
@@ -114,13 +114,21 @@ describe("flow", () => {
     expect(s5.suggestions.at(-1)).toMatch(/make a plan/);
     expect(s5.blockers).toEqual([]);
     const after5 = await markStepDone("jobs", eng);
-    expect(after5.complete).toBe(true);
+    expect(after5.current).toBe("warm-paths");
+    // Step 6 never blocks: someone with no network still gets search links.
+    expect(after5.steps[5]).toMatchObject({
+      progress: ["No contacts saved yet", "No saved, strong or good jobs yet", "Other searches still to do: Management"],
+      blockers: [],
+    });
+    expect(after5.steps[5]!.suggestions[0]).toMatch(/connected to there/);
+    const after6 = await markStepDone("warm-paths", eng);
+    expect(after6.complete).toBe(true);
     // Another search starts step 4 afresh, without repeating steps 1 to 3.
     const mgmt = await flowStatus({ ...ws, search: join(ws.person, "searches", "mgmt") });
     expect(mgmt.current).toBe("preferences");
     expect(mgmt.steps[3]!.progress).toContain("2 preferences set (2 from their usual ones)");
 
-    expect(await reopenStep("experience", eng)).toEqual(["experience", "past-lives", "targets", "preferences", "jobs"]);
+    expect(await reopenStep("experience", eng)).toEqual(["experience", "past-lives", "targets", "preferences", "jobs", "warm-paths"]);
     expect((await flowStatus(ws)).current).toBe("experience");
     await expect(markStepDone("nope", ws)).rejects.toThrow(FlowError);
   });

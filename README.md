@@ -40,7 +40,10 @@ It works step by step, and you decide when each step is done:
 3. **Roles to aim for.** What you want to look for and why. It checks, gently, how well your profile backs each one (and always goes with your choice), then sets up one search or several, each with the job titles to look for. Titles are a clue to seniority, not the test, so a flat title like "Member of Technical Staff" can still count when the pay and the work fit.
 4. **What you want from the job.** For each search: where and how you want to work, pay (it helps you work out a minimum, a target and what to ask for), the kind of company, what rules a job out, and what matters most to you, in order. It keeps the reason behind each, so it can spot a good exception instead of applying rules blindly.
 
-Then come finding roles and applying. The more you tell it in the first steps, the better the roles it finds. `bun run ojs flow` shows where you are. The workflows are plain-text skills in [`.agents/skills/`](.agents/skills/).
+5. **Finding and scoring jobs.** For each search: the job boards that fit, each promising ad read and judged against you (a band with the reasons, never a percentage), and the ones worth applying to saved.
+6. **A way in.** For the jobs worth applying to: who you know there and how well, whether you've worked there before, links to find recruiters and people doing the job, and a short note to each, drafted for you to send yourself.
+
+Then come applying and tracking. The more you tell it in the first steps, the better the roles it finds. `bun run ojs flow` shows where you are. The workflows are plain-text skills in [`.agents/skills/`](.agents/skills/).
 
 ## Your files
 
@@ -96,7 +99,7 @@ bun run ojs providers add anthropic --type anthropic --model claude-opus-5-5 --a
 2. **Profile**: CV import ✅, then interviews that deepen each role, past lives, people and searches ✅, LinkedIn export
 3. **Discovery**: company job boards (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Personio, Recruitee, Teamtailor, and Workday unofficially), job boards searched across many companies (Reed in the UK and USAJOBS for US federal jobs, with your own free key; Adzuna in 19 countries, with your own key: 25 free test calls, then a paid plan; Arbeitnow for Europe; Dice for US tech jobs, through its own MCP server; levels.fyi for tech jobs with their pay; Indeed through its connector in Claude, with your AI handing the jobs over; Remotive and Remote OK for remote jobs; Hacker News "Who is hiring?"; LinkedIn, unofficially and only once you switch it on, since its terms forbid automated access); dedup and liveness checks
 4. **Evaluation**: what a role pays by place, and by level at a company, from levels.fyi (`ojs pay`, built); each job's facts read from the ad, how it fits each search as a band with the reasons (never a percentage), ruled-out and can't-apply jobs shown apart, save and dismiss ✅
-5. **Warm paths**: match roles to your network and draft referral asks
+5. **Warm paths**: who you know at each job worth applying to (LinkedIn's own search of your connections there, opened by you; only the people you choose are kept), roles you've had at the company, people-search links for recruiters and people doing the job (never fetched), and short notes shaped by how well you know someone, for you to send ✅
 6. **Applications**: tailored CV, cover letter and form answers, with fact checks so nothing is invented
 7. **Tracking and follow-ups**: pipeline, reminders, outcomes, learning from results
 8. **Interviews and offers**: prep, story bank, mock interviews, negotiation

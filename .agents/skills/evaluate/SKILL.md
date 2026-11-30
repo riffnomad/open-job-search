@@ -58,7 +58,7 @@ People who make a concrete plan send more applications and get more offers, with
 - how often to look again (new ads get most of their applicants in the first few days, so every day or two for a busy search, weekly for a narrow one);
 - what to do with saved jobs, and by when.
 
-Write it back to them so they can keep it. Then, when they're happy, `bun run ojs flow done jobs --json`.
+Write it back to them so they can keep it. Then, when they're happy, `bun run ojs flow done jobs --json`. Step 6 ([warm-paths](../warm-paths/SKILL.md)) finds a way in to the jobs they saved.
 
 ## Later
 

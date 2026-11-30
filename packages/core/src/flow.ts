@@ -9,8 +9,8 @@
  * second search starts those steps afresh, and never repeats discovery.
  *
  * Steps 1 and 2 are discovery: learn as much as possible about the person
- * before looking at any job. Step 3 turns that into searches, each with the titles it looks for; steps 4 and 5
- * are done for each search: what they want, then finding and scoring jobs.
+ * before looking at any job. Step 3 turns that into searches, each with the titles it looks for; steps 4 to 6
+ * are done for each search: what they want, finding and scoring jobs, then a way in to the best ones.
  */
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -27,6 +27,8 @@ import { sectionBullets } from "./profile/role-file.ts";
 import { preferencesFor, searchSummaries } from "./people.ts";
 import { sayPriorities } from "./preferences.ts";
 import { checkTitles, titlesEmpty } from "./titles.ts";
+import { loadContacts } from "./network/contacts.ts";
+import { wayInForJob, wayInJobs, workspaceMatcher } from "./network/jobs.ts";
 
 export const FLOW_FILE = "flow.json";
 
@@ -81,6 +83,14 @@ export const FLOW_STEPS: readonly FlowStepInfo[] = [
     title: "Finding and scoring jobs",
     about: "Search the job boards that fit, read each promising ad, see how it fits you and why, keep the ones worth applying to, and plan how often to look again.",
     skills: ["evaluate"],
+    scope: "search",
+  },
+  {
+    id: "warm-paths",
+    n: 6,
+    title: "A way in",
+    about: "For the jobs worth applying to: who you know there, whether you've worked there before, people to approach when you know no one, and a short note to each for you to send.",
+    skills: ["warm-paths"],
     scope: "search",
   },
 ] as const;
@@ -232,6 +242,10 @@ export async function flowStatus(opts: FlowOptions = {}): Promise<FlowStatus> {
       progress.push(...j.progress);
       suggestions.push(...j.suggestions);
       if (!j.found) blockers.push("No jobs found for this search yet: search a job board first (`ojs jobs sources`, then `ojs jobs search`).");
+    } else if (info.id === "warm-paths" && opts.search) {
+      const w = await warmProgress(person, opts.search, profile, opts);
+      progress.push(...w.progress);
+      suggestions.push(...w.suggestions);
     }
 
     if (info.scope === "search") {
@@ -302,6 +316,43 @@ async function jobsProgress(
   } finally {
     store.close();
   }
+}
+
+/** What step 6 has so far: saved contacts, and the jobs with a way in. Nothing fetched. */
+async function warmProgress(
+  person: string,
+  search: string,
+  profile: Awaited<ReturnType<typeof loadProfile>>,
+  opts: FlowOptions,
+): Promise<{ progress: string[]; suggestions: string[] }> {
+  const progress: string[] = [];
+  const suggestions: string[] = [];
+  const contacts = await loadContacts(person);
+  progress.push(contacts.length ? `${plural(contacts.length, "contact")} saved` : "No contacts saved yet");
+  if (!contacts.length) suggestions.push("Contacts are saved one at a time, only the people they choose: for each job, `ojs jobs paths <id>` links to the people they're connected to there on LinkedIn. They open it, say who they know and how well, and you save those (`ojs contacts add`). Nothing to download or upload");
+  const path = opts.store ?? storePath();
+  if (!existsSync(path)) return { progress, suggestions };
+  const who = { person: basename(person), search: basename(search) };
+  const { preferences } = await preferencesFor(person, search);
+  const store = openStore(path);
+  try {
+    const views = roleViews(store, { ...who, brief: profile.roles.length ? profileBrief(profile, opts.now) : "", preferences, isOwnBoard, ...(opts.now ? { now: opts.now } : {}) });
+    const jobs = wayInJobs(views.values());
+    const roles = profile.roles.map((r) => r.doc.frontMatter);
+    const matcher = workspaceMatcher(store, { contacts, roles });
+    const ways = jobs.map((v) => wayInForJob(store, v, { contacts, roles, matcher }));
+    const known = ways.filter((w) => w.people.length).length;
+    const back = ways.filter((w) => w.boomerang.length).length;
+    progress.push(jobs.length ? `${plural(jobs.length, "job")} worth a way in (saved, strong or good): ${known} where they know someone${back ? `, ${back} where they've worked before` : ""}` : "No saved, strong or good jobs yet");
+    if (jobs.length) suggestions.push("Go through the jobs with them, saved first: `ojs jobs paths` lists them, `ojs jobs paths <id>` gives the people, links and an approach for one. For each job, start with the link to the people they're connected to there: they open it, say who they know and how well, and you save the ones they choose (`ojs contacts add`)");
+    const toSettle = new Set(ways.flatMap((w) => w.people.filter((p) => p.match === "ask").map((p) => `${p.company} / ${p.matches}`)));
+    if (toSettle.size) suggestions.push(`Ask whether ${plural(toSettle.size, "pair")} of company names are the same company (${[...toSettle].slice(0, 3).join("; ")}${toSettle.size > 3 ? "; …" : ""}), then \`ojs contacts same|different\``);
+    const unsure = ways.flatMap((w) => w.people).filter((p) => p.closeness === "unsure").length;
+    if (unsure) suggestions.push(`Ask how well they know ${plural(unsure, "saved contact")} at those companies still marked unsure, then update each (\`ojs contacts add\` with their id)`);
+  } finally {
+    store.close();
+  }
+  return { progress, suggestions };
 }
 
 function findStep(id: string): FlowStepInfo {

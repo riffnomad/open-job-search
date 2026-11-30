@@ -15,6 +15,7 @@ What open-job-search builds. Everything in this folder except this README is ign
     - `imports.json`: which files in `documents/<person>/` have been imported
   - `preferences.yaml`: their usual preferences, true for all their searches (`ojs prefs --usual`), with `history.md` beside it
   - `flow.json`: which steps are done
+  - `contacts.yaml`: the people they chose to keep for a way in to jobs, with how well they know each (`ojs contacts`; `ojs contacts forget` removes someone). Only people they picked, never a whole list of connections, and no email addresses
   - `searches/<search>/`: one folder per job search ("software engineering", "product management")
     - `search.yaml`: what this search is looking for: roles and why, the job titles to search for, how well the profile backs them, preferences that differ from the usual ones (pay, priorities, deal-breakers…), and the angle to lead with
     - `flow.json`: which of the per-search steps are done

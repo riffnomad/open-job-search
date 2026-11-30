@@ -91,6 +91,13 @@ export async function privateTerms(env?: Env): Promise<string[]> {
         if (sub === "roles" && slug.length >= 4) terms.add(slug);
       }
     }
+    // The people they chose to keep: whole names and links only (first names alone are too common to block).
+    const contacts = safeYaml(await readOr(join(dir, "contacts.yaml"))) as { contacts?: unknown } | undefined;
+    for (const c of Array.isArray(contacts?.contacts) ? contacts.contacts : []) {
+      const o = (c ?? {}) as { name?: unknown; url?: unknown };
+      if (str(o.name)?.includes(" ")) add(o.name, false);
+      add(o.url, false);
+    }
   }
   return [...terms].sort((a, b) => b.length - a.length);
 }
