@@ -273,7 +273,7 @@ function dueLine(d: Due, roleId: number): string {
     d.nobody ? `nobody to write to yet: a contact there could help (ojs jobs paths ${roleId}), or ojs track ${roleId} contact "<who>" if they have one`
     : d.note ? `draft it with ojs apply draft ${roleId} --kind ${d.note}${d.to.length ? `; to ${d.to.join(" or ")}` : ""}; once sent: ojs track ${roleId} sent-note --note ${d.note}${d.stage ? ` --stage ${d.stage.id}` : ""}`
     : d.kind === "how-did-it-go" ? `ojs track ${roleId} stage ${d.stage!.id} done (or passed, not-passed, or booked --on for a new date); then, while it's fresh, a debrief: ojs interview debrief ${roleId} ${d.stage!.id}`
-    : d.kind === "prepare" ? `a brief for it: ojs interview prep ${roleId} ${d.stage!.id}`
+    : d.kind === "prepare" ? `a brief for it: ojs interview prep ${roleId} ${d.stage!.id}; a practice run: ojs interview practice ${roleId} ${d.stage!.id}`
     : d.kind === "ask-no-reply" ? `only if they say so: ojs track ${roleId} end no-reply`
     : "";
   return `${d.what}${how ? `\n      ${how}` : ""}`;

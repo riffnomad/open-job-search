@@ -37,6 +37,7 @@ import { today } from "./apply/track.ts";
 const DEBRIEF_FRESH_DAYS = 14;
 import { outcomeStats, outcomeSuggestions, pendingSuggestions } from "./apply/stats.ts";
 import { needsDebrief, readBrief } from "./interview/prep.ts";
+import { readSessions } from "./interview/practice.ts";
 
 export const FLOW_FILE = "flow.json";
 
@@ -291,6 +292,7 @@ export async function flowStatus(opts: FlowOptions = {}): Promise<FlowStatus> {
         const t = a.tracked;
         const booked = t.stages.find((s) => s.status === "booked");
         if (booked && !(await readBrief(a.dir, booked.id))) suggestions.push(`${a.company}: ${booked.name} is booked: prepare a brief for it (\`ojs interview prep ${a.roleId} ${booked.id}\`, the interview skill)`);
+        else if (booked && !(await readSessions(a.dir)).some((x) => x.stage === booked.id)) suggestions.push(`${a.company}: offer a practice interview for ${booked.name} (\`ojs interview practice ${a.roleId} ${booked.id}\`)`);
         const fresh = needsDebrief(t)[0];
         if (fresh && fresh.doneAt! < addDays(today(opts.now), -DEBRIEF_FRESH_DAYS)) continue;
         if (fresh) suggestions.push(`${a.company}: ${fresh.name} has happened: a debrief while it's fresh (\`ojs interview debrief ${a.roleId} ${fresh.id}\`)`);

@@ -1,6 +1,6 @@
 ---
 name: interview
-description: Preparing for interviews, alongside step 8 of the flow. Build the person's story bank from their profile, show which of a job's requirements their stories answer, write a one-page brief before each stage, and take a debrief after it. Also whenever they say "I've got an interview", "help me prepare", "what will they ask?", "how did it go?", "let's work on my stories", or `ojs flow` suggests a brief or a debrief. Preparation only: never help during a live interview or assessment.
+description: Preparing for interviews, alongside step 8 of the flow. Build the person's story bank from their profile, show which of a job's requirements their stories answer, write a one-page brief before each stage, run practice interviews with feedback, and take a debrief after the real one. Also whenever they say "I've got an interview", "help me prepare", "what will they ask?", "can we practise?", "mock interview", "how did it go?", "let's work on my stories", or `ojs flow` suggests a brief or a debrief. Preparation only: never help during a live interview or assessment.
 ---
 
 # Interviews
@@ -37,6 +37,18 @@ Stories live in `stories.yaml` in their profile, shared by every search.
 3. Write the brief with them: the 5 or 6 likeliest questions, each saying where it came from (`ad` with the ad's words, `debrief`, `stage`, or `inferred`) and the story that answers it; two or three lines on why this company (the ad's words, or theirs); three to five questions to ask them; anything for this kind of stage; and two calm lines on what to expect. Ask what they know about the interviewers: use only what they tell you.
 4. `interview prep <id> <stage> --file <path> --json` checks it and keeps it as `prep-<stage>.md` beside the application. Go through it together.
 5. **Adjustments**: if they mention a disability, a health condition or neurodivergence, say once that they can ask for reasonable adjustments (questions in advance, extra time, breaks, camera off) and that telling the employer is entirely their choice. Note only what they agree with the employer, in `adjustments`. Never record a diagnosis.
+
+## Practice interviews
+
+Practice with feedback helps more than practice alone, and lowers nerves. Feedback helps when it's about the answer, specific and short; grades and comments about the person can make things worse.
+
+1. `interview practice <id> [<stage>] --json` has the job's requirements, their stories, questions asked before (in practice and, from debriefs, for real), what earlier sessions said to work on, the marks, and how to run it.
+2. Say what it's for in a line. Ask the style (neutral unless they choose friendly or tough) and whether they want a time limit per answer.
+3. Four to six questions, **one per message, in character**: the job's main requirements, one weak spot, and what to work on. No coaching, hints or praise during it. After each answer, one or two follow-ups chosen by what it left out ("what did you do yourself?", "what happened as a result?", "why that way?"). At most one curveball.
+4. **Feedback after the last question**, answer by answer: each mark (behavioural: answered, structure, specifics, ownership, result, relevance, length; technical or case: clarified, approach, trade-offs, correctness, communication) as there, partly there or missing, quoting their own words; one thing to keep doing; **at most two changes**, each tied to a line of theirs. No score, no grade, nothing about them as a person.
+5. A better shape for an answer comes only from their stories or profile entries; if it needs a fact they haven't given, ask. Offer **one redo** of the weakest answer, mark it the same way, then stop: endless redos turn into chasing approval.
+6. Hold a judgement unless they give new facts. Honest and kind, never flattering.
+7. `interview practice <id> [<stage>] --file <path> --json` checks and keeps the session (their answers word for word: the quotes are checked against them). `interview practice <id> sessions` lists them; `forget <session> --yes` deletes one when they ask. A day or more between sessions helps it stick.
 
 ## After a stage
 

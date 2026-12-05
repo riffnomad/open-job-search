@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FlowError, flowStatus, markStepDone, reopenStep } from "../src/flow.ts";
-import { applicationDir, companySighting, markSent, openStore, recordEvent, saveJobs, setRoleState } from "../src/index.ts";
+import { applicationDir, companySighting, markSent, openStore, parseBriefYaml, recordEvent, saveBrief, saveJobs, setRoleState, tracked } from "../src/index.ts";
 import { addBullets, createEntry } from "../src/profile/store.ts";
 
 const roots: string[] = [];
@@ -139,6 +139,10 @@ describe("flow", () => {
     await recordEvent(app, { kind: "stage", id: "panel", status: "booked", on: "2026-12-10" }, on);
     const s8 = (await flowStatus({ ...eng, now: new Date("2026-11-26T12:00:00Z") })).steps[7]!;
     expect(s8.suggestions).toEqual(expect.arrayContaining([expect.stringMatching(/Acme: Panel is booked: prepare a brief .*interview prep/), expect.stringMatching(/Acme: Phone screen has happened: a debrief .*interview debrief/)]));
+    // With a brief saved, a practice interview is offered instead.
+    await saveBrief(app, (await tracked(app)).stages[1]!, parseBriefYaml(`questions: [{q: "Why us?", from: inferred}]`), { company: "Acme", title: "Engineer 2", stories: [] });
+    const withBrief = (await flowStatus({ ...eng, now: new Date("2026-11-26T12:00:00Z") })).steps[7]!;
+    expect(withBrief.suggestions).toContainEqual(expect.stringMatching(/Acme: offer a practice interview for Panel .*interview practice/));
     const later = (await flowStatus({ ...eng, now: new Date("2026-12-20T12:00:00Z") })).steps[7]!;
     expect(later.suggestions.some((x) => /debrief/.test(x))).toBe(false);
     // Another search starts step 4 afresh, without repeating steps 1 to 3.
