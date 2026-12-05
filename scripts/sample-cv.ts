@@ -1,6 +1,6 @@
 // Renders a made-up CV and cover letter to PDFs, for checking them against PDF/UA-1 with veraPDF (CI).
 // Synthetic example. Not a real person.
-//   bun scripts/sample-cv.ts <out dir>   (writes cv.pdf and letter.pdf)
+//   bun scripts/sample-cv.ts <out dir>   (writes cv.pdf, cv-serif.pdf and letter.pdf)
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assembleCv, assembleLetter, chooseTypst, type Draft, entryId, evidencePack, parseProfileFile, ProfileData, renderLetterPdf, renderPdf } from "../packages/core/src/index.ts";
@@ -69,5 +69,6 @@ const letter: Draft = {
 };
 await mkdir(out, { recursive: true });
 await writeFile(join(out, "cv.pdf"), await renderPdf(assembleCv(draft, pack), engine));
+await writeFile(join(out, "cv-serif.pdf"), await renderPdf(assembleCv(draft, { ...pack, choices: { ...pack.choices, font: "serif", accent: "black", headline: "off" } }), engine));
 await writeFile(join(out, "letter.pdf"), await renderLetterPdf(assembleLetter(letter, pack), engine));
-console.log(`${out}: cv.pdf and letter.pdf, made with the ${engine.kind} Typst ${engine.version}`);
+console.log(`${out}: cv.pdf, cv-serif.pdf and letter.pdf, made with the ${engine.kind} Typst ${engine.version}`);

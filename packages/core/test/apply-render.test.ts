@@ -30,6 +30,8 @@ import {
   renderLetterDocx,
   renderLetterPdf,
   renderPdf,
+  itemLines,
+  plainUrl,
   saveChoices,
   saveVersion,
   type TypstEngine,
@@ -117,12 +119,21 @@ describe("the CV, assembled", () => {
   test("code fills in name, contact, employers, titles and dates; city only; right to work, never nationality", () => {
     const doc = assembleCv(DRAFT, pack());
     expect(doc.title).toBe("Sam Example, CV");
-    expect(doc.contact).toEqual(["sam@example.org", "Leeds", "https://example.org/sam"]);
+    expect(doc.contact).toEqual(["sam@example.org", "Leeds", "example.org/sam"]);
+    expect([doc.headline, doc.font, doc.accent]).toEqual(["Backend Engineer", "sans", "navy"]);
     expect(doc.sections.map((s) => s.heading)).toEqual(["Summary", "Experience", "Earlier experience", "Skills", "Education", "Languages", "Right to work"]);
     const exp = doc.sections[1]!.items;
-    expect(exp[0]).toEqual({ heading: "Northwind Freight, Leeds", meta: ["Senior Software Engineer | Mar 2021 - Present", "Software Engineer | Jun 2019 - Feb 2021"], lines: ["Rebuilt route planning in TypeScript, from 40 minutes to 3."] });
-    expect(exp[1]).toEqual({ heading: "Junior Developer, Brightside Retail", meta: ["Jan 2017 - May 2019"], lines: ["Kept the stock feed running for 40 stores."] });
-    expect(doc.sections[2]!.items[0]).toEqual({ heading: "Hospitality", meta: ["Bar supervisor, The Crown"], lines: ["Ran Friday shifts for a bar of 12 staff."] });
+    expect(exp[0]).toEqual({
+      org: "Northwind Freight",
+      where: "Leeds",
+      positions: [
+        { title: "Senior Software Engineer", dates: "Mar 2021 - Present" },
+        { title: "Software Engineer", dates: "Jun 2019 - Feb 2021" },
+      ],
+      lines: ["Rebuilt route planning in TypeScript, from 40 minutes to 3."],
+    });
+    expect(exp[1]).toEqual({ org: "Brightside Retail", where: "", positions: [{ title: "Junior Developer", dates: "Jan 2017 - May 2019" }], lines: ["Kept the stock feed running for 40 stores."] });
+    expect(doc.sections[2]!.items[0]).toEqual({ org: "Hospitality", where: "", positions: [{ title: "Bar supervisor, The Crown", dates: "" }], lines: ["Ran Friday shifts for a bar of 12 staff."] });
     expect(doc.sections[4]!.list).toEqual(["BTEC, Engineering, Example College"]);
     expect(doc.sections[6]!.paras).toEqual(["Eligible to work in the UK, Spain"]);
     expect(JSON.stringify(doc)).not.toMatch(/citizen|2006|2008|West Yorkshire/);
@@ -133,13 +144,36 @@ describe("the CV, assembled", () => {
     expect(doc.contact[1]).toBe("Leeds, West Yorkshire, UK");
     expect(doc.sections.map((s) => s.heading)).toContain("Berufserfahrung");
     expect(doc.sections.find((s) => s.heading === "Ausbildung")!.list[0]).toContain("2006 - 2008");
-    expect(doc.sections[1]!.items[0]!.meta[0]).toMatch(/^Senior Software Engineer \| Mär\S* 2021 - heute$/); // the month's short form varies with ICU data
+    expect(doc.sections[1]!.items[0]!.positions[0]!.dates).toMatch(/^Mär\S* 2021 - heute$/); // the month's short form varies with ICU data
+  });
+
+  test("the look is theirs to choose: typeface, accent, and the line under the name", () => {
+    const doc = assembleCv(DRAFT, pack({ font: "serif", accent: "black", headline: "off" }));
+    expect([doc.font, doc.accent, doc.headline]).toEqual(["serif", "black", undefined]);
+    const withHeadline = (headline: string | undefined, choice: "job" | "profile" | "off") => {
+      const p = pack({ headline: choice });
+      return assembleCv(DRAFT, { ...p, facts: { ...p.facts, ...(headline ? { headline } : {}) } }).headline;
+    };
+    expect(withHeadline("Engineer, ex-chef", "profile")).toBe("Engineer, ex-chef");
+    expect(withHeadline(undefined, "profile")).toBeUndefined();
+    expect(withHeadline("Engineer, ex-chef", "job")).toBe("Backend Engineer");
+    expect(assembleLetter(LETTER, pack({ font: "serif", accent: "black" }), { now: NOW })).toMatchObject({ font: "serif", accent: "black" });
+  });
+
+  test("links as people write them", () => {
+    expect(["https://www.example.org/sam/", "http://example.org", "github.com/sam"].map(plainUrl)).toEqual(["example.org/sam", "example.org", "github.com/sam"]);
+  });
+
+  test("an item's heading lines: one position leads with the title, several with the employer", () => {
+    const one = { org: "Brightside Retail", where: "", positions: [{ title: "Junior Developer", dates: "Jan 2017 - May 2019" }], lines: [] };
+    expect(itemLines(one)).toEqual(["Junior Developer | Jan 2017 - May 2019", "Brightside Retail"]);
+    expect(itemLines({ ...one, where: "Leeds", positions: [...one.positions, { title: "Intern", dates: "2016" }] })).toEqual(["Brightside Retail | Leeds", "Junior Developer | Jan 2017 - May 2019", "Intern | 2016"]);
   });
 
   test("plain text and a letter", () => {
     const text = cvText(assembleCv(DRAFT, pack()));
-    expect(text.startsWith("Sam Example\nsam@example.org | Leeds")).toBe(true);
-    expect(text).toContain("EXPERIENCE\n\nNorthwind Freight, Leeds\nSenior Software Engineer | Mar 2021 - Present");
+    expect(text.startsWith("Sam Example\nBackend Engineer\nsam@example.org | Leeds")).toBe(true);
+    expect(text).toContain("EXPERIENCE\n\nNorthwind Freight | Leeds\nSenior Software Engineer | Mar 2021 - Present");
     expect(text).not.toMatch(/[–—]/);
     expect(letterText(assembleLetter(LETTER, pack(), { now: NOW }))).toBe("Dear Hiring Manager,\n\nHello there.\n\nThanks.\n\nKind regards,\n\nSam Example\n");
   });
@@ -149,6 +183,8 @@ describe("the CV, assembled", () => {
       title: "Sam Example, Cover letter, Example & Co",
       lang: "en-GB",
       paper: "a4",
+      font: "sans",
+      accent: "navy",
       name: "Sam Example",
       contact: ["sam@example.org", "Leeds"],
       date: "30 November 2026",
@@ -175,7 +211,8 @@ describe("the CV, assembled", () => {
     const { default: mammoth } = await import("mammoth");
     const { value } = await mammoth.extractRawText({ buffer: Buffer.from(bytes) });
     expect(value).toContain("Rebuilt route planning in TypeScript, from 40 minutes to 3.");
-    expect(value).toContain("Northwind Freight, Leeds");
+    expect(value).toContain("Northwind Freight");
+    expect(value).toContain("Senior Software Engineer\tMar 2021 - Present"); // dates at a right tab stop, on the title's line
   });
 });
 
@@ -212,6 +249,17 @@ describe("Typst", () => {
     const raw = new TextDecoder("latin1").decode(pdf);
     expect(raw).toContain("/StructTreeRoot");
     expect(raw).toMatch(/\/Lang\s*\(en-GB\)/);
+    // The font shipped with ojs, not whatever the machine has.
+    expect(raw).toMatch(/\/BaseFont\s*\/[A-Z]{6}\+SourceSans3/);
+  });
+
+  test("the serif choice, in black, reads back as well", async () => {
+    const engine = await bundledTypst();
+    if (!engine) return;
+    const doc = assembleCv(DRAFT, pack({ font: "serif", accent: "black" }));
+    const pdf = await renderPdf(doc, engine);
+    expect((await checkPdfText(pdf, doc)).problems).toEqual([]);
+    expect(new TextDecoder("latin1").decode(pdf)).toMatch(/\/BaseFont\s*\/[A-Z]{6}\+CharisSIL/);
   });
 
   test("a letter as an accessible PDF that reads back whole and in order", async () => {

@@ -22,5 +22,5 @@ jobs:
       - name: Accessible CV and letter (PDF/UA-1, checked by veraPDF)
         run: |
           bun scripts/sample-cv.ts "$RUNNER_TEMP/pdfs"
-          docker run --rm -v "$RUNNER_TEMP/pdfs:/data" verapdf/cli:v1.30.4 --flavour ua1 --format text /data/cv.pdf /data/letter.pdf | tee "$RUNNER_TEMP/verapdf.txt"
-          test "$(grep -c '^PASS' "$RUNNER_TEMP/verapdf.txt")" -eq 2
+          docker run --rm -v "$RUNNER_TEMP/pdfs:/data" verapdf/cli:v1.30.4 --flavour ua1 --format text /data/cv.pdf /data/cv-serif.pdf /data/letter.pdf | tee "$RUNNER_TEMP/verapdf.txt"
+          test "$(grep -c '^PASS' "$RUNNER_TEMP/verapdf.txt")" -eq 3

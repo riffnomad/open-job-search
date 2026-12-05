@@ -73,6 +73,9 @@ interface Flags {
   paper?: string;
   pages?: string;
   show?: string;
+  font?: string;
+  accent?: string;
+  headline?: string;
   how?: string;
   cv?: string;
   letter?: string;
@@ -87,6 +90,8 @@ export const APPLY_HELP = `Applications (a CV, cover letter and form answers for
                                   with the entries behind them, the gaps (never claimed), and how to write.
                                   --lang en-GB|de|… --paper a4|letter --pages 1|2 --show nationality,dateOfBirth,
                                   maritalStatus,fullAddress,graduationYears (identity details are off unless shown)
+                                  The look: --font sans|serif --accent navy|black --headline job|profile|off (the line
+                                  under the name: the job's title, the profile's headline, or none)
   apply draft <id> --file <path>  Save a draft as a new version (--kind cv|letter|answers; YAML lines citing entries)
                                   and run the code checks; then shows each line's claims to check. --judge has
                                   your AI check every claim, one at a time, seeing only that line's entries
@@ -139,7 +144,18 @@ async function choicesFor(dir: string, f: Flags): Promise<{ choices: Partial<Cho
     if (bad.length) throw new SourceError(`--show takes ${SHOW_KEYS.join(", ")} (none: --show "")`);
     next.show = Object.fromEntries(SHOW_KEYS.map((k) => [k, keys.includes(k)]));
   }
-  const changed = !!(f.lang || f.paper || f.pages || f.show !== undefined);
+  const pick = <T extends string>(flag: string, v: string | undefined, allowed: readonly T[]): T | undefined => {
+    if (v === undefined) return undefined;
+    if (!allowed.includes(v as T)) throw new SourceError(`--${flag} takes ${allowed.join(" or ")}`);
+    return v as T;
+  };
+  const font = pick("font", f.font, ["sans", "serif"] as const);
+  const accent = pick("accent", f.accent, ["navy", "black"] as const);
+  const headline = pick("headline", f.headline, ["job", "profile", "off"] as const);
+  if (font) next.font = font;
+  if (accent) next.accent = accent;
+  if (headline) next.headline = headline;
+  const changed = !!(f.lang || f.paper || f.pages || f.show !== undefined || font || accent || headline);
   if (changed) await saveChoices(dir, next);
   return { choices: next, changed };
 }
@@ -257,7 +273,7 @@ async function packCommand(args: string[], f: Flags, out: Out): Promise<void> {
   const human = [
     packText(s.pack),
     "",
-    `Choices: ${s.pack.choices.lang}, ${s.pack.choices.paper}, ${s.pack.choices.pages} page${s.pack.choices.pages === 1 ? "" : "s"} at most; shown: ${Object.entries(s.pack.choices.show).filter(([, v]) => v).map(([k]) => k).join(", ") || "no identity details"}.`,
+    `Choices: ${s.pack.choices.lang}, ${s.pack.choices.paper}, ${s.pack.choices.pages} page${s.pack.choices.pages === 1 ? "" : "s"} at most; shown: ${Object.entries(s.pack.choices.show).filter(([, v]) => v).map(([k]) => k).join(", ") || "no identity details"}; ${s.pack.choices.font === "serif" ? "serif" : "sans"} type, ${s.pack.choices.accent} accent, ${s.pack.choices.headline === "job" ? `"${s.pack.job.title}" under the name` : s.pack.choices.headline === "profile" ? "their own headline under the name" : "nothing under the name"}.`,
     ...notes,
     "",
     WRITING_RULES,

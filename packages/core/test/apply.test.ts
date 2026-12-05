@@ -156,7 +156,7 @@ describe("entries", () => {
     const p = pack();
     expect(p.facts.name).toBe("Sam Example");
     expect(p.facts.roles.find((r) => r.role === "northwind-2019")?.positions[0]).toEqual({ title: "Senior Software Engineer", start: "2021-03" });
-    expect(p.choices).toEqual({ lang: "en-GB", paper: "a4", pages: 2, show: { graduationYears: false } });
+    expect(p.choices).toEqual({ lang: "en-GB", paper: "a4", pages: 2, show: { graduationYears: false }, font: "sans", accent: "navy", headline: "job" });
     const text = packText(p);
     expect(text).toContain(`${REBUILT} [Projects / Route planner]`);
     expect(text).toContain("Gaps: never claim these");
