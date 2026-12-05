@@ -278,6 +278,12 @@ export interface Choices {
   pages: 1 | 2;
   /** Identity details they've chosen to show (photo is never ours to add). */
   show: { dateOfBirth?: boolean; nationality?: boolean; maritalStatus?: boolean; fullAddress?: boolean; graduationYears?: boolean };
+  /** The typeface: Source Sans 3 or Charis SIL, both shipped with ojs so the PDF is the same everywhere. */
+  font: "sans" | "serif";
+  /** One accent on the name, headings and rules; body text is always black. */
+  accent: "navy" | "black";
+  /** The line under the name: the job's title (the role they're applying for), the profile's own headline, or none. */
+  headline: "job" | "profile" | "off";
 }
 
 /** Countries that print on Letter paper; everyone else A4. */
@@ -286,7 +292,7 @@ const LETTER = new Set(["us", "usa", "united states", "canada", "ca", "mexico", 
 export function defaultChoices(p: Profile, now = new Date()): Choices {
   const loc = (p.data.basics.location ?? "").toLowerCase();
   const letter = [...LETTER].some((c) => new RegExp(`(^|[ ,])${c}$`).test(loc.trim()));
-  return { lang: letter ? "en-US" : "en-GB", paper: letter ? "letter" : "a4", pages: yearsWorked(p, now) < 3 ? 1 : 2, show: { graduationYears: false } };
+  return { lang: letter ? "en-US" : "en-GB", paper: letter ? "letter" : "a4", pages: yearsWorked(p, now) < 3 ? 1 : 2, show: { graduationYears: false }, font: "sans", accent: "navy", headline: "job" };
 }
 
 /** Years in paid roles, overlaps counted once. */

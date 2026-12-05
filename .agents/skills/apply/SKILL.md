@@ -20,6 +20,7 @@ Explain why in a sentence when starting: an AI rewriting a CV makes things up al
 `bun run ojs apply pack <id> --json` shows the choices with the pack. Before the first draft, check them with the person, one at a time:
 - **Language** (`--lang en-GB`, `de`, …) and **paper** (`--paper a4|letter`): set from where they live; change it for a job abroad.
 - **Length** (`--pages 1|2`): one page early in a career, two allowed after that. Never padded.
+- **The look**: one clean column, the name and headings in one accent. Show them the defaults and ask if they'd like anything different: the typeface (`--font sans`, Source Sans 3, or `serif`, Charis SIL), the accent (`--accent navy` or `black`), and the line under the name (`--headline job`, the job's title as the role they're applying for; `profile`, their own headline; or `off`). If the job's title is one they've never held and it reads as a claim, suggest `profile` or `off`. The letter matches the CV.
 - **Identity details** are off: no photo, date of birth, age, marital status, nationality or full address (city only), and no graduation years. Some markets expect some of them (a photo is common in Germany, Austria, Switzerland, Spain and Latin America). If they want any, `--show nationality,dateOfBirth,…`. Say plainly that leaving details off is no guarantee: it's their call. A photo is theirs to add; ojs never adds one.
 
 Choices are kept for that application.
