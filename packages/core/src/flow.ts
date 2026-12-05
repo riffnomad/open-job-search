@@ -30,8 +30,13 @@ import { checkTitles, titlesEmpty } from "./titles.ts";
 import { loadContacts } from "./network/contacts.ts";
 import { wayInForJob, wayInJobs, workspaceMatcher } from "./network/jobs.ts";
 import { applications } from "./apply/store.ts";
-import { dueNow, searchApplications, type Due } from "./apply/due.ts";
+import { addDays, dueNow, searchApplications, type Due } from "./apply/due.ts";
+import { today } from "./apply/track.ts";
+
+/** A debrief is suggested for this many days after a stage: later, memory has faded. */
+const DEBRIEF_FRESH_DAYS = 14;
 import { outcomeStats, outcomeSuggestions, pendingSuggestions } from "./apply/stats.ts";
+import { needsDebrief, readBrief } from "./interview/prep.ts";
 
 export const FLOW_FILE = "flow.json";
 
@@ -109,7 +114,7 @@ export const FLOW_STEPS: readonly FlowStepInfo[] = [
     n: 8,
     title: "Keeping track",
     about: "Where each application stands once it's sent: replies, each interview stage as it comes, offers and how it ended, with a nudge when a check-in or a thank-you is due. Notes are drafted for you to send.",
-    skills: ["track"],
+    skills: ["track", "interview"],
     scope: "search",
   },
 ] as const;
@@ -281,6 +286,15 @@ export async function flowStatus(opts: FlowOptions = {}): Promise<FlowStatus> {
       progress.push(sent.length ? `${plural(sent.length, "application")} sent: ${[["in-process", "in process"], ["offer", "with an offer"], ["sent", "waiting to hear"], ["ended", "ended"]].filter(([k]) => by(k!)).map(([k, w]) => `${by(k!)} ${w}`).join(", ")}` : "Nothing sent yet");
       if (due.length) progress.push(`${plural(due.length, "thing")} due: \`ojs track due\``);
       for (const d of due.slice(0, 5)) suggestions.push(`${d.company}: ${d.what}`);
+      // Interviews: a brief once a stage is booked, a debrief once it's happened.
+      for (const a of open) {
+        const t = a.tracked;
+        const booked = t.stages.find((s) => s.status === "booked");
+        if (booked && !(await readBrief(a.dir, booked.id))) suggestions.push(`${a.company}: ${booked.name} is booked: prepare a brief for it (\`ojs interview prep ${a.roleId} ${booked.id}\`, the interview skill)`);
+        const fresh = needsDebrief(t)[0];
+        if (fresh && fresh.doneAt! < addDays(today(opts.now), -DEBRIEF_FRESH_DAYS)) continue;
+        if (fresh) suggestions.push(`${a.company}: ${fresh.name} has happened: a debrief while it's fresh (\`ojs interview debrief ${a.roleId} ${fresh.id}\`)`);
+      }
       const path = opts.store ?? storePath();
       if (sent.length && existsSync(path)) {
         const store = openStore(path);

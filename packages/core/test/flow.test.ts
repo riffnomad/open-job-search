@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FlowError, flowStatus, markStepDone, reopenStep } from "../src/flow.ts";
-import { companySighting, openStore, saveJobs, setRoleState } from "../src/index.ts";
+import { applicationDir, companySighting, markSent, openStore, recordEvent, saveJobs, setRoleState } from "../src/index.ts";
 import { addBullets, createEntry } from "../src/profile/store.ts";
 
 const roots: string[] = [];
@@ -129,6 +129,18 @@ describe("flow", () => {
     expect(after7.current).toBe("tracking");
     // Step 8 starts once something is sent, and stays open while an application is.
     await expect(markStepDone("tracking", eng)).rejects.toThrow(/Nothing sent yet/);
+    // Interviews: a brief once a stage is booked, a debrief once one has happened.
+    const app = applicationDir(ws.person, "eng", saved.byJob.get(jobs[1]!.id)!.roleId, "Acme");
+    const on = { now: new Date("2026-11-24T12:00:00Z") };
+    await markSent(app, { how: "the company's site", versions: {}, at: "2026-11-20" });
+    await recordEvent(app, { kind: "stage-add", id: "", name: "Phone screen" }, on);
+    await recordEvent(app, { kind: "stage", id: "phone", status: "done", at: "2026-11-24" }, on);
+    await recordEvent(app, { kind: "stage-add", id: "", name: "Panel" }, on);
+    await recordEvent(app, { kind: "stage", id: "panel", status: "booked", on: "2026-12-10" }, on);
+    const s8 = (await flowStatus({ ...eng, now: new Date("2026-11-26T12:00:00Z") })).steps[7]!;
+    expect(s8.suggestions).toEqual(expect.arrayContaining([expect.stringMatching(/Acme: Panel is booked: prepare a brief .*interview prep/), expect.stringMatching(/Acme: Phone screen has happened: a debrief .*interview debrief/)]));
+    const later = (await flowStatus({ ...eng, now: new Date("2026-12-20T12:00:00Z") })).steps[7]!;
+    expect(later.suggestions.some((x) => /debrief/.test(x))).toBe(false);
     // Another search starts step 4 afresh, without repeating steps 1 to 3.
     const mgmt = await flowStatus({ ...ws, search: join(ws.person, "searches", "mgmt") });
     expect(mgmt.current).toBe("preferences");

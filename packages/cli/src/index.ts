@@ -30,6 +30,7 @@ import { COMPANIES_HELP, companiesCommand } from "./companies.ts";
 import { CONTACTS_HELP, contactsCommand } from "./contacts.ts";
 import { APPLY_HELP, applyCommand } from "./apply.ts";
 import { TRACK_HELP, trackCommand } from "./track.ts";
+import { INTERVIEW_HELP, interviewCommand } from "./interview.ts";
 import { PEOPLE_HELP, personCommand, searchCommand, workingOnSummary } from "./people.ts";
 import { PREFS_HELP, prefsCommand } from "./prefs.ts";
 import { PRIVACY_HELP, privacyCommand } from "./privacy.ts";
@@ -55,6 +56,7 @@ Commands:
   contacts                 People they know, for a way in to jobs (see below)
   apply                    A CV, cover letter and form answers for one job (see below)
   track                    Where each application stands after it's sent (see below)
+  interview                Stories, a brief before each stage, and a debrief after (see below)
   doctor                   Check your setup
   help                     Show this help
 
@@ -67,6 +69,7 @@ ${PAY_HELP}
 ${CONTACTS_HELP}
 ${APPLY_HELP}
 ${TRACK_HELP}
+${INTERVIEW_HELP}
 ${COMPANIES_HELP}
 ${PRIVACY_HELP}
 Global options:
@@ -349,6 +352,8 @@ async function main(): Promise<void> {
       return applyCommand(rest, values, out);
     case "track":
       return trackCommand(rest, values, out);
+    case "interview":
+      return interviewCommand(rest, values, out);
     case "companies":
     case "company":
       return companiesCommand(cmd, rest, values, out);
