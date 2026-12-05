@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  ADJUSTMENTS_RULES,
   askedBefore,
   BEHAVIOURAL_MARKS,
   checkSession,
@@ -56,7 +57,7 @@ import {
   TOLD_OFTEN,
   trackText,
 } from "@ojs/core";
-import { aiPolicy } from "./apply.ts";
+import { aiPolicy, applyCommand } from "./apply.ts";
 import { adText, appFor, type App, who } from "./track.ts";
 
 type Out = (human: string, data: unknown) => void;
@@ -86,6 +87,8 @@ export const INTERVIEW_HELP = `Interviews (preparation only: nothing here is for
   interview practice <id> [<stage>] --yaml|--file   Save the session after checking it: the fixed marks, every
                                   quote in their own words, at most 2 fixes per answer, no scores
   interview practice <id> sessions | forget <session> --yes   Their sessions for this job; delete one
+  interview adjustments <id> [--file <path>]   A request for adjustments (extra time, questions in writing, a
+                                  break…): how to write it; with a file, checked and kept like any note, for them to send
   interview debrief <id> <stage> --yaml|--file   After a stage: what was asked, stories told, claims made,
                                   promises, what they cared about, how it went (--on <date>, default today)
 `;
@@ -124,11 +127,30 @@ export async function interviewCommand(args: string[], f: Flags, out: Out): Prom
     case "practice":
     case "practise":
       return practiceCommand(rest, f, out);
+    case "adjustments":
+      return adjustmentsCommand(rest, f, out);
     case undefined:
       return out(INTERVIEW_HELP, { help: INTERVIEW_HELP });
     default:
-      throw new SourceError(`unknown "interview ${sub}". It takes stories, coverage, prep, practice or debrief`);
+      throw new SourceError(`unknown "interview ${sub}". It takes stories, coverage, prep, practice, adjustments or debrief`);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Adjustments
+
+const ADJUSTMENTS_YAML_EXAMPLE = `kind: adjustments
+lines:
+  - {text: "Thank you for inviting me to the panel interview on Tuesday."}
+  - {text: "Could I have the questions in writing on the day, and a short break halfway through?"}
+  - {text: "Happy to talk it over by phone if that's easier."}`;
+
+async function adjustmentsCommand(args: string[], f: Flags, out: Out): Promise<void> {
+  const id = idOf(args[0], "adjustments <id> [--file <path>]");
+  if (f.file || f.yaml) return applyCommand(["draft", String(id)], { ...f, kind: "adjustments" } as never, out);
+  const app = appFor(id, who());
+  const human = [`${app.company}, ${app.title}: a request for adjustments.`, "", ADJUSTMENTS_RULES, "", "Hand it back as YAML, like this:", ADJUSTMENTS_YAML_EXAMPLE, "", `Check and keep it with: ojs interview adjustments ${id} --file <path>. Once they've sent it: ojs track ${id} sent-note --note adjustments`];
+  out(human.join("\n"), { roleId: id, rules: ADJUSTMENTS_RULES, yamlExample: ADJUSTMENTS_YAML_EXAMPLE });
 }
 
 // ---------------------------------------------------------------------------

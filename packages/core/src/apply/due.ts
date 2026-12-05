@@ -13,6 +13,7 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import type { NoteKind } from "./draft.ts";
+import { termNumbers } from "../offers/terms.ts";
 import { roleWithAds } from "../jobs/adtext.ts";
 import type { Band } from "../jobs/combine.ts";
 import { savedFit } from "../jobs/searchfit.ts";
@@ -149,7 +150,9 @@ export function noteKnown(t: Tracked): string[] {
   const times = t.stages.map((s) => (s.on?.includes("T") ? s.on.slice(11) : undefined));
   // What they told us after a stage: who it was with, what was asked and discussed, so a thank-you can name it.
   const debriefs = t.debriefs.flatMap((d) => [d.with, ...(d.asked ?? []), ...(d.cared ?? []), ...(d.promised ?? []), d.note]);
-  return uniq([...t.stages.flatMap((s) => [s.name, s.with, s.format]), ...debriefs, ...t.contacts, ...t.replies.map((r) => r.from), ...t.sent.map((s) => s.how), ...spoken, ...times, ...WEEKDAYS, ...MONTHS]);
+  // The offer's terms, so a note about it can say them back.
+  const offer = t.offer?.terms ? termNumbers(t.offer.terms).map((n) => n.toLocaleString("en-GB")) : [];
+  return uniq([...t.stages.flatMap((s) => [s.name, s.with, s.format]), ...debriefs, ...offer, ...t.contacts, ...t.replies.map((r) => r.from), ...t.sent.map((s) => s.how), ...spoken, ...times, ...WEEKDAYS, ...MONTHS]);
 }
 
 export interface Application {

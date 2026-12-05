@@ -7,8 +7,16 @@ import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { SourceError } from "../jobs/source.ts";
 
-/** Short notes sent after applying: a check-in, a thank-you, an answer to them, a withdrawal. */
-export const NOTE_KINDS = ["checkin", "thanks", "reply", "withdraw"] as const;
+/**
+ * Notes about an offer: asking for time, asking for it in writing, a counter,
+ * asking about other terms, accepting, declining, asking for a deadline to be
+ * extended, and answering a counter-offer from their current employer.
+ */
+export const OFFER_NOTE_KINDS = ["time", "written", "counter", "terms", "accept", "decline", "extend", "counter-offer"] as const;
+export type OfferNoteKind = (typeof OFFER_NOTE_KINDS)[number];
+export const isOfferNoteKind = (k: string): k is OfferNoteKind => (OFFER_NOTE_KINDS as readonly string[]).includes(k);
+/** Short notes sent after applying: a check-in, a thank-you, an answer to them, a withdrawal, a request for adjustments, and the offer notes. */
+export const NOTE_KINDS = ["checkin", "thanks", "reply", "withdraw", "adjustments", ...OFFER_NOTE_KINDS] as const;
 export type NoteKind = (typeof NOTE_KINDS)[number];
 export const DRAFT_KINDS = ["cv", "letter", "answers", ...NOTE_KINDS] as const;
 export const isNoteKind = (k: string): k is NoteKind => (NOTE_KINDS as readonly string[]).includes(k);
@@ -40,6 +48,10 @@ export const Draft = z.object({
   lines: z.array(Line).min(1, "a draft needs at least one line"),
   /** Letter only: the person chose not to add a sentence of their own. */
   ownSentence: z.literal("declined").optional(),
+  /** A counter: what the number rests on (market pay, the role's scope, an offer recorded elsewhere), or a relational reason. */
+  reason: z.enum(["market", "scope", "competing", "relational"]).optional(),
+  /** They chose to mention their current pay: never otherwise. */
+  currentPay: z.literal("shared").optional(),
 });
 export type Draft = z.infer<typeof Draft>;
 

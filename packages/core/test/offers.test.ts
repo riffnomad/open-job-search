@@ -1,0 +1,171 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  applicationDir,
+  checkNote,
+  compareOffers,
+  evidencePack,
+  offerOut,
+  offerValue,
+  openOffers,
+  parseDraftYaml,
+  parseOfferYaml,
+  parseProfileFile,
+  Preferences,
+  type Profile,
+  ProfileData,
+  recordEvent,
+  RULES,
+  staleRules,
+  tracked,
+  worthRaising,
+} from "../src/index.ts";
+
+// Synthetic examples. Not real people or companies.
+const at = (day: string) => ({ now: new Date(`${day}T12:00:00Z`) });
+const prefs = Preferences.parse({ salary: { min: 60000, target: 65000, ask: 70000 }, priorities: ["flexibility", "pay"] });
+
+const ALPHA = parseOfferYaml(`how: written
+base: {amount: 62000}
+pension: {percent: 5, on: band}
+holiday: {days: 28, bankHolidays: including}
+officeDays: {days: 1}
+equity: {type: options, units: 4000, companyValue: 40000}`);
+const BETA = parseOfferYaml(`how: written
+base: {amount: 60000}
+pension: {percent: 5, on: full}
+holiday: {days: 25, bankHolidays: plus}
+officeDays: {days: 3}
+probation: {months: 9}`);
+
+describe("what an offer is worth", () => {
+  test("pension on the band is worked out on £6,240–£50,270 only; holiday plus bank holidays adds 8 days", () => {
+    const a = offerValue(ALPHA);
+    const b = offerValue(BETA);
+    expect(a.pension).toEqual({ amount: Math.round(((50270 - 6240) * 5) / 100), on: "band" });
+    expect(b.pension).toEqual({ amount: 3000, on: "full" });
+    expect([a.daysOff, b.daysOff]).toEqual([28, 33]);
+    expect(a.total).toBe(62000 + 2202);
+    expect(b.total).toBe(63000);
+  });
+
+  test("equity never counts towards the minimum: shown as a range from nothing", () => {
+    const low = offerOut({ roleId: 1, company: "Alpha Ltd", title: "Engineer", at: "2026-12-01", terms: { ...ALPHA, base: { amount: 55000 } } }, prefs);
+    expect(low.value.guaranteed).toBe(55000);
+    expect(low.against.find((x) => x.of === "min")).toEqual({ of: "min", number: 60000, diff: -5000 });
+    expect(low.value.equity).toMatchObject({ low: 0, companyValue: 40000 });
+    expect(low.value.equity!.missing.length).toBeGreaterThan(0);
+  });
+
+  test("a target bonus isn't counted, a guaranteed one is; a day rate isn't compared with a yearly salary", () => {
+    expect(offerValue(parseOfferYaml("base: {amount: 50000}\nbonus: {percent: 10}")).guaranteed).toBe(50000);
+    expect(offerValue(parseOfferYaml("base: {amount: 50000}\nbonus: {amount: 5000, guaranteed: true}")).guaranteed).toBe(55000);
+    const day = offerOut({ roleId: 3, company: "Gamma", title: "", at: "2026-12-01", terms: parseOfferYaml("period: day\nbase: {amount: 600}") }, prefs);
+    expect(day.against).toEqual([]);
+    expect(day.againstNote).toMatch(/not compared/);
+  });
+
+  test("unknown fields and a score are refused", () => {
+    expect(() => parseOfferYaml("base: {amount: 1}\nscore: 8")).toThrow(/aren't valid/);
+  });
+});
+
+describe("worth raising", () => {
+  test("only told, pension of what, a long probation, a non-compete, a sponsored salary under the threshold, a short deadline", () => {
+    const t = parseOfferYaml(`base: {amount: 38000}
+pension: {percent: 3}
+holiday: {days: 25}
+probation: {months: 9}
+nonCompete: {months: 6}
+visa: {sponsored: true}`);
+    const r = worthRaising(t, { at: "2026-12-01", deadline: "2026-12-03" });
+    const text = r.map((x) => x.text).join("\n");
+    expect(text).toMatch(/only told so far/);
+    expect(text).toMatch(/3%, but of what/);
+    expect(text).toMatch(/legal minimum for an employer/);
+    expect(text).toMatch(/bank holidays are on top or included/);
+    expect(text).toMatch(/9 months' probation/);
+    expect(text).toMatch(/6-month non-compete/);
+    expect(text).toMatch(/Skilled Worker threshold of £41,700/);
+    expect(text).toMatch(/2 days to decide is short/);
+    expect(r.find((x) => x.term === "probation")!.rule).toMatchObject({ id: "unfair-dismissal", asOf: "2026-12-05" });
+  });
+
+  test("every rule has a source and a date, and says so once it's six months old", () => {
+    for (const r of RULES) expect(r.source).toMatch(/^https:\/\/www\.gov\.uk\//);
+    expect(staleRules("2027-01-01")).toEqual([]);
+    expect(staleRules("2027-06-10").length).toBe(RULES.length);
+  });
+});
+
+describe("offers compared", () => {
+  test("each against their numbers, then trade-offs in the order of their priorities; no score", () => {
+    const c = compareOffers(
+      [
+        { roleId: 1, company: "Alpha Ltd", title: "Engineer", at: "2026-12-01", terms: ALPHA },
+        { roleId: 2, company: "Beta plc", title: "Engineer", at: "2026-12-02", terms: BETA },
+      ],
+      prefs,
+    );
+    expect(c.tradeOffs.map((t) => t.what)).toEqual(["office days", "days off", "guaranteed pay", "employer pension", "equity (never counted: it may be worth nothing)"]);
+    expect(c.tradeOffs[0]!.difference).toBe("Alpha Ltd has 2 fewer office days a week");
+    expect(c.tradeOffs[1]!.difference).toBe("Beta plc has 5 more days off a year");
+    expect(c.tradeOffs[2]!.difference).toBe("Alpha Ltd pays £2,000 more guaranteed");
+    expect(c.tradeOffs[3]!.difference).toBe("Beta plc puts £798 more a year into a pension");
+    expect(c.missing).toContainEqual({ roleId: 1, company: "Alpha Ltd", terms: ["probation", "notice"] });
+    expect(c.offers[1]!.raise.map((r) => r.term)).toContain("probation");
+    expect(JSON.stringify(c)).not.toMatch(/score|winner/i);
+  });
+});
+
+describe("recording offers", () => {
+  test("terms on the offer event; a revised offer changes only the terms given", async () => {
+    const d = await mkdtemp(join(tmpdir(), "ojs-offer-"));
+    await recordEvent(d, { kind: "offer", terms: parseOfferYaml("base: {amount: 60000}\nholiday: {days: 25, bankHolidays: plus}\ndeadline: 2026-12-10") }, at("2026-12-01"));
+    const r = await recordEvent(d, { kind: "offer", terms: parseOfferYaml("base: {amount: 64000, how: written}") }, at("2026-12-04"));
+    expect(r.hints).toEqual(["the offer changed: base pay (the rest stay as they were)"]);
+    expect(r.tracked.offer).toMatchObject({ at: "2026-12-01", deadline: "2026-12-10", terms: { base: { amount: 64000, how: "written" }, holiday: { days: 25 } }, revisions: [{ at: "2026-12-04", changed: ["base"] }] });
+    expect(r.tracked.state).toBe("offer");
+  });
+
+  test("open offers across every search; an ended one isn't open", async () => {
+    const person = await mkdtemp(join(tmpdir(), "ojs-person-"));
+    const a = applicationDir(person, "eng", 11, "Alpha Ltd");
+    const b = applicationDir(person, "product", 12, "Beta plc");
+    await recordEvent(a, { kind: "offer", terms: ALPHA }, at("2026-12-01"));
+    await recordEvent(b, { kind: "offer" }, at("2026-12-01"));
+    await recordEvent(b, { kind: "end", outcome: "declined" }, at("2026-12-02"));
+    const open = await openOffers(person, { store: join(person, "none.db") });
+    expect(open.map((o) => [o.roleId, o.search, o.company])).toEqual([[11, "eng", "alpha-ltd"]]);
+    expect((await tracked(b)).state).toBe("ended");
+  });
+});
+
+describe("notes about an offer", () => {
+  const profile: Profile = { dir: "/tmp/none", exists: true, data: ProfileData.parse({ basics: { name: "Sam Example" } }), roles: [{ file: "roles/x.md", doc: parseProfileFile("role", "---\nemployer: Northwind Freight\npositions:\n  - { title: Engineer, start: 2019-06 }\n---\n") }], pastLives: [], writingSamples: [] };
+  const pack = evidencePack(profile, { roleId: 1, title: "Engineer", company: "Alpha Ltd" });
+  const offer = { competing: [], terms: ALPHA, salary: prefs.salary };
+  const draft = (y: string) => parseDraftYaml(y);
+  const blocks = (y: string, o = offer) => checkNote(draft(y), { pack, offer: o }).findings.filter((f) => f.level === "block").map((f) => f.check);
+
+  test("a counter has one number and a reason", () => {
+    expect(blocks(`kind: counter\nreason: market\nlines: [{text: "Thank you for the offer of £62,000. I'd like to ask for £70,000."}]`)).toEqual([]);
+    expect(blocks(`kind: counter\nlines: [{text: "I'd like to ask for between £68,000 and £72,000."}]`)).toEqual(["counter", "counter"]);
+    expect(blocks(`kind: counter\nreason: scope\nlines: [{text: "Could you do better?"}]`)).toEqual(["counter"]);
+  });
+
+  test("another offer only when one is recorded", () => {
+    const y = `kind: counter\nreason: competing\nlines: [{text: "I have another offer at £70,000."}]`;
+    expect(blocks(y)).toEqual(["other-offer", "other-offer"]);
+    expect(blocks(y, { ...offer, competing: [{ company: "Beta plc", title: "Engineer" }] as never })).toEqual([]);
+  });
+
+  test("current pay never, unless they choose to share it", () => {
+    const o = { ...offer, salary: { ...prefs.salary!, current: { base: 52000 } } };
+    expect(blocks(`kind: time\nlines: [{text: "My current salary is £52,000."}]`, o)).toEqual(["current-pay"]);
+    expect(blocks(`kind: time\nlines: [{text: "I'm on £52,000 now."}]`, o)).toEqual(["current-pay"]);
+    expect(blocks(`kind: time\ncurrentPay: shared\nlines: [{text: "My current salary is £52,000."}]`, o)).toEqual([]);
+  });
+});
