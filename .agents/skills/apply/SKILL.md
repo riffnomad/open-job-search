@@ -13,7 +13,7 @@ Explain why in a sentence when starting: an AI rewriting a CV makes things up al
 
 ## 1. Which job
 
-`bun run ojs apply --json` lists the applications started for this search; `ojs flow` suggests the next saved job. Take one job at a time. If its facts haven't been read (`apply pack` says so), read them first (`jobs facts <id>`, as in step 5): the requirements are what the CV is fitted to.
+`bun run ojs apply --json` lists the applications started for this search; `ojs flow` suggests the next saved job, one closing soon first. Before starting a job not seen open for a week, check it's still open (`jobs check <id> --json`): don't spend their time on a closed ad. Take one job at a time. If its facts haven't been read (`apply pack` says so), read them first (`jobs facts <id>`, as in step 5): the requirements are what the CV is fitted to.
 
 ## 2. Their choices
 

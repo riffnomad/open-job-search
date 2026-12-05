@@ -109,6 +109,10 @@ import {
   setRoleState,
   todoFor,
   type TodoItem,
+  applications,
+  checkRoles,
+  type RoleCheck,
+  watchedRoles,
 } from "@ojs/core";
 
 type Out = (human: string, data: unknown) => void;
@@ -143,6 +147,11 @@ export const JOBS_HELP = `Jobs (fetching job ads from the sources):
   jobs todo                       Open jobs still to read (facts) or judge (fit), or whose fit is out of date:
                                   jobs like theirs by title first, newest first, 10 at a time (--limit <n>).
                                   --judge has your AI do them one at a time
+  jobs check [<id>…]              Whether saved jobs and applications are still open, each through its own
+                                  source: the company's own board read again, or the source's call for one ad
+                                  (Reed, Workday, Dice; LinkedIn when switched on). Others can't be checked:
+                                  open the link. A closed ad never ends an application. Ads seen open in the
+                                  last day aren't asked about again; --again checks them too
   jobs save <id> [<id>…]          Keep a job: listed first, even after its ad closes. --why "…"
   jobs dismiss <id> [<id>…] --reason <reason> [--why "…"]
                                   Hide a job. Reasons: place, work-mode, pay, too-junior, too-senior, company,
@@ -714,6 +723,7 @@ function itemLines(v: RoleView): string[] {
   if (v.state.state === "saved") notes.push(`saved ${v.state.at?.slice(0, 10) ?? ""}`.trim());
   if (v.state.state === "dismissed") notes.push(`dismissed${v.state.reason ? `: ${DISMISS_REASONS[v.state.reason].says}` : ""}${v.state.why ? ` (${v.state.why})` : ""}`);
   if (!v.open) notes.push(`the ad closed ${v.closedAt?.slice(0, 10) ?? ""}`.trim());
+  else if (v.closesAt) notes.push(v.closesAt < new Date().toISOString().slice(0, 10) ? `closing date ${v.closesAt} has passed` : `closes ${v.closesAt}`);
   else if (v.age.stale) notes.push(`may be filled: first seen ${v.age.days} days ago`);
   return [first.join(" · "), ...(notes.length ? [notes.join(" · ")] : [])];
 }
@@ -924,6 +934,58 @@ async function stateCommand(state: "saved" | "dismissed" | "seen", args: string[
     if (reason === "judgment") lines.push("Kept as a disagreement with the judgment: it doesn't change any preference.");
     for (const n of nudges) lines.push(`That's ${n.count} dismissed as "${n.says}": worth a look at ${n.prefs.join(", ")}? Only if they agree (ojs prefs set), then ojs jobs nudge ${n.reason} --changed; or --kept.`);
     out(lines.join("\n"), { search: who, state, jobs: done, ...(nudges.length ? { nudges } : {}) });
+  } finally {
+    store.close();
+  }
+}
+
+const CHECK_SAYS: Record<RoleCheck["outcome"], string> = {
+  open: "Still open",
+  closed: "Closed",
+  "closing-date-passed": "Closing date passed",
+  "cant-check": "Can't check",
+  failed: "Couldn't check",
+};
+const HOW_SAYS: Record<RoleCheck["ads"][number]["how"], string> = { board: "on its own board", details: "at its source", recent: "seen open in the last day", none: "" };
+
+/** jobs check: whether saved and applied-to jobs are still open, each through its own source. */
+async function checkCommand(args: string[], f: Flags, out: Out): Promise<void> {
+  const ids = args.map((a) => Number.parseInt(a, 10));
+  if (ids.some((n) => !(n > 0))) throw new SourceError("usage: ojs jobs check [<id>…] [--again] (the roleId from jobs list; without ids, every saved job and every application in this search)");
+  const who = activeWho();
+  if (!ids.length && !who) throw new SourceError("which search? Without ids, jobs check looks at a search's saved jobs and applications: `ojs search use <name>`, or give ids");
+  const on = (await loadConfig()).jobBoardsOn;
+  const apps = who ? await applications(personDir(undefined, who.person), who.search) : [];
+  const sent = new Set(apps.filter((a) => a.sent.length).map((a) => a.roleId));
+  const store = openStore(storePath());
+  try {
+    const roleIds = ids.length ? ids : [...new Set([...watchedRoles(store, who!.person, who!.search), ...apps.map((a) => a.roleId)])];
+    if (!roleIds.length) return out("No saved jobs or applications in this search to check. Save the ones they'd apply to first (ojs jobs save <id>).", { search: who, checked: [] });
+    const checked = await checkRoles(store, roleIds, {
+      boardFor: (s) => BOARD_SOURCES[s],
+      detailsFor: (s) => adDetailsFor(s, on),
+      sighting: companySighting,
+      env: process.env,
+      ...(f.again ? { againAfterHours: 0 } : {}),
+    });
+    const today = new Date().toISOString().slice(0, 10);
+    const jobs = checked.map((c) => {
+      const applied = sent.has(c.roleId);
+      let next: string | undefined;
+      if (c.outcome === "closed") next = applied ? "The ad has closed. That isn't an answer: the application carries on, and nothing changes in the tracker." : "It closed before they applied. Ask whether to keep it saved or dismiss it (ojs jobs dismiss <id> --reason other --why \"ad closed\").";
+      else if (c.outcome === "closing-date-passed") next = "Its closing date has passed, but the source can't say whether it's closed. Open the link to see.";
+      else if (c.outcome === "cant-check") next = c.ads.every((a) => a.source === "self") ? "Added by hand, so there's no ad to check." : "This source has no way to check one ad: open the link to see.";
+      else if (c.outcome === "failed") next = `The source didn't answer (${c.ads.find((a) => a.why)?.why ?? "no reason given"}). Try again later.`;
+      else if (c.closesAt && !applied) next = c.closesAt < today ? undefined : `Applications close on ${c.closesAt}.`;
+      return { ...c, applied, ...(next ? { next } : {}) };
+    });
+    const lines = jobs.map((j) => {
+      const how = j.ads.find((a) => a.result === (j.outcome === "open" ? "open" : "closed"))?.how;
+      const head = `${CHECK_SAYS[j.outcome]}: ${j.title} at ${j.company} (job ${j.roleId})${how && HOW_SAYS[how] ? `, ${HOW_SAYS[how]}` : ""}`;
+      return [head, ...(j.next ? [`  ${j.next}`] : []), ...(j.outcome !== "open" && j.outcome !== "closed" && j.url ? [`  ${j.url}`] : [])].join("\n");
+    });
+    const counts = Object.fromEntries((Object.keys(CHECK_SAYS) as RoleCheck["outcome"][]).map((k) => [k, jobs.filter((j) => j.outcome === k).length]));
+    out(lines.join("\n"), { ...(who ? { search: who } : {}), counts, checked: jobs });
   } finally {
     store.close();
   }
@@ -1362,6 +1424,8 @@ export async function jobsCommand(rest: string[], f: Flags, out: Out): Promise<v
       return judgeCommand(f, out);
     case "show":
       return showCommand(args, f, out);
+    case "check":
+      return checkCommand(args, f, out);
     case "brief":
       return briefCommand(out);
     case "facts":

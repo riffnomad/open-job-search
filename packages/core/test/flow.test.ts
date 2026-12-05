@@ -125,6 +125,21 @@ describe("flow", () => {
     expect(after6.current).toBe("applications");
     // Step 7 doesn't block either: it says what's started, ready and sent.
     expect(after6.steps[6]).toMatchObject({ progress: ["No saved jobs yet: save the ones they'd apply to in step 5", "Other searches still to do: Management"], blockers: [] });
+    // Saved jobs: one closing soon goes first; one closed before they applied is asked about; old sightings want a check.
+    const st7 = openStore(ws.store);
+    const closing = { ...jobs[2]!, closesAt: "2026-12-03" };
+    const four = { ...jobs[2]!, id: "greenhouse:acme:4", title: "Engineer 4", url: "https://example.com/4" };
+    const s7saved = saveJobs(st7, [closing, four], { seenAt, sighting: (j) => companySighting(j, seenAt), search: { person: "sam", search: "eng" } });
+    for (const j of [closing, four]) setRoleState(st7, { person: "sam", search: "eng", roleId: s7saved.byJob.get(j.id)!.roleId, state: "saved", by: "person" });
+    st7.db.prepare("UPDATE ads SET closed_at = ? WHERE id = ?").run("2026-11-25T10:00:00.000Z", four.id);
+    st7.close();
+    const s7 = (await flowStatus({ ...eng, now: new Date("2026-12-01T12:00:00Z") })).steps[6]!;
+    expect(s7.suggestions).toEqual([
+      "Engineer 4 at Acme has closed before they applied: ask whether to keep it saved or dismiss it",
+      "Engineer 3 at Acme closes on 2026-12-03: start it first if they still want it",
+      "1 saved job not seen open for over 7 days: check they're still open (`ojs jobs check`) before starting",
+      `Start the next saved job, Engineer 3 at Acme: \`ojs apply pack ${s7saved.byJob.get(closing.id)!.roleId}\`, then draft the CV from it`,
+    ]);
     const after7 = await markStepDone("applications", eng);
     expect(after7.current).toBe("tracking");
     // Step 8 starts once something is sent, and stays open while an application is.

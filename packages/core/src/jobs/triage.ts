@@ -158,6 +158,10 @@ export interface RoleView {
   open: boolean;
   /** When every ad has closed: the latest closing. */
   closedAt?: string;
+  /** The earliest closing date an open ad gives (ISO date). */
+  closesAt?: string;
+  /** The last time a source showed one of its ads open. */
+  lastSeen: string;
   state: RoleStateRow;
   /** Facts read from the ad as it is now (current), from an older ad (stale), or never. */
   facts: "none" | "stale" | "current";
@@ -207,6 +211,8 @@ export function roleViews(store: Store, o: ViewOptions): Map<number, RoleView> {
     const ad = fullestAd(role.ads, o.isOwnBoard);
     const text = ad?.job.description?.trim() ?? "";
     const open = role.ads.some((a) => !a.closedAt);
+    const closesAt = role.ads.filter((a) => !a.closedAt).map((a) => a.job.closesAt).filter((d): d is string => !!d).sort()[0];
+    const lastSeen = role.ads.map((a) => a.lastSeen).sort().at(-1)!;
     const facts = savedFacts(store, role.roleId);
     const factsState = !facts ? "none" : factsAreCurrent(facts, text) ? "current" : "stale";
     const saved = savedFit(store, o.person, o.search, id) ?? (role.roleId !== id ? savedFit(store, o.person, o.search, role.roleId) : undefined);
@@ -228,6 +234,8 @@ export function roleViews(store: Store, o: ViewOptions): Map<number, RoleView> {
       age: adAge(seen, o.now),
       open,
       ...(open ? {} : { closedAt: role.ads.map((a) => a.closedAt!).sort().at(-1)! }),
+      ...(closesAt ? { closesAt } : {}),
+      lastSeen,
       state,
       facts: factsState,
       fit: fit.state,
