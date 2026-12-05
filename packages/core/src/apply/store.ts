@@ -10,7 +10,8 @@
  *   versions, when, how, and a short note of how AI was used, so they can
  *   answer honestly if asked.
  *
- * Tracking replies is a later step.
+ * What happens after it's sent (replies, interview stages, how it ended) is
+ * `track.json`, beside these (track.ts).
  */
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";

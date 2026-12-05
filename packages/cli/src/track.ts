@@ -1,0 +1,306 @@
+import {
+  activePerson,
+  activeSearch,
+  applicationDir,
+  applications,
+  describeEvent,
+  type Job,
+  markSent,
+  type NewEvent,
+  openStore,
+  OUTCOME_TEXT,
+  OUTCOMES,
+  type Outcome,
+  parseDay,
+  parsePlan,
+  personDir,
+  PLAN_YAML_EXAMPLE,
+  recordEvent,
+  roleWithAds,
+  saveJobs,
+  setRoleState,
+  showDay,
+  sightingOf,
+  SourceError,
+  STAGE_STATUSES,
+  STAGE_TYPES,
+  type StageStatus,
+  type StageType,
+  storePath,
+  today,
+  tracked,
+  type Tracked,
+  trackText,
+  undoTrack,
+} from "@ojs/core";
+
+type Out = (human: string, data: unknown) => void;
+
+interface Flags {
+  on?: string;
+  from?: string;
+  note?: string;
+  yaml?: string;
+  type?: string;
+  after?: string;
+  first?: boolean;
+  with?: string;
+  format?: string;
+  "heard-by"?: string;
+  deadline?: string;
+  reason?: string;
+  company?: string[];
+  title?: string;
+  link?: string;
+  sent?: string;
+  how?: string;
+  yes?: boolean;
+  json?: boolean;
+}
+
+export const TRACK_HELP = `Tracking (where each application stands after it's sent; recorded only from what the person says):
+  track                           Every application in this search: where it stands and the next stage
+  track <id>                      One application: sent, replies, its interview stages, offer, how it ended
+  track <id> reply [--from …] [--note …]                  The company replied
+  track <id> stages --yaml '[…]'  The whole interview plan, when they know it: stage names in order, in their
+                                  words, each with an optional type (${STAGE_TYPES.join(", ")})
+  track <id> stage add "<name>" [--type …] [--after <stage> | --first]   One stage, as it comes
+  track <id> stage <stage> booked --on <YYYY-MM-DD[THH:MM]> [--with …] [--format …]
+  track <id> stage <stage> done|passed|not-passed|skipped|cancelled [--heard-by <date>] [--note …]
+  track <id> stage <stage> rename "<name>" | move (--after <stage> | --first) | edit [--type …] [--with …] [--format …] [--note …]
+                                  <stage> is its id (s2), its place (2) or its name or part of it ("technical")
+  track <id> offer [--deadline <date>] [--note …]
+  track <id> end ${OUTCOMES.join("|")} [--reason "…"]   Only when they say so
+  track <id> reopen               It started again after it ended
+  track <id> note "<text>"        Anything else worth keeping
+  track add --company … --title … [--link …] [--sent <date> --how "…"]   An application made outside ojs
+  track undo <id> [--yes]         Take back the last thing recorded (shows it first)
+  Every record takes --on <date> for the day it happened (default today). A vague day ("last week"): ask which.
+`;
+
+function who(): { person: string; search: string } {
+  const person = activePerson();
+  const search = activeSearch(undefined, person);
+  if (!search) throw new SourceError("which search? An application is for one search's job: `ojs search use <name>`, or --search");
+  return { person, search };
+}
+
+interface App {
+  roleId: number;
+  title: string;
+  company: string;
+  dir: string;
+  /** Every ad for it has closed. */
+  adClosed: boolean;
+}
+
+function appFor(id: number, w: { person: string; search: string }): App {
+  const store = openStore(storePath());
+  try {
+    const r = roleWithAds(store, id);
+    if (!r) throw new SourceError(`no job ${id} in the store. ojs track lists this search's applications; jobs list --json gives each job's roleId`);
+    return { roleId: r.roleId, title: r.title, company: r.company, dir: applicationDir(personDir(undefined, w.person), w.search, r.roleId, r.company), adClosed: r.ads.length > 0 && r.ads.every((a) => a.closedAt) };
+  } finally {
+    store.close();
+  }
+}
+
+const idOf = (s: string | undefined, usage: string) => {
+  const id = Number.parseInt(s ?? "", 10);
+  if (!(id > 0) || String(id) !== s) throw new SourceError(`usage: ojs track ${usage} (the job's roleId: ojs track lists them)`);
+  return id;
+};
+
+const pick = <T extends string>(v: string | undefined, all: readonly T[], what: string): T | undefined => {
+  if (v === undefined) return undefined;
+  if (!(all as readonly string[]).includes(v)) throw new SourceError(`${what} takes ${all.join(", ")}`);
+  return v as T;
+};
+
+export async function trackCommand(args: string[], f: Flags, out: Out): Promise<void> {
+  const [first, ...rest] = args;
+  if (first === undefined) return listCommand(out);
+  if (first === "add") return addCommand(f, out);
+  if (first === "undo") return undoCommand(rest, f, out);
+  const id = idOf(first, "<id> [reply|stages|stage|offer|end|reopen|note]");
+  const w = who();
+  const app = appFor(id, w);
+  const [sub, ...more] = rest;
+  if (sub === undefined) return showCommand(app, out);
+  const event = eventFor(sub, more, f);
+  const r = await recordEvent(app.dir, event);
+  const human = [`${app.company}, ${app.title}: ${describeEvent(r.event, r.tracked)} (${r.event.at}).`, ...r.hints.map((h) => `Note: ${h}`), "", ...trackText(r.tracked)];
+  out(human.join("\n"), { roleId: id, company: app.company, title: app.title, recorded: r.event, hints: r.hints, ...view(r.tracked) });
+}
+
+/** What was said, as one event. */
+function eventFor(sub: string, more: string[], f: Flags): NewEvent {
+  const at = f.on !== undefined && !(sub === "stage" && more[1] === "booked") ? { at: f.on } : {};
+  const details = { ...(f.with !== undefined ? { with: f.with } : {}), ...(f.format !== undefined ? { format: f.format } : {}), ...(f.note !== undefined ? { note: f.note } : {}) };
+  const after = () => (f.first ? null : f.after);
+  switch (sub) {
+    case "reply":
+      return { kind: "reply", ...at, ...(f.from ? { from: f.from } : {}), ...(f.note ? { note: f.note } : {}) };
+    case "stages": {
+      if (!f.yaml) throw new SourceError(`give the plan with --yaml, stage names in order: ${PLAN_YAML_EXAMPLE}`);
+      return { kind: "plan", ...at, source: "told", stages: parsePlan(f.yaml).map((s) => ({ id: "", ...s })) };
+    }
+    case "stage":
+      return stageEvent(more, f, at, details, after);
+    case "offer":
+      return { kind: "offer", ...at, ...(f.deadline ? { deadline: f.deadline } : {}), ...(f.note ? { note: f.note } : {}) };
+    case "end": {
+      const outcome = pick<Outcome>(more[0], OUTCOMES, "end");
+      if (!outcome) throw new SourceError(`say how it ended: ojs track <id> end ${OUTCOMES.join("|")} [--reason "…"]. Only when they say so`);
+      return { kind: "end", ...at, outcome, ...(f.reason ? { reason: f.reason } : {}) };
+    }
+    case "reopen":
+      return { kind: "reopen", ...at, ...(f.note ? { note: f.note } : {}) };
+    case "note": {
+      const text = more.join(" ").trim() || f.note?.trim();
+      if (!text) throw new SourceError('usage: ojs track <id> note "<text>"');
+      return { kind: "note", ...at, text };
+    }
+    default:
+      throw new SourceError(`unknown "track <id> ${sub}". It takes reply, stages, stage, offer, end, reopen or note`);
+  }
+}
+
+function stageEvent(more: string[], f: Flags, at: { at?: string }, details: { with?: string; format?: string; note?: string }, after: () => string | null | undefined): NewEvent {
+  const [ref, action, ...words] = more;
+  const type = pick<StageType>(f.type, STAGE_TYPES, "--type");
+  if (ref === "add") {
+    const name = [action, ...words].filter(Boolean).join(" ").trim();
+    if (!name) throw new SourceError('usage: ojs track <id> stage add "<name>" [--type …] [--after <stage> | --first]');
+    const a = after();
+    return { kind: "stage-add", ...at, id: "", name, ...(type ? { type } : {}), ...(a !== undefined ? { after: a } : {}), ...details };
+  }
+  if (!ref || !action) throw new SourceError(`usage: ojs track <id> stage <stage> ${STAGE_STATUSES.filter((s) => s !== "planned").join("|")}|rename|move|edit`);
+  if (action === "rename") {
+    const name = words.join(" ").trim();
+    if (!name) throw new SourceError('usage: ojs track <id> stage <stage> rename "<new name>"');
+    return { kind: "stage-edit", ...at, id: ref, name };
+  }
+  if (action === "move") {
+    const a = after();
+    if (a === undefined) throw new SourceError("say where it goes: --after <stage>, or --first");
+    return { kind: "stage-move", ...at, id: ref, after: a };
+  }
+  if (action === "edit") {
+    if (!type && !Object.keys(details).length) throw new SourceError("edit takes --type, --with, --format or --note");
+    return { kind: "stage-edit", ...at, id: ref, ...(type ? { type } : {}), ...details };
+  }
+  const status = pick<StageStatus>(action, STAGE_STATUSES, `track <id> stage ${ref}`);
+  if (status === "booked") {
+    if (!f.on) throw new SourceError("when is it? --on YYYY-MM-DD or YYYY-MM-DDTHH:MM");
+    return { kind: "stage", id: ref, status, on: f.on, ...details };
+  }
+  return { kind: "stage", ...at, id: ref, status: status!, ...(f["heard-by"] ? { heardBy: f["heard-by"] } : {}), ...details };
+}
+
+/** What the JSON shows of one application. */
+function view(t: Tracked) {
+  const { events, ...rest } = t;
+  return { ...rest, events: events.length };
+}
+
+async function showCommand(app: App, out: Out): Promise<void> {
+  const t = await tracked(app.dir);
+  const human = [`${app.company}, ${app.title} (${app.roleId})`, ...trackText(t)];
+  if (app.adClosed && t.state !== "ended") human.push("Every ad for this job has closed since. That isn't a no: they may still be choosing.");
+  if (!t.events.length && !t.sent.length) human.push(`Nothing recorded yet. When they've sent it: ojs apply sent ${app.roleId} --how "…"; when the company replies: ojs track ${app.roleId} reply.`);
+  out(human.join("\n"), { roleId: app.roleId, company: app.company, title: app.title, adClosed: app.adClosed, ...view(t), history: t.events.map((e) => ({ at: e.at, what: describeEvent(e, t) })) });
+}
+
+async function listCommand(out: Out): Promise<void> {
+  const w = who();
+  const apps = await applications(personDir(undefined, w.person), w.search);
+  const store = openStore(storePath());
+  const rows: { roleId: number; company: string; title: string; state: Tracked["state"]; outcome?: Outcome; next?: { name: string; on?: string; status: string }; lastActivity?: string; adClosed: boolean }[] = [];
+  try {
+    for (const a of apps) {
+      const t = await tracked(a.dir);
+      const r = roleWithAds(store, a.roleId);
+      rows.push({
+        roleId: a.roleId,
+        company: r?.company ?? a.folder,
+        title: r?.title ?? "",
+        state: t.state,
+        ...(t.ended ? { outcome: t.ended.outcome } : {}),
+        ...(t.next ? { next: { name: t.next.name, status: t.next.status, ...(t.next.on ? { on: t.next.on } : {}) } } : {}),
+        ...(t.lastActivity ? { lastActivity: t.lastActivity } : {}),
+        adClosed: !!r && r.ads.length > 0 && r.ads.every((x) => x.closedAt),
+      });
+    }
+  } finally {
+    store.close();
+  }
+  const order: Tracked["state"][] = ["offer", "in-process", "sent", "drafting", "ended"];
+  rows.sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || (b.lastActivity ?? "").localeCompare(a.lastActivity ?? ""));
+  const counts = Object.fromEntries(order.map((s) => [s, rows.filter((r) => r.state === s).length]));
+  const label: Record<Tracked["state"], string> = { offer: "offer", "in-process": "in process", sent: "sent, waiting", drafting: "not sent yet", ended: "ended" };
+  const human = rows.length
+    ? [
+        `${w.person}, ${w.search}: ${order.filter((s) => counts[s]).map((s) => `${counts[s]} ${label[s]}`).join(", ")}`,
+        ...rows.map((r) => {
+          const bits = [r.state === "ended" ? `ended: ${OUTCOME_TEXT[r.outcome!]}` : label[r.state], r.next ? `next: ${r.next.name}${r.next.on ? ` ${showDay(r.next.on)}` : ""}` : "", r.lastActivity ? `last ${r.lastActivity}` : "", r.adClosed && r.state !== "ended" ? "ad closed" : ""].filter(Boolean);
+          return `  ${String(r.roleId).padStart(5)}  ${r.company}, ${r.title}: ${bits.join("; ")}`;
+        }),
+      ]
+    : ["No applications in this search yet. They start with ojs apply pack <id>, or ojs track add for one made elsewhere."];
+  out(human.join("\n"), { search: w, counts, applications: rows });
+}
+
+const slug = (s: string) =>
+  s
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+/** An application made outside ojs: a job with a company and title, saved to this search. */
+async function addCommand(f: Flags, out: Out): Promise<void> {
+  const w = who();
+  const company = f.company?.[0]?.trim();
+  const title = f.title?.trim();
+  if (!company || !title) throw new SourceError('usage: ojs track add --company "…" --title "…" [--link …] [--sent <date> --how "…"]');
+  if (f.link && !/^https?:\/\//i.test(f.link.trim())) throw new SourceError("--link takes the ad's web address (https://…)");
+  const sentOn = f.sent ? parseDay(f.sent, { what: "--sent" }) : undefined;
+  if (sentOn && sentOn > today()) throw new SourceError(`${sentOn} hasn't happened yet`);
+  const job: Job = { id: `self:${slug(company)}:${slug(title)}`, source: "self", board: "self", company, title, locations: [], url: f.link?.trim() ?? "", pay: [] };
+  const seenAt = new Date().toISOString();
+  const store = openStore(storePath());
+  let roleId: number;
+  let dir: string;
+  let known: string;
+  try {
+    const saved = saveJobs(store, [job], { seenAt, sighting: (j) => sightingOf(j, new Set(), seenAt), search: w });
+    roleId = saved.byJob.get(job.id)!.roleId;
+    // They applied: keep it in jobs list with the jobs they chose.
+    setRoleState(store, { ...w, roleId, state: "saved", why: "applied outside ojs", by: "person" });
+    const r = roleWithAds(store, roleId)!;
+    known = r.company;
+    dir = applicationDir(personDir(undefined, w.person), w.search, roleId, r.company);
+  } finally {
+    store.close();
+  }
+  const sent = sentOn ? await markSent(dir, { how: f.how?.trim() || "on their own", versions: {}, at: sentOn }) : undefined;
+  const t = await tracked(dir);
+  const human = [
+    `Added: ${known}, ${title} (${roleId}).${sent ? ` Sent ${sentOn} (${sent.how}).` : ""}`,
+    ...(sent ? [] : [`When they've sent it: ojs apply sent ${roleId} --how "…" (or drafts first: ojs apply pack ${roleId}).`]),
+    `Record what happens next with ojs track ${roleId} reply / stages / stage …`,
+  ];
+  out(human.join("\n"), { roleId, company: known, title, ...(sent ? { sent } : {}), ...view(t) });
+}
+
+async function undoCommand(args: string[], f: Flags, out: Out): Promise<void> {
+  const id = idOf(args[0], "undo <id> [--yes]");
+  const w = who();
+  const app = appFor(id, w);
+  const r = await undoTrack(app.dir, { yes: f.yes });
+  if (!r.event) return out(`Nothing recorded for ${app.company} to undo. (Sending is recorded by apply sent and isn't undone here.)`, { roleId: id, done: false });
+  const what = `${describeEvent(r.event, r.tracked)} (${r.event.at})`;
+  out(r.done ? [`Taken back: ${what}.`, "", ...trackText(r.tracked)].join("\n") : `This would take back: ${what}. Run again with --yes once they agree.`, { roleId: id, done: r.done, event: r.event, ...view(r.tracked) });
+}

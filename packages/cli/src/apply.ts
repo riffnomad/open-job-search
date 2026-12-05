@@ -511,7 +511,7 @@ async function sentCommand(args: string[], f: Flags, out: Out): Promise<void> {
   const entry = await markSent(s.dir, { how: f.how.trim(), versions: chosen });
   const all = await readSent(s.dir);
   out(
-    [`Noted: ${Object.entries(chosen).map(([k, n]) => `${k} v${n}`).join(", ")} sent to ${s.role.company} (${entry.how}).`, `How AI was used, if they're ever asked: ${entry.ai}`].join("\n"),
+    [`Noted: ${Object.entries(chosen).map(([k, n]) => `${k} v${n}`).join(", ")} sent to ${s.role.company} (${entry.how}).`, `How AI was used, if they're ever asked: ${entry.ai}`, `When they hear back: ojs track ${id} reply (and ojs track ${id} stages when they learn the interview plan).`].join("\n"),
     { roleId: id, sent: entry, all },
   );
 }
