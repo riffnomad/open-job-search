@@ -56,7 +56,7 @@ By approach:
 
 ## 4. Before finishing
 
-Agree with them, in a few lines: who they'll message for which job, and by when. Write it back so they can keep it. Then, when they're happy, `bun run ojs flow done warm-paths --json`.
+Agree with them, in a few lines: who they'll message for which job, and by when. Write it back so they can keep it. Then, when they're happy, `bun run ojs flow done warm-paths --json`. Step 7 ([apply](../apply/SKILL.md)) writes the applications.
 
 ## Later
 

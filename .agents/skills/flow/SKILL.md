@@ -17,8 +17,9 @@ open-job-search works in steps. Each step is finished before the next one starts
 | 4. What you want from the job | Where and how they work, pay, the kind of company, what rules a job out, what matters most, and why. For each search | [preferences](../preferences/SKILL.md) |
 | 5. Finding and scoring jobs | Search the job boards that fit, read each promising ad, how it fits and why, keep the ones worth applying to, and a plan for how often to look again. For each search | [evaluate](../evaluate/SKILL.md) |
 | 6. A way in | For the jobs worth applying to: who they know there, a role they had there, people to approach when they know no one, and a short note to each for them to send. For each search | [warm-paths](../warm-paths/SKILL.md) |
+| 7. Applications | For each job they'll apply to: a CV fitted to it, a cover letter when one helps, and the form's answers, every line checked against their profile, for them to review and send. For each search | [apply](../apply/SKILL.md) |
 
-More steps (applications, tracking…) come later. Steps 1 to 3 are done once per person. Step 4 onwards is done for each **search** (what they're looking for, e.g. "software engineering" and "product management"), so starting a second search never repeats discovery. For search steps, say which search you're on, and when `progress` lists "Other searches still to do", offer to do those next (`ojs search use <name>`).
+More steps (tracking, interviews…) come later. Steps 1 to 3 are done once per person. Step 4 onwards is done for each **search** (what they're looking for, e.g. "software engineering" and "product management"), so starting a second search never repeats discovery. For search steps, say which search you're on, and when `progress` lists "Other searches still to do", offer to do those next (`ojs search use <name>`).
 
 ## Whose search is this
 

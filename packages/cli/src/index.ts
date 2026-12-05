@@ -28,6 +28,7 @@ import { JOBS_HELP, jobsCommand } from "./jobs.ts";
 import { PAY_HELP, payCommand } from "./pay.ts";
 import { COMPANIES_HELP, companiesCommand } from "./companies.ts";
 import { CONTACTS_HELP, contactsCommand } from "./contacts.ts";
+import { APPLY_HELP, applyCommand } from "./apply.ts";
 import { PEOPLE_HELP, personCommand, searchCommand, workingOnSummary } from "./people.ts";
 import { PREFS_HELP, prefsCommand } from "./prefs.ts";
 import { PRIVACY_HELP, privacyCommand } from "./privacy.ts";
@@ -61,6 +62,7 @@ ${PROFILE_HELP}
 ${JOBS_HELP}
 ${PAY_HELP}
 ${CONTACTS_HELP}
+${APPLY_HELP}
 ${COMPANIES_HELP}
 ${PRIVACY_HELP}
 Global options:
@@ -150,6 +152,16 @@ const { values, positionals } = parseArgs({
     changed: { type: "boolean", default: false },
     kept: { type: "boolean", default: false },
     yes: { type: "boolean", short: "y", default: false },
+    kind: { type: "string" },
+    lang: { type: "string" },
+    paper: { type: "string" },
+    pages: { type: "string" },
+    show: { type: "string" },
+    how: { type: "string" },
+    cv: { type: "string" },
+    letter: { type: "string" },
+    answers: { type: "string" },
+    format: { type: "string" },
   },
 });
 
@@ -157,7 +169,7 @@ const { values, positionals } = parseArgs({
 if (values.person) process.env.OJS_PERSON = values.person;
 if (values.search) process.env.OJS_SEARCH = values.search;
 
-const PERSON_COMMANDS = new Set(["flow", "profile", "search", "prefs", "contacts"]);
+const PERSON_COMMANDS = new Set(["flow", "profile", "search", "prefs", "contacts", "apply"]);
 
 function out(human: string, data: unknown): void {
   if (!values.json) return void console.log(human);
@@ -316,6 +328,8 @@ async function main(): Promise<void> {
       return payCommand(rest, values, out);
     case "contacts":
       return contactsCommand(rest, values, out);
+    case "apply":
+      return applyCommand(rest, values, out);
     case "companies":
     case "company":
       return companiesCommand(cmd, rest, values, out);
