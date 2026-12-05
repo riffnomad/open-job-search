@@ -1,6 +1,19 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  askedBefore,
+  BEHAVIOURAL_MARKS,
+  checkSession,
+  forgetSession,
+  parseSessionYaml,
+  PRACTICE_RULES,
+  readSessions,
+  saveSession,
+  SESSION_YAML_EXAMPLE,
+  sessionText,
+  STYLES,
+  TECHNICAL_MARKS,
+  workOn,
   BRIEF_YAML_EXAMPLE,
   checkBrief,
   checkStory,
@@ -68,6 +81,11 @@ export const INTERVIEW_HELP = `Interviews (preparation only: nothing here is for
                                   requirements, coverage, earlier debriefs, and how to write it
   interview prep <id> [<stage>] --yaml|--file   Save the brief, after checking it: ad quotes, where each
                                   question came from, story ids. Kept as prep-<stage>.md beside the application
+  interview practice <id> [<stage>]   A practice interview for the next stage (or the one named): what to ask,
+                                  what was asked before, what to work on, and how to run it and give feedback
+  interview practice <id> [<stage>] --yaml|--file   Save the session after checking it: the fixed marks, every
+                                  quote in their own words, at most 2 fixes per answer, no scores
+  interview practice <id> sessions | forget <session> --yes   Their sessions for this job; delete one
   interview debrief <id> <stage> --yaml|--file   After a stage: what was asked, stories told, claims made,
                                   promises, what they cared about, how it went (--on <date>, default today)
 `;
@@ -103,10 +121,13 @@ export async function interviewCommand(args: string[], f: Flags, out: Out): Prom
       return prepCommand(rest, f, out);
     case "debrief":
       return debriefCommand(rest, f, out);
+    case "practice":
+    case "practise":
+      return practiceCommand(rest, f, out);
     case undefined:
       return out(INTERVIEW_HELP, { help: INTERVIEW_HELP });
     default:
-      throw new SourceError(`unknown "interview ${sub}". It takes stories, coverage, prep or debrief`);
+      throw new SourceError(`unknown "interview ${sub}". It takes stories, coverage, prep, practice or debrief`);
   }
 }
 
@@ -284,4 +305,73 @@ async function debriefCommand(args: string[], f: Flags, out: Out): Promise<void>
   if (d?.promised?.length) human.push(`They promised: ${d.promised.join("; ")}. Worth a reminder to themselves.`);
   human.push(`The next stage's brief will use it (ojs interview prep ${id}), and so will a thank-you (ojs apply draft ${id} --kind thanks).`);
   out(human.join("\n"), { roleId: id, recorded: r.event, hints: r.hints, debriefs: r.tracked.debriefs, file: join(app.dir, "track.json") });
+}
+
+// ---------------------------------------------------------------------------
+// Practice
+
+async function practiceCommand(args: string[], f: Flags, out: Out): Promise<void> {
+  const id = idOf(args[0], "practice <id> [<stage>] [--yaml|--file] | sessions | forget <session> --yes");
+  const app = appFor(id, who());
+  const sessions = await readSessions(app.dir);
+  if (args[1] === "sessions") {
+    const human = sessions.length ? sessions.flatMap((x) => [...sessionText(x), ""]) : [`No practice sessions for ${app.company} yet: ojs interview practice ${id}.`];
+    return out(human.join("\n").trim(), { roleId: id, sessions });
+  }
+  if (args[1] === "forget") {
+    const sid = args[2];
+    if (!sid || !sessions.some((x) => x.id === sid)) throw new SourceError(`which session? ${sessions.map((x) => x.id).join(", ") || "there are none"}`);
+    if (!f.yes) return out(`This would delete practice session ${sid}, with their answers. Run again with --yes once they agree.`, { roleId: id, session: sid, done: false });
+    await forgetSession(app.dir, sid);
+    return out(`Deleted practice session ${sid}.`, { roleId: id, session: sid, done: true });
+  }
+  const t = await tracked(app.dir);
+  const ref = args.slice(1).join(" ").trim();
+  const stage = ref ? findStage(t, ref) : t.next;
+  const p = await profileOrFail();
+  const stories = await readStories(p.dir);
+  const { pack, factsRead } = jobPack(p, app);
+  const asked = askedBefore(sessions, t);
+  const text = await input(f, "");
+
+  if (text !== undefined) {
+    const session = parseSessionYaml(text);
+    const checked = checkSession(session, { stories, pack, asked: asked.practice });
+    const human = [`${app.company}, ${app.title}: practice${stage ? ` for ${stage.name}` : ""}, ${checked.blocked ? "not saved" : "saved"}.`];
+    for (const x of checked.findings) human.push(`  ${x.level === "block" ? "BLOCK" : "warn "} ${x.where}: ${x.message}`);
+    if (checked.blocked) return out([...human, "", "Fix what's blocked and save it again. Quotes are their words exactly as they said them."].join("\n"), { roleId: id, saved: false, findings: checked.findings });
+    const saved = await saveSession(app.dir, session, stage ? { stage: stage.id } : {});
+    human.push(`Kept as ${saved.file}.`, "", ...sessionText(saved));
+    return out(human.join("\n"), { roleId: id, saved: true, session: saved.id, findings: checked.findings, file: saved.file });
+  }
+
+  const cov = storyCoverage(stories, pack);
+  const weak = cov.filter((c) => c.level === "none");
+  const work = workOn(sessions);
+  const human = [
+    `${app.company}, ${app.title}: a practice interview${stage ? ` for ${stage.name}${stage.type ? ` [${stage.type}]` : ""}${stage.with ? ` with ${stage.with}` : ""}` : ""}`,
+    "",
+    "## What the job asks for",
+    ...(factsRead ? cov.map((c) => `- ${c.requirement.id} (${c.requirement.importance}) ${c.requirement.text}: ${c.level}${c.stories.length ? ` (${c.stories.join(", ")})` : ""}`) : [`The job's facts haven't been read: ojs jobs facts ${id} first gives the requirements.`]),
+    ...(weak.length ? ["", `A weak spot to include: ${weak[0]!.requirement.text}`] : []),
+    "",
+    "## Their stories",
+    ...(stories.length ? stories.flatMap((x) => storyLines(x, x.told.length)) : ["None yet: answers can still be practised; build stories after (ojs interview stories pack)."]),
+  ];
+  if (asked.practice.length || asked.real.length) human.push("", "## Asked before (vary from these)", ...asked.practice.map((q) => `- in practice: ${q}`), ...asked.real.map((q) => `- in the real interview: ${q}`));
+  if (work.next.length || work.weakest.length) human.push("", "## To work on, from earlier sessions", ...work.next.map((x) => `- ${x}`), ...work.weakest.map((w) => `- ${w.mark}: not fully there in ${w.missing} answer${w.missing === 1 ? "" : "s"}`));
+  human.push(
+    "",
+    `## Marks: behavioural (${Object.entries(BEHAVIOURAL_MARKS).map(([k, v]) => `${k}: ${v}`).join("; ")})`,
+    `## Marks: technical or case (${Object.entries(TECHNICAL_MARKS).map(([k, v]) => `${k}: ${v}`).join("; ")})`,
+    `Styles: ${STYLES.join(", ")} (neutral unless they choose).`,
+    "",
+    PRACTICE_RULES,
+    "",
+    "Save the session as YAML, like this:",
+    SESSION_YAML_EXAMPLE,
+    "",
+    `Save with: ojs interview practice ${id}${stage ? ` ${stage.id}` : ""} --file <path>`,
+  );
+  out(human.join("\n"), { roleId: id, ...(stage ? { stage } : {}), coverage: cov, factsRead, stories: stories.map((x) => ({ id: x.id, title: x.title, shows: x.shows })), askedBefore: asked, workOn: work, marks: { behavioural: BEHAVIOURAL_MARKS, technical: TECHNICAL_MARKS }, styles: STYLES, rules: PRACTICE_RULES, yamlExample: SESSION_YAML_EXAMPLE, sessions: sessions.map((x) => x.id) });
 }
