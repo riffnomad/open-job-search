@@ -31,6 +31,7 @@ import { loadContacts } from "./network/contacts.ts";
 import { wayInForJob, wayInJobs, workspaceMatcher } from "./network/jobs.ts";
 import { applications } from "./apply/store.ts";
 import { dueNow, searchApplications, type Due } from "./apply/due.ts";
+import { outcomeStats, outcomeSuggestions, pendingSuggestions } from "./apply/stats.ts";
 
 export const FLOW_FILE = "flow.json";
 
@@ -280,6 +281,16 @@ export async function flowStatus(opts: FlowOptions = {}): Promise<FlowStatus> {
       progress.push(sent.length ? `${plural(sent.length, "application")} sent: ${[["in-process", "in process"], ["offer", "with an offer"], ["sent", "waiting to hear"], ["ended", "ended"]].filter(([k]) => by(k!)).map(([k, w]) => `${by(k!)} ${w}`).join(", ")}` : "Nothing sent yet");
       if (due.length) progress.push(`${plural(due.length, "thing")} due: \`ojs track due\``);
       for (const d of due.slice(0, 5)) suggestions.push(`${d.company}: ${d.what}`);
+      const path = opts.store ?? storePath();
+      if (sent.length && existsSync(path)) {
+        const store = openStore(path);
+        try {
+          const asks = pendingSuggestions(store, basename(person), basename(opts.search), outcomeSuggestions(outcomeStats(apps, opts.now)));
+          for (const a of asks) suggestions.push(`From how the applications went: ${a.says}. ${a.question} (\`ojs track stats\`; nothing changes unless they say so)`);
+        } finally {
+          store.close();
+        }
+      }
       if (sent.length) suggestions.push("Ask what's happened since last time: a reply, an interview booked, how one went. Record exactly what they say (`ojs track <id> …`), and ask for the day when it's vague");
       if (!sent.length) blockers.push("Nothing sent yet: this step starts once an application has gone (`ojs apply sent`, or `ojs track add` for one made elsewhere).");
       else if (open.length) blockers.push(`${plural(open.length, "application")} still open: this step is done when each has ended, on their word.`);

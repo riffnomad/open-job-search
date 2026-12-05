@@ -152,6 +152,17 @@ const MIGRATIONS: string[] = [
      PRIMARY KEY (a, b),
      CHECK (a < b)
    );`,
+  // 7: outcomes. The person's answer to a suggestion drawn from how their applications went, and how many
+  // applications it was based on then, so it's asked again only once there are more.
+  `CREATE TABLE outcome_nudges (
+     person TEXT NOT NULL,
+     search TEXT NOT NULL,
+     id TEXT NOT NULL,
+     answer TEXT NOT NULL CHECK (answer IN ('changed', 'kept')),
+     based INTEGER NOT NULL,
+     at TEXT NOT NULL,
+     PRIMARY KEY (person, search, id)
+   );`,
 ];
 
 export const STORE_VERSION = MIGRATIONS.length;

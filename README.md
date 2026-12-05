@@ -43,7 +43,7 @@ It works step by step, and you decide when each step is done:
 5. **Finding and scoring jobs.** For each search: the job boards that fit, each promising ad read and judged against you (a band with the reasons, never a percentage), and the ones worth applying to saved.
 6. **A way in.** For the jobs worth applying to: who you know there and how well, whether you've worked there before, links to find recruiters and people doing the job, and a short note to each, drafted for you to send yourself.
 7. **Applications.** For each job you'll apply to: a CV fitted to it and a cover letter when one helps, every line checked against your profile. You review everything and send it yourself.
-8. **Keeping track.** Where each application stands, with each company's own interview stages, and a nudge when a check-in or a thank-you is due, drafted for you to send.
+8. **Keeping track.** Where each application stands, with each company's own interview stages, and a nudge when a check-in or a thank-you is due, drafted for you to send. Over time, how your applications went, in plain counts, and questions worth asking about it.
 
 Then come interviews and offers. The more you tell it in the first steps, the better the roles it finds. `bun run ojs flow` shows where you are. The workflows are plain-text skills in [`.agents/skills/`](.agents/skills/).
 
@@ -103,7 +103,7 @@ bun run ojs providers add anthropic --type anthropic --model claude-opus-5-5 --a
 4. **Evaluation**: what a role pays by place, and by level at a company, from levels.fyi (`ojs pay`, built); each job's facts read from the ad, how it fits each search as a band with the reasons (never a percentage), ruled-out and can't-apply jobs shown apart, save and dismiss ✅
 5. **Warm paths**: who you know at each job worth applying to (LinkedIn's own search of your connections there, opened by you; only the people you choose are kept), roles you've had at the company, people-search links for recruiters and people doing the job (never fetched), and short notes shaped by how well you know someone, for you to send ✅
 6. **Applications**: a CV fitted to each job, a cover letter when one helps, and form answers, every line citing the profile entries it comes from, checked by code and then claim by claim so nothing is invented; an accessible PDF (Typst, PDF/UA-1) that any hiring system can read, in a clean one-column design (sans or serif, navy or black), Word and plain text; identity details left off unless you choose them; you review and send ✅
-7. **Tracking and follow-ups**: where each application stands, with each company's own interview stages, given all at once when you know them or one at a time; what's due, in working days, and notes to send (built); outcomes and what they suggest
+7. **Tracking and follow-ups**: where each application stands, with each company's own interview stages, given all at once when you know them, one at a time, or read from the job ad with its words checked; what's due, in working days, and notes to send; how your applications went, in counts, and questions worth asking ✅
 8. **Interviews and offers**: prep, story bank, mock interviews, negotiation
 
 ## Contributing

@@ -18,6 +18,7 @@
 import { readFile, rename, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { findQuote } from "../jobs/quotes.ts";
 import { SourceError } from "../jobs/source.ts";
 import { NOTE_KINDS, type NoteKind } from "./draft.ts";
 import { readSent, type Sent } from "./store.ts";
@@ -63,7 +64,8 @@ interface Base {
 export type TrackEvent = Base &
   (
     | { kind: "reply"; from?: string; note?: string }
-    | { kind: "plan"; source: "told"; stages: { id: string; name: string; type?: StageType }[] }
+    /** The whole plan: told by the person (or the company), or read from the job ad, each stage with the ad's words, checked. */
+    | { kind: "plan"; source: "told" | "ad"; stages: { id: string; name: string; type?: StageType; quote?: string }[] }
     | ({ kind: "stage-add"; id: string; name: string; type?: StageType; after?: string | null } & StageDetails)
     | ({ kind: "stage"; id: string; status: StageStatus; on?: string; heardBy?: string } & StageDetails)
     | ({ kind: "stage-edit"; id: string; name?: string; type?: StageType } & StageDetails)
@@ -93,6 +95,8 @@ export interface Stage extends StageDetails {
   doneAt?: string;
   /** Part of a plan the person gave, rather than added as it came. */
   planned: boolean;
+  /** From the job ad: the ad's words for it. */
+  quote?: string;
   /** Added after a plan was given: "they added a round". */
   addedLater: boolean;
   /** Name, status and order changes, oldest first. */
@@ -110,6 +114,8 @@ export interface Tracked {
   stages: Stage[];
   /** The person gave the whole plan at some point. */
   planGiven: boolean;
+  /** Where the plan came from, when one was given: the ad, or someone told them (the latest wins). */
+  planFrom?: "told" | "ad";
   offer?: { at: string; deadline?: string; note?: string };
   ended?: { at: string; outcome: Outcome; reason?: string };
   notes: { at: string; text: string }[];
@@ -155,7 +161,7 @@ export function parseDay(s: string, o: { time?: boolean; what: string; now?: Dat
  * A whole interview plan, as YAML or JSON: a list of names in order, or of
  * `{name, type}`. ["Call with the recruiter", {name: "Panel", type: interview}]
  */
-export function parsePlan(input: string): { name: string; type?: StageType }[] {
+export function parsePlan(input: string): { name: string; type?: StageType; quote?: string }[] {
   let raw: unknown;
   try {
     raw = parseYaml(input);
@@ -166,12 +172,34 @@ export function parsePlan(input: string): { name: string; type?: StageType }[] {
   return raw.map((x, i) => {
     if (typeof x === "string" && x.trim()) return { name: x.trim() };
     if (x && typeof x === "object" && typeof (x as { name?: unknown }).name === "string" && (x as { name: string }).name.trim()) {
-      const { name, type } = x as { name: string; type?: string };
-      return { name: name.trim(), ...(checkType(type ?? undefined) ? { type: type as StageType } : {}) };
+      const { name, type, quote } = x as { name: string; type?: string; quote?: unknown };
+      return { name: name.trim(), ...(checkType(type ?? undefined) ? { type: type as StageType } : {}), ...(typeof quote === "string" && quote.trim() ? { quote: quote.trim() } : {}) };
     }
     throw new SourceError(`stage ${i + 1} of the plan needs a name: ${PLAN_YAML_EXAMPLE}`);
   });
 }
+
+/**
+ * A plan read from the job ad: every stage needs the ad's own words, and code
+ * checks each quote is there (as `jobs facts` does). A stage whose quote
+ * isn't in the ad is dropped, never guessed.
+ */
+export function checkAdPlan(stages: { name: string; type?: StageType; quote?: string }[], adText: string): { kept: { name: string; type?: StageType; quote: string }[]; dropped: { name: string; why: string }[] } {
+  const kept: { name: string; type?: StageType; quote: string }[] = [];
+  const dropped: { name: string; why: string }[] = [];
+  for (const s of stages) {
+    if (!s.quote) {
+      dropped.push({ name: s.name, why: "no quote from the ad" });
+      continue;
+    }
+    const m = findQuote(adText, s.quote);
+    if (m.ok) kept.push({ ...s, quote: s.quote });
+    else dropped.push({ name: s.name, why: `the quote is ${m.why}` });
+  }
+  return { kept, dropped };
+}
+
+export const AD_PLAN_YAML_EXAMPLE = `'[{name: "Call with the recruiter", type: screen, quote: "a 30-minute call with our recruiter"}, {name: "Take-home task", type: assessment, quote: "a short take-home exercise"}]'`;
 
 export const PLAN_YAML_EXAMPLE = `'[{name: "Call with the recruiter", type: screen}, {name: "Technical interview with the team", type: interview}, {name: "Final with the CTO", type: final}]'`;
 
@@ -213,6 +241,7 @@ export function trackState(events: TrackEvent[], sent: Sent[]): Tracked {
   const notesSent: Tracked["notesSent"] = [];
   const contacts: string[] = [];
   let planGiven = false;
+  let planFrom: Tracked["planFrom"];
   let offer: Tracked["offer"];
   let ended: Tracked["ended"];
   const find = (id: string) => stages.find((s) => s.id === id);
@@ -235,9 +264,10 @@ export function trackState(events: TrackEvent[], sent: Sent[]): Tracked {
         break;
       case "plan":
         planGiven = true;
+        planFrom = e.source;
         for (const p of e.stages) {
           if (find(p.id)) continue;
-          place({ id: p.id, name: p.name, ...(p.type ? { type: p.type } : {}), status: "planned", planned: true, addedLater: false, history: [{ at: e.at, change: "planned" }] }, undefined);
+          place({ id: p.id, name: p.name, ...(p.type ? { type: p.type } : {}), ...(p.quote ? { quote: p.quote } : {}), status: "planned", planned: true, addedLater: false, history: [{ at: e.at, change: e.source === "ad" ? "planned, from the ad" : "planned" }] }, undefined);
         }
         break;
       case "stage-add": {
@@ -297,7 +327,9 @@ export function trackState(events: TrackEvent[], sent: Sent[]): Tracked {
   }
 
   // A plan or a reply means the company is talking to them, sent through ojs or not.
-  const state: AppState = ended ? "ended" : offer ? "offer" : replies.length || stages.length ? "in-process" : sent.length ? "sent" : "drafting";
+  // A plan read from the ad isn't news from the company: only stages they were told of, or that happened, are.
+  const started = replies.length > 0 || stages.some((s) => !s.quote || s.on || s.doneAt || s.status !== "planned");
+  const state: AppState = ended ? "ended" : offer ? "offer" : started ? "in-process" : sent.length ? "sent" : "drafting";
   const next = stages.find((s) => s.status === "booked") ?? stages.find((s) => s.status === "planned");
   const days = [...sent.map((s) => s.at.slice(0, 10)), ...events.map((e) => e.at.slice(0, 10))].sort();
   return {
@@ -306,6 +338,7 @@ export function trackState(events: TrackEvent[], sent: Sent[]): Tracked {
     replies,
     stages,
     planGiven,
+    ...(planFrom ? { planFrom } : {}),
     ...(offer ? { offer } : {}),
     ...(ended ? { ended } : {}),
     notes,
@@ -379,7 +412,8 @@ export async function recordEvent(dir: string, e: NewEvent, o: { now?: Date } = 
       const fresh = event.stages.filter((s) => !before.stages.some((x) => sameName(x.name, s.name)));
       const kept = event.stages.length - fresh.length;
       const ids = nextIds(events, fresh.length);
-      event.stages = fresh.map((s, i) => ({ id: ids[i]!, name: s.name.trim(), ...(checkType(s.type) ? { type: s.type } : {}) }));
+      if (event.source === "ad" && event.stages.some((s) => !s.quote?.trim())) throw new SourceError("a plan from the ad needs the ad's words for each stage (checkAdPlan)");
+      event.stages = fresh.map((s, i) => ({ id: ids[i]!, name: s.name.trim(), ...(checkType(s.type) ? { type: s.type } : {}), ...(s.quote?.trim() ? { quote: s.quote.trim() } : {}) }));
       if (kept) hints.push(`${kept} of those stages ${kept === 1 ? "was" : "were"} already there and kept as they are`);
       if (!event.stages.length) throw new SourceError("every stage in that plan is already there: nothing to add");
       break;
@@ -391,7 +425,7 @@ export async function recordEvent(dir: string, e: NewEvent, o: { now?: Date } = 
       event.id = nextIds(events, 1)[0]!;
       checkType(event.type);
       if (event.after) event.after = findStage(before, event.after).id;
-      if (before.planGiven) hints.push("added to the plan they were given: the company added a round");
+      if (before.planGiven) hints.push(before.planFrom === "ad" ? "added to the plan the ad gave" : "added to the plan they were given: the company added a round");
       break;
     }
     case "stage": {
@@ -495,7 +529,7 @@ export function describeEvent(e: TrackEvent, t?: Tracked): string {
     case "reply":
       return `a reply${e.from ? ` from ${e.from}` : ""}${e.note ? `: ${e.note}` : ""}`;
     case "plan":
-      return `the plan: ${e.stages.map((s) => s.name).join(", then ")}`;
+      return `the plan${e.source === "ad" ? " from the ad" : ""}: ${e.stages.map((s) => s.name).join(", then ")}`;
     case "stage-add":
       return `a stage added: ${e.name}`;
     case "stage":
@@ -538,7 +572,7 @@ export function trackText(t: Tracked): string[] {
   if (last && t.state !== "sent") lines.push(`Sent ${last.at.slice(0, 10)} (${last.how}).`);
   for (const r of t.replies) lines.push(`Reply ${r.at}${r.from ? ` from ${r.from}` : ""}${r.note ? `: ${r.note}` : ""}`);
   if (t.stages.length) {
-    lines.push(t.planGiven ? "Stages (the plan they were given, and any added since):" : "Stages:");
+    lines.push(t.planFrom === "ad" ? "Stages (as the job ad describes them, and any added since):" : t.planGiven ? "Stages (the plan they were given, and any added since):" : "Stages:");
     t.stages.forEach((s, i) => {
       const bits = [s.status + (s.on ? ` ${showDay(s.on)}` : ""), s.with ? `with ${s.with}` : "", s.format ?? "", s.heardBy ? `answer by ${s.heardBy}` : "", s.addedLater ? "added later" : ""].filter(Boolean);
       lines.push(`  ${i + 1}. ${s.name}${s.type ? ` [${s.type}]` : ""}: ${bits.join(", ")}${s.note ? `. ${s.note}` : ""}`);
