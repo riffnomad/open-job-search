@@ -1,4 +1,11 @@
 import {
+  AD_PLAN_YAML_EXAMPLE,
+  answerOutcomeNudge,
+  checkAdPlan,
+  outcomeStats,
+  outcomeSuggestions,
+  pendingSuggestions,
+  statsText,
   activePerson,
   activeSearch,
   applicationDir,
@@ -38,6 +45,10 @@ import {
   type StageStatus,
   type StageType,
   storePath,
+  ASK_AGAIN_AFTER,
+  fullestAd,
+  hasFullText,
+  isOwnBoard,
   today,
   tracked,
   type Tracked,
@@ -69,6 +80,9 @@ interface Flags {
   json?: boolean;
   to?: string;
   stage?: string;
+  source?: string;
+  changed?: boolean;
+  kept?: boolean;
 }
 
 export const TRACK_HELP = `Tracking (where each application stands after it's sent; recorded only from what the person says):
@@ -78,6 +92,8 @@ export const TRACK_HELP = `Tracking (where each application stands after it's se
   track <id> reply [--from …] [--note …]                  The company replied
   track <id> stages --yaml '[…]'  The whole interview plan, when they know it: stage names in order, in their
                                   words, each with an optional type (${STAGE_TYPES.join(", ")})
+  track <id> stages --source ad [--yaml '[…]']   The plan as the job ad describes it: without --yaml, shows the
+                                  ad and what to give; each stage needs the ad's words (quote), checked by code
   track <id> stage add "<name>" [--type …] [--after <stage> | --first]   One stage, as it comes
   track <id> stage <stage> booked --on <YYYY-MM-DD[THH:MM]> [--with …] [--format …]
   track <id> stage <stage> done|passed|not-passed|skipped|cancelled [--heard-by <date>] [--note …]
@@ -93,6 +109,9 @@ export const TRACK_HELP = `Tracking (where each application stands after it's se
                                   latest ready version of it is noted)
   track add --company … --title … [--link …] [--sent <date> --how "…"]   An application made outside ojs
   track undo <id> [--yes]         Take back the last thing recorded (shows it first)
+  track stats                     How this search's applications went: replies, stages, offers, by band, where the
+                                  job was found, way in and letter. Counts below 20, and questions worth asking
+  track nudge <suggestion> --changed | --kept   Their answer to one of those questions (asked again after 3 more)
   Every record takes --on <date> for the day it happened (default today). A vague day ("last week"): ask which.
   Reminders are counted in working days; change them with prefs set --usual --yaml "reminders: {checkin: 10}"
   (checkin, secondCheckin, askNoReply in days, afterHeardBy, afterStage, thanks, dayBefore, offerDeadline; 0 or false: off).
@@ -143,11 +162,17 @@ export async function trackCommand(args: string[], f: Flags, out: Out): Promise<
   if (first === "due") return listCommand(out, true);
   if (first === "add") return addCommand(f, out);
   if (first === "undo") return undoCommand(rest, f, out);
+  if (first === "stats") return statsCommand(out);
+  if (first === "nudge") return nudgeCommand(rest, f, out);
   const id = idOf(first, "<id> [reply|stages|stage|offer|end|reopen|note]");
   const w = who();
   const app = appFor(id, w);
   const [sub, ...more] = rest;
   if (sub === undefined) return showCommand(app, out);
+  if (sub === "stages" && f.source !== undefined && f.source !== "told") {
+    if (f.source !== "ad") throw new SourceError("--source takes told (the default) or ad");
+    return adPlanCommand(app, f, out);
+  }
   const event = eventFor(sub, more, f);
   if (event.kind === "note-sent") {
     const v = await latest(app.dir, event.note);
@@ -307,6 +332,80 @@ async function listCommand(out: Out, dueOnly: boolean): Promise<void> {
       ]
     : ["No applications in this search yet. They start with ojs apply pack <id>, or ojs track add for one made elsewhere."];
   out(human.join("\n"), { search: w, counts, applications: rows, due, reminders: settings });
+}
+
+/** The ads' words for a job, from what's saved: nothing is fetched. */
+function adText(roleId: number): { text: string; full: boolean } {
+  const store = openStore(storePath());
+  try {
+    const r = roleWithAds(store, roleId);
+    const best = r ? fullestAd(r.ads, isOwnBoard) : undefined;
+    const text = (r?.ads ?? []).map((a) => a.job.description?.trim() ?? "").filter(Boolean).join("\n\n");
+    return { text, full: !!best && hasFullText(best.job) };
+  } finally {
+    store.close();
+  }
+}
+
+/** The interview plan as the ad describes it: every stage quoted from the ad and checked. */
+async function adPlanCommand(app: App, f: Flags, out: Out): Promise<void> {
+  const ad = adText(app.roleId);
+  if (!ad.text) throw new SourceError(`no ad text saved for this job: ojs jobs show ${app.roleId} reads it, or record the plan as they're told it (track ${app.roleId} stages --yaml …)`);
+  if (!f.yaml) {
+    const question = `Does this ad say what the interview process is? If it does, list its stages in order, each with the ad's exact words for it (quote), and record them with ojs track ${app.roleId} stages --source ad --yaml ${AD_PLAN_YAML_EXAMPLE}. If it doesn't, give nothing: never guess a process. Show the person the stages first.`;
+    const human = [`${app.company}, ${app.title}: the plan from the ad.`, question, ad.full ? "" : `Only part of the ad is saved: ojs jobs show ${app.roleId} reads it in full.`, "", ad.text].filter((l, i) => l || i > 2);
+    return out(human.join("\n"), { roleId: app.roleId, question, yamlExample: AD_PLAN_YAML_EXAMPLE, full: ad.full, ad: ad.text });
+  }
+  const { kept, dropped } = checkAdPlan(parsePlan(f.yaml), ad.text);
+  if (!kept.length) throw new SourceError(`none of those stages had a quote found in the ad (${dropped.map((d) => `${d.name}: ${d.why}`).join("; ")}). Quote the ad's exact words, or record the plan as they're told it`);
+  const r = await recordEvent(app.dir, { kind: "plan", ...(f.on ? { at: f.on } : {}), source: "ad", stages: kept.map((s) => ({ id: "", ...s })) });
+  const w = who();
+  const coming = dueFor(r.tracked, { reminders: await reminders(w.person) });
+  const human = [
+    `${app.company}, ${app.title}: ${describeEvent(r.event, r.tracked)}.`,
+    ...dropped.map((d) => `Left out "${d.name}": ${d.why}.`),
+    ...r.hints.map((h) => `Note: ${h}`),
+    "",
+    ...trackText(r.tracked),
+    ...comingText(coming, app.roleId),
+  ];
+  out(human.join("\n"), { roleId: app.roleId, recorded: r.event, dropped, hints: r.hints, ...view(r.tracked), coming });
+}
+
+/** How this search's applications went, and the questions it raises. */
+async function statsCommand(out: Out): Promise<void> {
+  const w = who();
+  const { applications: apps } = await searchApplications(personDir(undefined, w.person), searchDir(undefined, w.person));
+  const stats = outcomeStats(apps);
+  const suggestions = await withStore((store) => pendingSuggestions(store, w.person, w.search, outcomeSuggestions(stats)));
+  const human = [`${w.person}, ${w.search}: how the applications went`, ...statsText(stats)];
+  if (suggestions.length) {
+    human.push("", "Worth asking (one at a time; nothing changes unless they say so):");
+    for (const s of suggestions) human.push(`  ${s.says}. ${s.question}`, `    On a yes: ${s.change}. Then ojs track nudge ${s.id} --changed; or --kept to leave it.`);
+  }
+  out(human.join("\n"), { search: w, stats, suggestions });
+}
+
+/** Their answer to a question drawn from the counts. */
+async function nudgeCommand(args: string[], f: Flags, out: Out): Promise<void> {
+  const id = args[0];
+  if (!id || f.changed === f.kept) throw new SourceError("usage: ojs track nudge <suggestion> --changed | --kept (ojs track stats lists them)");
+  const w = who();
+  const { applications: apps } = await searchApplications(personDir(undefined, w.person), searchDir(undefined, w.person));
+  const s = outcomeSuggestions(outcomeStats(apps)).find((x) => x.id === id);
+  if (!s) throw new SourceError(`"${id}" isn't a suggestion the counts make now: ojs track stats lists them`);
+  const answer = f.changed ? "changed" : "kept";
+  await withStore((store) => answerOutcomeNudge(store, { ...w, id, answer, based: s.based }));
+  out(`Noted: ${answer === "changed" ? "they'll change how they apply" : "they'll keep going as they are"}. Asked again only after ${ASK_AGAIN_AFTER} more applications.`, { search: w, id, answer, based: s.based });
+}
+
+async function withStore<T>(fn: (store: ReturnType<typeof openStore>) => T): Promise<T> {
+  const store = openStore(storePath());
+  try {
+    return fn(store);
+  } finally {
+    store.close();
+  }
 }
 
 const slug = (s: string) =>

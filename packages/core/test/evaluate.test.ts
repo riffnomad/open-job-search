@@ -377,7 +377,7 @@ describe("adding it up", () => {
 
 describe("the store", () => {
   test("version 6 holds facts, fits, each search's state for a role, dismiss nudges, and settled company names", () => {
-    expect(STORE_VERSION).toBe(6);
+    expect(STORE_VERSION).toBe(7);
     const store = openStore(":memory:");
     const tables = (store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name);
     expect(tables).toEqual(expect.arrayContaining(["role_facts", "search_fits", "quote_checks", "dismiss_nudges", "company_name_verdicts"]));

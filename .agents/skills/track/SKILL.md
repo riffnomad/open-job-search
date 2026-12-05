@@ -18,6 +18,7 @@ Ask **one question per message**, in plain words. This is step 8 of the [flow](.
 Record exactly what they say, nothing more, each with the day it happened (`--on`). When they're vague ("last week"), ask which day: code refuses to guess.
 - **A reply**: `track <id> reply [--from "…"] [--note "…"]`. Whoever wrote is someone to write to later. Others go in with `track <id> contact "<who>"`, in their words.
 - **The interview plan**: each company has its own stages. When they know the plan, record it all at once, in their words: `track <id> stages --yaml '[…]'`. When they don't, record each stage as it comes: `track <id> stage add "…"`. Both work, mixed, and the plan can change later: a round added, one skipped, renamed or moved.
+- **The plan from the ad**: when they don't know the plan yet, the ad may say it. `track <id> stages --source ad` shows the ad: if it describes the process, give each stage with the ad's exact words (`quote`); code checks every quote and leaves out a stage whose quote isn't there. If the ad says nothing about it, record nothing: never guess a process. Show them the stages before recording, and say it's what the ad says, which the company may change.
 - **A stage**: `booked --on <date[Thh:mm]>`, then `done [--heard-by <date>]` when it's happened (ask whether they were told when they'd hear), then `passed` or `not-passed` when they know.
 - **An offer**: `track <id> offer [--deadline <date>]`. Celebrate it. Step 9 (offers) will help weigh it; until then, compare it with what they wanted (`prefs`) when they ask.
 - **The end**: `track <id> end <outcome>`, only when they say it's over. Silence is never a rejection, a closed ad isn't a no, and a stage not passed doesn't end it unless they say so. Ask before `no-reply`, never assume it.
@@ -32,9 +33,16 @@ Code works out what's due in working days, from what's recorded. The defaults co
 - **Drafting**: `apply draft <id> --kind checkin|thanks|reply|withdraw --file <path>`, then `apply render <id> --kind <note>` for plain text to paste. Short, to someone by name when there is one. A line about the process needs no source, but every name and date in it must be recorded, or given by them. A line about their experience cites its entries, as in a letter. A check-in gives a reason to write (the date they were promised, something new since, a question): never "just checking in". For a thank-you, ask them for one thing from the conversation to mention. A withdrawal is short and kind.
 - **Once they've sent it**: `track <id> sent-note --note <kind> [--to "…"]`. That stops the reminder; after a first check-in, a second comes later, then nothing.
 
+## How it's going
+
+When they ask "how's my search going?", or after a run of answers, `track stats --json` counts how this search's applications went: replies, stages, offers, by band, where the job was found, whether they had a way in, and whether a letter went.
+- **Say the counts as they are**: "3 of 7 got a reply". Below 20 there are no percentages, and never say one thing caused another. Applications sent in the last two weeks or so with no answer aren't counted; silence after that is unknown, not a no.
+- **Suggestions are questions**: `suggestions` has any worth asking ("none of 6 maybe jobs got a reply, and 3 of 5 strong ones did: keep applying to maybe jobs?"). Ask one at a time, gently. On their answer, `track nudge <id> --changed` or `--kept`; it's asked again only after 3 more applications. Nothing changes unless they say so, and a change to preferences still goes through `prefs set`.
+- With no replies at all after ten or more, be kind: silence is common, and it may be chance. Offer to look at the CV and the jobs chosen together, never to blame them.
+
 ## After a no
 
-Be kind and brief. Ask if they'd like to note why, in their words or the company's quoted (`--reason`); it never changes a fit by itself. Asking for feedback is their call. Don't draw lessons from one rejection; patterns come later, from counts across many.
+Be kind and brief. Ask if they'd like to note why, in their words or the company's quoted (`--reason`); it never changes a fit by itself. Asking for feedback is their call. Don't draw lessons from one rejection; patterns come later, from counts across many (`track stats`).
 
 ## Finishing
 

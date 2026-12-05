@@ -14,6 +14,8 @@ import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import type { NoteKind } from "./draft.ts";
 import { roleWithAds } from "../jobs/adtext.ts";
+import type { Band } from "../jobs/combine.ts";
+import { savedFit } from "../jobs/searchfit.ts";
 import { openStore, storePath } from "../jobs/store.ts";
 import { loadContacts } from "../network/contacts.ts";
 import { workspaceMatcher } from "../network/jobs.ts";
@@ -158,6 +160,12 @@ export interface Application {
   adClosed: boolean;
   /** Everything still to come; `isDue` picks what's due today. */
   due: Due[];
+  /** The band its saved fit gave, when it was judged: what they saw when they chose to apply. */
+  band?: Band;
+  /** Where the job was first found: a source id, or "self" for one added by hand. */
+  source?: string;
+  /** They had a saved contact at the company: a way in. */
+  warm: boolean;
 }
 
 /**
@@ -179,7 +187,20 @@ export async function searchApplications(person: string, search: string, o: { st
       const r = store ? roleWithAds(store, a.roleId) : undefined;
       const company = r?.company ?? a.folder;
       const known = matcher ? knownAt([company], contacts, matcher).filter((k) => k.match === "same").map((k) => `${k.name} (a contact${k.position ? `, ${k.position}` : ""})`) : [];
-      out.push({ roleId: a.roleId, company, title: r?.title ?? "", dir: a.dir, tracked: t, adClosed: !!r && r.ads.length > 0 && r.ads.every((x) => x.closedAt), due: dueFor(t, { reminders, known }) });
+      const band = store ? savedFit(store, basename(person), basename(search), r?.roleId ?? a.roleId)?.band : undefined;
+      const source = r?.ads.length ? [...r.ads].sort((x, y) => x.firstSeen.localeCompare(y.firstSeen))[0]!.job.source : undefined;
+      out.push({
+        roleId: a.roleId,
+        company,
+        title: r?.title ?? "",
+        dir: a.dir,
+        tracked: t,
+        adClosed: !!r && r.ads.length > 0 && r.ads.every((x) => x.closedAt),
+        due: dueFor(t, { reminders, known }),
+        ...(band ? { band } : {}),
+        ...(source ? { source } : {}),
+        warm: known.length > 0,
+      });
     }
     return { reminders, applications: out };
   } finally {
