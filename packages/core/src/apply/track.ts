@@ -78,7 +78,35 @@ export type TrackEvent = Base &
     | { kind: "note-sent"; note: NoteKind; stage?: string; to?: string; version?: number }
     /** Someone at the company they can write to, in their words: "Sam, the recruiter (sam@example.com)". */
     | { kind: "contact"; who: string }
+    /** After a stage, in their words: what was asked, which stories they told, what they claimed and promised. */
+    | ({ kind: "debrief"; stage: string } & Debrief)
   );
+
+/** What they remember of a stage, soon after: read by the next stage's prep and the thank-you. */
+export interface Debrief {
+  /** The questions they were asked, as they remember them. */
+  asked?: string[];
+  /** Story ids from the bank that they told. */
+  told?: string[];
+  /** What they said about themselves that later stages should match: "said I'd led the migration". */
+  claims?: string[];
+  /** What they said they'd send or do: "send the slides by Friday". */
+  promised?: string[];
+  /** Who it was with, only when they offer it. */
+  with?: string;
+  /** What the interviewers seemed to care about. */
+  cared?: string[];
+  /** How it went, in their words. */
+  went?: string;
+  note?: string;
+}
+
+export const DEBRIEF_YAML_EXAMPLE = `asked: ["Tell me about a time you missed a deadline", "Why this team?"]
+told: [route-planner]
+claims: ["said I'd run the depot rollout on my own"]
+promised: ["send the architecture diagram by Friday"]
+cared: [on-call, mentoring]
+went: "Good; the second interviewer pushed hard on testing"`;
 
 export type NewEvent = TrackEvent extends infer E ? (E extends TrackEvent ? Omit<E, "recorded" | "at"> & { at?: string } : never) : never;
 
@@ -123,6 +151,8 @@ export interface Tracked {
   notesSent: { at: string; note: NoteKind; stage?: string; to?: string; version?: number }[];
   /** People at the company they can write to, as they gave them. */
   contacts: string[];
+  /** Debriefs after stages, oldest first. */
+  debriefs: ({ at: string; stage: string } & Debrief)[];
   /** The next stage still to happen: booked first, then planned. */
   next?: Stage;
   /** The latest day anything happened. */
@@ -240,6 +270,7 @@ export function trackState(events: TrackEvent[], sent: Sent[]): Tracked {
   const notes: Tracked["notes"] = [];
   const notesSent: Tracked["notesSent"] = [];
   const contacts: string[] = [];
+  const debriefs: Tracked["debriefs"] = [];
   let planGiven = false;
   let planFrom: Tracked["planFrom"];
   let offer: Tracked["offer"];
@@ -323,6 +354,11 @@ export function trackState(events: TrackEvent[], sent: Sent[]): Tracked {
       case "contact":
         if (!contacts.some((c) => sameName(c, e.who))) contacts.push(e.who);
         break;
+      case "debrief": {
+        const { kind: _k, recorded: _r, ...d } = e;
+        debriefs.push(d);
+        break;
+      }
     }
   }
 
@@ -344,6 +380,7 @@ export function trackState(events: TrackEvent[], sent: Sent[]): Tracked {
     notes,
     notesSent,
     contacts,
+    debriefs,
     ...(next && !ended ? { next } : {}),
     ...(days.length ? { lastActivity: days.at(-1)! } : {}),
     events,
@@ -403,7 +440,7 @@ export async function recordEvent(dir: string, e: NewEvent, o: { now?: Date } = 
   const hints: string[] = [];
   const event = { ...e, at, recorded: now.toISOString() } as TrackEvent;
 
-  if (before.ended && event.kind !== "reopen" && event.kind !== "note" && event.kind !== "note-sent" && event.kind !== "contact")
+  if (before.ended && event.kind !== "reopen" && event.kind !== "note" && event.kind !== "note-sent" && event.kind !== "contact" && event.kind !== "debrief")
     throw new SourceError(`this application ended (${OUTCOME_TEXT[before.ended.outcome]}, ${before.ended.at}). If it's started again, reopen it first: ojs track <id> reopen`);
 
   switch (event.kind) {
@@ -495,9 +532,27 @@ export async function recordEvent(dir: string, e: NewEvent, o: { now?: Date } = 
       if (!event.who?.trim()) throw new SourceError("say who: a name and how to reach them, as they give it");
       if (before.contacts.some((c) => sameName(c, event.who))) throw new SourceError(`${event.who.trim()} is already there`);
       break;
+    case "debrief": {
+      const s = findStage(before, event.stage);
+      event.stage = s.id;
+      if (s.on && s.on.slice(0, 10) > event.at.slice(0, 10)) throw new SourceError(`${s.name} is booked for ${showDay(s.on)}: a debrief comes after it`);
+      const ev = event as unknown as Record<string, unknown>;
+      for (const k of ["asked", "told", "claims", "promised", "cared"] as const) {
+        const v = ev[k];
+        if (v === undefined) continue;
+        if (!Array.isArray(v) || v.some((x) => typeof x !== "string")) throw new SourceError(`${k} is a list of short lines`);
+        const kept = (v as string[]).map((x) => x.trim()).filter(Boolean);
+        if (kept.length) ev[k] = kept;
+        else delete ev[k];
+      }
+      if (!["asked", "told", "claims", "promised", "cared", "went", "note"].some((k) => ev[k] !== undefined && String(ev[k]).trim())) throw new SourceError("a debrief needs something: what was asked, stories told, claims, promises, or how it went");
+      if (before.debriefs.some((d) => d.stage === s.id)) hints.push(`there's already a debrief for ${s.name}: both are kept`);
+      if (s.status === "booked" || s.status === "planned") hints.push(`${s.name} is still ${s.status}: record how it went too (ojs track <id> stage ${s.id} done)`);
+      break;
+    }
   }
 
-  for (const k of ["note", "with", "format", "reason", "from", "to", "who", "text"] as const) {
+  for (const k of ["note", "with", "format", "reason", "from", "to", "who", "text", "went"] as const) {
     const ev = event as unknown as Record<string, unknown>;
     if (typeof ev[k] === "string") {
       const v = clean(ev[k] as string);
@@ -550,10 +605,19 @@ export function describeEvent(e: TrackEvent, t?: Tracked): string {
       return `${NOTE_TEXT[e.note]} sent${e.stage ? ` after ${name(e.stage)}` : ""}${e.to ? ` to ${e.to}` : ""}`;
     case "contact":
       return `someone to write to: ${e.who}`;
+    case "debrief":
+      return `a debrief after ${name(e.stage)}${debriefBits(e).length ? `: ${debriefBits(e).join(", ")}` : ""}`;
   }
 }
 
 export const NOTE_TEXT: Record<NoteKind, string> = { checkin: "a check-in", thanks: "a thank-you", reply: "an answer", withdraw: "a withdrawal" };
+
+const debriefBits = (d: Debrief) =>
+  [
+    d.asked?.length ? `${d.asked.length} question${d.asked.length === 1 ? "" : "s"}` : "",
+    d.told?.length ? `told ${d.told.join(", ")}` : "",
+    d.promised?.length ? `promised ${d.promised.join("; ")}` : "",
+  ].filter(Boolean);
 
 /** "2026-12-10T10:00" as "2026-12-10 10:00". */
 export const showDay = (d: string) => d.replace("T", " ");
@@ -579,6 +643,7 @@ export function trackText(t: Tracked): string[] {
     });
   }
   for (const n of t.notesSent) lines.push(`Sent ${n.at}: ${NOTE_TEXT[n.note]}${n.stage ? ` after ${t.stages.find((s) => s.id === n.stage)?.name ?? n.stage}` : ""}${n.to ? ` to ${n.to}` : ""}`);
+  for (const d of t.debriefs) lines.push(`Debrief ${d.at} after ${t.stages.find((s) => s.id === d.stage)?.name ?? d.stage}${debriefBits(d).length ? `: ${debriefBits(d).join(", ")}` : ""}${d.went ? `. ${d.went}` : ""}`);
   if (t.contacts.length) lines.push(`To write to: ${t.contacts.join("; ")}`);
   for (const n of t.notes) lines.push(`Note ${n.at}: ${n.text}`);
   if (t.next && t.state !== "ended") lines.push(`Next: ${t.next.name}${t.next.on ? ` on ${showDay(t.next.on)}` : ""}.`);

@@ -147,7 +147,9 @@ export function noteKnown(t: Tracked): string[] {
     return `${d} ${x.getUTCDate()} ${MONTHS[x.getUTCMonth()]} ${x.getUTCFullYear()}`;
   });
   const times = t.stages.map((s) => (s.on?.includes("T") ? s.on.slice(11) : undefined));
-  return uniq([...t.stages.flatMap((s) => [s.name, s.with, s.format]), ...t.contacts, ...t.replies.map((r) => r.from), ...t.sent.map((s) => s.how), ...spoken, ...times, ...WEEKDAYS, ...MONTHS]);
+  // What they told us after a stage: who it was with, what was asked and discussed, so a thank-you can name it.
+  const debriefs = t.debriefs.flatMap((d) => [d.with, ...(d.asked ?? []), ...(d.cared ?? []), ...(d.promised ?? []), d.note]);
+  return uniq([...t.stages.flatMap((s) => [s.name, s.with, s.format]), ...debriefs, ...t.contacts, ...t.replies.map((r) => r.from), ...t.sent.map((s) => s.how), ...spoken, ...times, ...WEEKDAYS, ...MONTHS]);
 }
 
 export interface Application {

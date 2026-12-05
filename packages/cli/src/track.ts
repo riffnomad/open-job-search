@@ -117,14 +117,14 @@ export const TRACK_HELP = `Tracking (where each application stands after it's se
   (checkin, secondCheckin, askNoReply in days, afterHeardBy, afterStage, thanks, dayBefore, offerDeadline; 0 or false: off).
 `;
 
-function who(): { person: string; search: string } {
+export function who(): { person: string; search: string } {
   const person = activePerson();
   const search = activeSearch(undefined, person);
   if (!search) throw new SourceError("which search? An application is for one search's job: `ojs search use <name>`, or --search");
   return { person, search };
 }
 
-interface App {
+export interface App {
   roleId: number;
   title: string;
   company: string;
@@ -133,7 +133,7 @@ interface App {
   adClosed: boolean;
 }
 
-function appFor(id: number, w: { person: string; search: string }): App {
+export function appFor(id: number, w: { person: string; search: string }): App {
   const store = openStore(storePath());
   try {
     const r = roleWithAds(store, id);
@@ -272,7 +272,8 @@ function dueLine(d: Due, roleId: number): string {
   const how =
     d.nobody ? `nobody to write to yet: a contact there could help (ojs jobs paths ${roleId}), or ojs track ${roleId} contact "<who>" if they have one`
     : d.note ? `draft it with ojs apply draft ${roleId} --kind ${d.note}${d.to.length ? `; to ${d.to.join(" or ")}` : ""}; once sent: ojs track ${roleId} sent-note --note ${d.note}${d.stage ? ` --stage ${d.stage.id}` : ""}`
-    : d.kind === "how-did-it-go" ? `ojs track ${roleId} stage ${d.stage!.id} done (or passed, not-passed, or booked --on for a new date)`
+    : d.kind === "how-did-it-go" ? `ojs track ${roleId} stage ${d.stage!.id} done (or passed, not-passed, or booked --on for a new date); then, while it's fresh, a debrief: ojs interview debrief ${roleId} ${d.stage!.id}`
+    : d.kind === "prepare" ? `a brief for it: ojs interview prep ${roleId} ${d.stage!.id}`
     : d.kind === "ask-no-reply" ? `only if they say so: ojs track ${roleId} end no-reply`
     : "";
   return `${d.what}${how ? `\n      ${how}` : ""}`;
@@ -335,7 +336,7 @@ async function listCommand(out: Out, dueOnly: boolean): Promise<void> {
 }
 
 /** The ads' words for a job, from what's saved: nothing is fetched. */
-function adText(roleId: number): { text: string; full: boolean } {
+export function adText(roleId: number): { text: string; full: boolean } {
   const store = openStore(storePath());
   try {
     const r = roleWithAds(store, roleId);
