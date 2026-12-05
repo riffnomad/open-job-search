@@ -167,6 +167,8 @@ export interface RoleView {
   newPriorities: string[];
   /** The ad the role is read from has its whole text. */
   fullText: boolean;
+  /** Added by hand for an application made outside ojs (`track add`), with no ad text to read. */
+  handAdded: boolean;
   /** The saved fit as it stands today, and what it makes, when there's a fit that isn't stale. */
   current?: { fit: SearchFit; evaluation: Evaluation };
   /** The band saved with a fit that's now stale: shown as a hint, never sorted on. */
@@ -232,6 +234,7 @@ export function roleViews(store: Store, o: ViewOptions): Map<number, RoleView> {
       fitWhy: fit.why,
       newPriorities: fit.newPriorities,
       fullText: !!ad && hasFullText(ad.job),
+      handAdded: !text && role.ads.every((a) => a.job.source === "self"),
       ...(current ? { current } : {}),
       ...(saved && !current ? { oldBand: saved.band } : {}),
     });
@@ -254,7 +257,7 @@ export interface TodoItem {
 
 /** The next step for a role, or nothing when its band is current. Dismissed and closed roles need nothing. */
 export function todoFor(v: RoleView): TodoItem | undefined {
-  if (v.state.state === "dismissed" || !v.open) return undefined;
+  if (v.state.state === "dismissed" || !v.open || v.handAdded) return undefined;
   const base = { roleId: v.roleId, title: v.title, company: v.company, firstSeen: v.firstSeen };
   if (v.facts === "none") return { ...base, need: "facts", why: "read the ad's facts", run: `ojs jobs facts ${v.roleId}` };
   if (v.facts === "stale") return { ...base, need: "facts", why: "read the facts again: the ad has changed", run: `ojs jobs facts ${v.roleId}` };

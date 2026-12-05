@@ -101,7 +101,7 @@ bun run ojs providers add anthropic --type anthropic --model claude-opus-5-5 --a
 4. **Evaluation**: what a role pays by place, and by level at a company, from levels.fyi (`ojs pay`, built); each job's facts read from the ad, how it fits each search as a band with the reasons (never a percentage), ruled-out and can't-apply jobs shown apart, save and dismiss ✅
 5. **Warm paths**: who you know at each job worth applying to (LinkedIn's own search of your connections there, opened by you; only the people you choose are kept), roles you've had at the company, people-search links for recruiters and people doing the job (never fetched), and short notes shaped by how well you know someone, for you to send ✅
 6. **Applications**: a CV fitted to each job, a cover letter when one helps, and form answers, every line citing the profile entries it comes from, checked by code and then claim by claim so nothing is invented; an accessible PDF (Typst, PDF/UA-1) that any hiring system can read, in a clean one-column design (sans or serif, navy or black), Word and plain text; identity details left off unless you choose them; you review and send ✅
-7. **Tracking and follow-ups**: pipeline, reminders, outcomes, learning from results
+7. **Tracking and follow-ups**: where each application stands, with each company's own interview stages, given all at once when you know them or one at a time (built); reminders and notes to send, outcomes and what they suggest
 8. **Interviews and offers**: prep, story bank, mock interviews, negotiation
 
 ## Contributing

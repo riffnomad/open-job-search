@@ -189,6 +189,15 @@ describe("how each job stands, and what's left to do", () => {
     expect(todoFor(v.get(ids[2]!)!)?.need).toBe("facts");
   });
 
+  test("a job added by hand for an application made elsewhere has no ad to read", () => {
+    const { store } = setup(1);
+    const own: Job = { id: "self:globex:platform-engineer", source: "self", board: "self", company: "Globex", title: "Platform Engineer", locations: [], url: "", pay: [] };
+    const roleId = saveJobs(store, [own], { seenAt: T, sighting: (j) => companySighting(j, T), search: who }).byJob.get(own.id)!.roleId;
+    const v = views(store).get(roleId)!;
+    expect(v.handAdded).toBe(true);
+    expect(todoFor(v)).toBeUndefined();
+  });
+
   test("a few per company keeps the list varied; the rest are counted", () => {
     const xs = ["Acme", "acme ", "Globex", "ACME", "Initech", "Acme"].map((company, i) => ({ company, i }));
     const { kept, more } = capPerCompany(xs);

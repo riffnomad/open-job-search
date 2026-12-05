@@ -724,7 +724,7 @@ function showTriage(r: Read, t: Triage, groups: Shown[], st: { person: string; s
     const view = g.roleId !== undefined ? t.views.get(g.roleId) : undefined;
     if (!view) return [];
     const e = view.current?.evaluation;
-    const label = e ? (e.status === "ruled-out" ? "ruled out" : e.status === "cant-apply" ? "can't apply" : BAND_LABEL[e.band]) : g.tag ? LABEL[g.tag] : "to judge";
+    const label = e ? (e.status === "ruled-out" ? "ruled out" : e.status === "cant-apply" ? "can't apply" : BAND_LABEL[e.band]) : view.handAdded ? "by hand" : g.tag ? LABEL[g.tag] : "to judge";
     return [{ ...g, view, new: view.state.state === "new", label, lines: itemLines(view) }];
   });
   const byEval = (a: Item, b: Item) => compareEvaluations({ evaluation: a.view.current!.evaluation, firstSeen: a.view.firstSeen }, { evaluation: b.view.current!.evaluation, firstSeen: b.view.firstSeen });
