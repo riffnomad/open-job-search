@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import type { Finding } from "./checks.ts";
 import type { ClaimResult } from "./claims.ts";
-import type { Draft, DraftKind } from "./draft.ts";
+import { DRAFT_KINDS, type Draft, type DraftKind } from "./draft.ts";
 import type { Choices } from "./entries.ts";
 
 export const APPLICATIONS_DIR = "applications";
@@ -58,7 +58,7 @@ export function isReady(v: Version): boolean {
   return !v.findings.some((f) => f.level === "block") && v.claims !== undefined && v.claims.every((c) => c.verdict === "supported");
 }
 
-const VERSION_FILE = /^(cv|letter|answers)\.v(\d+)\.yaml$/;
+const VERSION_FILE = new RegExp(`^(${DRAFT_KINDS.join("|")})\\.v(\\d+)\\.yaml$`);
 
 async function list(dir: string): Promise<string[]> {
   try {

@@ -7,7 +7,11 @@ import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { SourceError } from "../jobs/source.ts";
 
-export const DRAFT_KINDS = ["cv", "letter", "answers"] as const;
+/** Short notes sent after applying: a check-in, a thank-you, an answer to them, a withdrawal. */
+export const NOTE_KINDS = ["checkin", "thanks", "reply", "withdraw"] as const;
+export type NoteKind = (typeof NOTE_KINDS)[number];
+export const DRAFT_KINDS = ["cv", "letter", "answers", ...NOTE_KINDS] as const;
+export const isNoteKind = (k: string): k is NoteKind => (NOTE_KINDS as readonly string[]).includes(k);
 export type DraftKind = (typeof DRAFT_KINDS)[number];
 
 /** CV sections the writer may write. Contact details, education, certifications and languages come from the profile. */
@@ -17,8 +21,8 @@ export const FILLED_SECTIONS = ["Contact", "Education", "Certifications", "Langu
 export const LETTER_SECTIONS = ["Opening", "Body", "Closing"] as const;
 
 export const Line = z.object({
-  /** CV: one of CV_SECTIONS. Letter: Opening, Body or Closing. Answers: the form's question. */
-  section: z.string().min(1),
+  /** CV: one of CV_SECTIONS. Letter: Opening, Body or Closing. Answers: the form's question. A note: any, or left out. */
+  section: z.string().min(1).default("Body"),
   /** The role or past life it's under (the file's name, from the pack): needed in Experience and Earlier experience. */
   role: z.string().min(1).optional(),
   text: z.string().min(1),

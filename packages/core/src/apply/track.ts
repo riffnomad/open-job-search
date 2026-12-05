@@ -19,6 +19,7 @@ import { readFile, rename, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { SourceError } from "../jobs/source.ts";
+import { NOTE_KINDS, type NoteKind } from "./draft.ts";
 import { readSent, type Sent } from "./store.ts";
 
 export const TRACK_FILE = "track.json";
@@ -71,6 +72,10 @@ export type TrackEvent = Base &
     | { kind: "end"; outcome: Outcome; reason?: string }
     | { kind: "reopen"; note?: string }
     | { kind: "note"; text: string }
+    /** They sent a note themselves: a check-in, a thank-you, an answer, a withdrawal. */
+    | { kind: "note-sent"; note: NoteKind; stage?: string; to?: string; version?: number }
+    /** Someone at the company they can write to, in their words: "Sam, the recruiter (sam@example.com)". */
+    | { kind: "contact"; who: string }
   );
 
 export type NewEvent = TrackEvent extends infer E ? (E extends TrackEvent ? Omit<E, "recorded" | "at"> & { at?: string } : never) : never;
@@ -84,6 +89,8 @@ export interface Stage extends StageDetails {
   on?: string;
   /** The day they said they'd answer by. */
   heardBy?: string;
+  /** The day it happened (marked done, passed or not passed). */
+  doneAt?: string;
   /** Part of a plan the person gave, rather than added as it came. */
   planned: boolean;
   /** Added after a plan was given: "they added a round". */
@@ -106,6 +113,10 @@ export interface Tracked {
   offer?: { at: string; deadline?: string; note?: string };
   ended?: { at: string; outcome: Outcome; reason?: string };
   notes: { at: string; text: string }[];
+  /** Notes they've sent since applying. */
+  notesSent: { at: string; note: NoteKind; stage?: string; to?: string; version?: number }[];
+  /** People at the company they can write to, as they gave them. */
+  contacts: string[];
   /** The next stage still to happen: booked first, then planned. */
   next?: Stage;
   /** The latest day anything happened. */
@@ -199,6 +210,8 @@ export function trackState(events: TrackEvent[], sent: Sent[]): Tracked {
   const stages: Stage[] = [];
   const replies: Tracked["replies"] = [];
   const notes: Tracked["notes"] = [];
+  const notesSent: Tracked["notesSent"] = [];
+  const contacts: string[] = [];
   let planGiven = false;
   let offer: Tracked["offer"];
   let ended: Tracked["ended"];
@@ -239,6 +252,7 @@ export function trackState(events: TrackEvent[], sent: Sent[]): Tracked {
         s.status = e.status;
         if (e.on !== undefined) s.on = e.on;
         if (e.heardBy !== undefined) s.heardBy = e.heardBy;
+        if (e.status === "done" || e.status === "passed" || e.status === "not-passed") s.doneAt ??= e.at.slice(0, 10);
         details(s, e);
         s.history.push({ at: e.at, change: e.status + (e.on ? ` for ${showDay(e.on)}` : "") });
         break;
@@ -273,6 +287,12 @@ export function trackState(events: TrackEvent[], sent: Sent[]): Tracked {
       case "note":
         notes.push({ at: e.at, text: e.text });
         break;
+      case "note-sent":
+        notesSent.push({ at: e.at, note: e.note, ...(e.stage ? { stage: e.stage } : {}), ...(e.to ? { to: e.to } : {}), ...(e.version ? { version: e.version } : {}) });
+        break;
+      case "contact":
+        if (!contacts.some((c) => sameName(c, e.who))) contacts.push(e.who);
+        break;
     }
   }
 
@@ -289,6 +309,8 @@ export function trackState(events: TrackEvent[], sent: Sent[]): Tracked {
     ...(offer ? { offer } : {}),
     ...(ended ? { ended } : {}),
     notes,
+    notesSent,
+    contacts,
     ...(next && !ended ? { next } : {}),
     ...(days.length ? { lastActivity: days.at(-1)! } : {}),
     events,
@@ -348,7 +370,7 @@ export async function recordEvent(dir: string, e: NewEvent, o: { now?: Date } = 
   const hints: string[] = [];
   const event = { ...e, at, recorded: now.toISOString() } as TrackEvent;
 
-  if (before.ended && event.kind !== "reopen" && event.kind !== "note")
+  if (before.ended && event.kind !== "reopen" && event.kind !== "note" && event.kind !== "note-sent" && event.kind !== "contact")
     throw new SourceError(`this application ended (${OUTCOME_TEXT[before.ended.outcome]}, ${before.ended.at}). If it's started again, reopen it first: ojs track <id> reopen`);
 
   switch (event.kind) {
@@ -421,9 +443,27 @@ export async function recordEvent(dir: string, e: NewEvent, o: { now?: Date } = 
     case "note":
       if (!event.text?.trim()) throw new SourceError("a note needs some text");
       break;
+    case "note-sent":
+      if (!(NOTE_KINDS as readonly string[]).includes(event.note)) throw new SourceError(`a note sent is one of ${NOTE_KINDS.join(", ")}`);
+      if (event.stage) event.stage = findStage(before, event.stage).id;
+      // A check-in during the process is about the stage they're waiting on.
+      if (event.note === "checkin" && !event.stage) {
+        const waiting = [...before.stages].reverse().find((s) => s.status === "done");
+        if (waiting) event.stage = waiting.id;
+      }
+      if (event.note === "thanks" && !event.stage) {
+        const last = [...before.stages].reverse().find((s) => s.doneAt);
+        if (last) event.stage = last.id;
+      }
+      if (event.note === "withdraw" && !before.ended) hints.push("if they've withdrawn, record it too: ojs track <id> end withdrew");
+      break;
+    case "contact":
+      if (!event.who?.trim()) throw new SourceError("say who: a name and how to reach them, as they give it");
+      if (before.contacts.some((c) => sameName(c, event.who))) throw new SourceError(`${event.who.trim()} is already there`);
+      break;
   }
 
-  for (const k of ["note", "with", "format", "reason", "from"] as const) {
+  for (const k of ["note", "with", "format", "reason", "from", "to", "who", "text"] as const) {
     const ev = event as unknown as Record<string, unknown>;
     if (typeof ev[k] === "string") {
       const v = clean(ev[k] as string);
@@ -472,8 +512,14 @@ export function describeEvent(e: TrackEvent, t?: Tracked): string {
       return "reopened";
     case "note":
       return `a note: ${e.text}`;
+    case "note-sent":
+      return `${NOTE_TEXT[e.note]} sent${e.stage ? ` after ${name(e.stage)}` : ""}${e.to ? ` to ${e.to}` : ""}`;
+    case "contact":
+      return `someone to write to: ${e.who}`;
   }
 }
+
+export const NOTE_TEXT: Record<NoteKind, string> = { checkin: "a check-in", thanks: "a thank-you", reply: "an answer", withdraw: "a withdrawal" };
 
 /** "2026-12-10T10:00" as "2026-12-10 10:00". */
 export const showDay = (d: string) => d.replace("T", " ");
@@ -498,6 +544,8 @@ export function trackText(t: Tracked): string[] {
       lines.push(`  ${i + 1}. ${s.name}${s.type ? ` [${s.type}]` : ""}: ${bits.join(", ")}${s.note ? `. ${s.note}` : ""}`);
     });
   }
+  for (const n of t.notesSent) lines.push(`Sent ${n.at}: ${NOTE_TEXT[n.note]}${n.stage ? ` after ${t.stages.find((s) => s.id === n.stage)?.name ?? n.stage}` : ""}${n.to ? ` to ${n.to}` : ""}`);
+  if (t.contacts.length) lines.push(`To write to: ${t.contacts.join("; ")}`);
   for (const n of t.notes) lines.push(`Note ${n.at}: ${n.text}`);
   if (t.next && t.state !== "ended") lines.push(`Next: ${t.next.name}${t.next.on ? ` on ${showDay(t.next.on)}` : ""}.`);
   return lines;

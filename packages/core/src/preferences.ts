@@ -103,7 +103,34 @@ export type Preferences = z.infer<typeof Preferences>;
 export type PreferenceKey = keyof typeof preferenceShape;
 export const PREFERENCE_KEYS = Object.keys(preferenceShape) as PreferenceKey[];
 
-export const UsualPreferences = z.object({ version: z.literal(1).default(1), ...preferenceShape });
+/**
+ * When to remind them about an application, in working days unless said
+ * otherwise. Kept with their usual preferences only: it's about how they
+ * like to follow up, not about which jobs suit them, so changing it never
+ * touches a job's fit. 0 turns a reminder off.
+ */
+export const Reminders = z.object({
+  /** A check-in this many working days after sending, with no reply. */
+  checkin: z.number().int().min(0).max(60).default(7),
+  /** A second check-in this many working days after the first. Never a third. */
+  secondCheckin: z.number().int().min(0).max(60).default(7),
+  /** Calendar days with no reply before asking whether to stop waiting. */
+  askNoReply: z.number().int().min(0).max(365).default(42),
+  /** A check-in this many working days after the day they said they'd answer by. */
+  afterHeardBy: z.number().int().min(0).max(30).default(2),
+  /** A check-in this many working days after a stage, when no answer date was given. */
+  afterStage: z.number().int().min(0).max(30).default(7),
+  /** Offer a thank-you note after each stage. */
+  thanks: z.boolean().default(true),
+  /** A reminder the day before a booked stage. */
+  dayBefore: z.boolean().default(true),
+  /** Calendar days before an offer's deadline to remind them. */
+  offerDeadline: z.number().int().min(0).max(30).default(2),
+});
+export type Reminders = z.infer<typeof Reminders>;
+export const REMINDER_DEFAULTS: Reminders = Reminders.parse({});
+
+export const UsualPreferences = z.object({ version: z.literal(1).default(1), ...preferenceShape, reminders: Reminders.partial().optional() });
 export type UsualPreferences = z.infer<typeof UsualPreferences>;
 
 /** True when a value holds something: not empty, not only empty lists. */

@@ -461,8 +461,9 @@ export async function setPreferences(input: string, opts: { usual?: boolean } = 
   if (!values || typeof values !== "object" || Array.isArray(values)) throw new PersonError('--yaml must be a mapping of preference to value, e.g. "workMode: [hybrid]"');
   const keys = Object.keys(values);
   if (!keys.length) throw new PersonError("--yaml has no preferences in it.");
-  const unknown = keys.filter((k) => !(PREFERENCE_KEYS as string[]).includes(k));
-  if (unknown.length) throw new PersonError(`not a preference: ${unknown.join(", ")}. Preferences: ${PREFERENCE_KEYS.join(", ")}`);
+  if (keys.includes("reminders") && !opts.usual) throw new PersonError("reminders are kept with their usual preferences, for every search: add --usual");
+  const unknown = keys.filter((k) => !(PREFERENCE_KEYS as string[]).includes(k) && k !== "reminders");
+  if (unknown.length) throw new PersonError(`not a preference: ${unknown.join(", ")}. Preferences: ${PREFERENCE_KEYS.join(", ")}, and reminders (with --usual)`);
 
   const person = activePerson(env);
   const folder = personDirOf(env, person);

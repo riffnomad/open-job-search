@@ -22,7 +22,7 @@ describe("flow", () => {
     const ws = await workspace();
     const s = await flowStatus(ws);
     expect(s.current).toBe("experience");
-    expect(s.steps.map((x) => [x.id, x.state])).toEqual([["experience", "current"], ["past-lives", "locked"], ["targets", "locked"], ["preferences", "locked"], ["jobs", "locked"], ["warm-paths", "locked"], ["applications", "locked"]]);
+    expect(s.steps.map((x) => [x.id, x.state])).toEqual([["experience", "current"], ["past-lives", "locked"], ["targets", "locked"], ["preferences", "locked"], ["jobs", "locked"], ["warm-paths", "locked"], ["applications", "locked"], ["tracking", "locked"]]);
     expect(s.steps[0]!.blockers).toEqual(["No roles yet: import a CV or add a role first."]);
     await expect(markStepDone("experience", ws)).rejects.toThrow(/No roles yet/);
     await expect(markStepDone("past-lives", ws)).rejects.toThrow(/Step 1 comes first/);
@@ -126,7 +126,9 @@ describe("flow", () => {
     // Step 7 doesn't block either: it says what's started, ready and sent.
     expect(after6.steps[6]).toMatchObject({ progress: ["No saved jobs yet: save the ones they'd apply to in step 5", "Other searches still to do: Management"], blockers: [] });
     const after7 = await markStepDone("applications", eng);
-    expect(after7.complete).toBe(true);
+    expect(after7.current).toBe("tracking");
+    // Step 8 starts once something is sent, and stays open while an application is.
+    await expect(markStepDone("tracking", eng)).rejects.toThrow(/Nothing sent yet/);
     // Another search starts step 4 afresh, without repeating steps 1 to 3.
     const mgmt = await flowStatus({ ...ws, search: join(ws.person, "searches", "mgmt") });
     expect(mgmt.current).toBe("preferences");

@@ -25,7 +25,10 @@ import {
   evidencePack,
   type Finding,
   INSTALL_TYPST,
+  isNoteKind,
   isReady,
+  noteKnown,
+  tracked,
   latest,
   letterText,
   assembleLetter,
@@ -92,7 +95,7 @@ export const APPLY_HELP = `Applications (a CV, cover letter and form answers for
                                   maritalStatus,fullAddress,graduationYears (identity details are off unless shown)
                                   The look: --font sans|serif --accent navy|black --headline job|profile|off (the line
                                   under the name: the job's title, the profile's headline, or none)
-  apply draft <id> --file <path>  Save a draft as a new version (--kind cv|letter|answers; YAML lines citing entries)
+  apply draft <id> --file <path>  Save a draft as a new version (--kind cv|letter|answers|checkin|thanks|reply|withdraw; YAML lines citing entries)
                                   and run the code checks; then shows each line's claims to check. --judge has
                                   your AI check every claim, one at a time, seeing only that line's entries
   apply check <id> --file <path>  The agent's claim verdicts for the latest version (--kind), checked against the entries
@@ -200,6 +203,7 @@ export const WRITING_RULES = `How to write it:
 - CV sections: ${CV_SECTIONS.join(", ")}. Experience lines name their role (role: the name in the pack); 2 to 5 for recent roles, fewer for older ones. Earlier experience for past lives when they help this job. Skills only as listed and shown in entries. A summary is optional: one or two lines.
 - Letter (Opening, Body, Closing): first ask the person, one question at a time, why this company and what they'd bring that the CV doesn't show. Put their words in as their own line (own: true, no from). If they'd rather not, go ahead and set ownSentence: declined. 250 to 350 words, two or three specifics with sources, facts about the company only from the ad or what they told you.
 - Form answers (kind: answers): one line per question, section: the question, limit: its character limit. Facts (right to work, notice, salary, equal-opportunity questions) are never drafted: see apply answers.
+- Notes after applying (kind: checkin, thanks, reply, withdraw): a few short lines, written to someone by name when there is one (ojs track <id> shows who). A line about the process (the stage, the date, who they met, what was discussed) needs no from, but every name and date in it must be one ojs has recorded, or one the person gives you. A line about their experience cites its entries as usual. A check-in gives a reason to write: the date they were promised, something new since, a question. Never "just checking in". A thank-you names one thing from the conversation, which you ask them for. A withdrawal is short and kind, and gives no reason unless they want to.
 - Plain words. No stock phrases ("passionate about", "proven track record").`;
 
 const sayFinding = (f: Finding) => `${f.level === "block" ? "BLOCK" : "warn "} ${CHECKS[f.check]}: ${f.message}`;
@@ -281,7 +285,7 @@ async function packCommand(args: string[], f: Flags, out: Out): Promise<void> {
     "Hand the draft back as YAML, like this:",
     DRAFT_YAML_EXAMPLE,
     "",
-    `Save with: ojs apply draft ${id} --file <path> [--kind cv|letter|answers]`,
+    `Save with: ojs apply draft ${id} --file <path> [--kind cv|letter|answers|checkin|thanks|reply|withdraw]`,
   ];
   out(human.join("\n"), { roleId: id, person: s.person, search: s.search, dir: s.dir, pack: s.pack, notes, rules: WRITING_RULES, yamlExample: DRAFT_YAML_EXAMPLE });
 }
@@ -310,13 +314,16 @@ async function judgeClaims(s: Setup, v: Version, f: Flags): Promise<Version> {
 }
 
 async function draftCommand(args: string[], f: Flags, out: Out): Promise<void> {
-  const id = roleIdOf(args, "draft <id> --file <path> [--kind cv|letter|answers] [--judge]");
+  const id = roleIdOf(args, "draft <id> --file <path> [--kind cv|letter|answers|checkin|thanks|reply|withdraw] [--judge]");
   const draft = parseDraftYaml(await input(f, `ojs apply draft ${id} --file <path>`));
   if (f.kind && draft.kind !== KIND(f)) throw new SourceError(`the draft says kind: ${draft.kind}, but --kind says ${f.kind}`);
   const s = await setup(id, f);
-  const checked = checkDraft(draft, { pack: s.pack });
+  const note = isNoteKind(draft.kind);
+  const checked = checkDraft(draft, { pack: s.pack, ...(note ? { known: noteKnown(await tracked(s.dir)) } : {}) });
   let v = await saveVersion(s.dir, { kind: draft.kind, roleId: id, by: f.by ?? "agent", draft, findings: checked.findings });
-  if (f.judge && !checked.blocked) v = await judgeClaims(s, v, f);
+  // A note whose lines cite no entry has no claims to check: the code checks are all there is.
+  if (note && !checked.blocked && !claimTasks(draft, s.pack).length) v = await recordClaims(s.dir, v, [], "code");
+  else if (f.judge && !checked.blocked) v = await judgeClaims(s, v, f);
   return sayChecked(s, v, out, checked.blocked ? "The code checks found problems: fix them in a new draft before the claims are checked." : undefined);
 }
 
@@ -349,7 +356,7 @@ function sayChecked(s: Setup, v: Version, out: Out, note?: string): void {
 }
 
 async function checkCommand(args: string[], f: Flags, out: Out): Promise<void> {
-  const id = roleIdOf(args, "check <id> --file <path> [--kind cv|letter|answers] | --judge");
+  const id = roleIdOf(args, "check <id> --file <path> [--kind cv|letter|answers|checkin|thanks|reply|withdraw] | --judge");
   const kind = KIND(f);
   const s = await setup(id, f);
   const v = await latest(s.dir, kind);
@@ -379,7 +386,7 @@ export const LETTER_FORMAT_QUESTION =
   "How will they send the letter? If the form has an upload for a cover letter, a PDF or Word file (whichever the form accepts; PDF when either will do). If it only has a box to type in, text to paste. If they're emailing it, a PDF attached, or the text in the email itself.";
 
 async function renderCommand(args: string[], f: Flags, out: Out): Promise<void> {
-  const id = roleIdOf(args, "render <id> [--kind cv|letter|answers] [--format pdf,docx,text]");
+  const id = roleIdOf(args, "render <id> [--kind cv|letter|answers|checkin|thanks|reply|withdraw] [--format pdf,docx,text]");
   const kind = KIND(f);
   const asked = formatsOf(f);
   const s = await setup(id, f);
@@ -397,7 +404,7 @@ async function renderCommand(args: string[], f: Flags, out: Out): Promise<void> 
     });
   }
   // A CV is made in every format unless they ask for fewer; answers are always text, for pasting.
-  const formats: Format[] = kind === "answers" ? ["txt"] : (asked ?? ["pdf", "docx", "txt"]);
+  const formats: Format[] = kind === "answers" || isNoteKind(kind) ? ["txt"] : (asked ?? ["pdf", "docx", "txt"]);
   const base = (ext: string) => join(s.dir, versionFile(kind, v.version, ext));
   const files: string[] = [];
   const notes: string[] = [];
@@ -406,6 +413,10 @@ async function renderCommand(args: string[], f: Flags, out: Out): Promise<void> 
 
   if (kind === "answers") {
     await writeFile(base("txt"), v.draft.lines.map((l) => `${l.section}\n${l.text}\n`).join("\n"));
+    files.push(base("txt"));
+  } else if (isNoteKind(kind)) {
+    // A note is pasted into an email or a message: plain text, one paragraph per line.
+    await writeFile(base("txt"), `${v.draft.lines.map((l) => l.text).join("\n\n")}\n`);
     files.push(base("txt"));
   } else {
     const doc = kind === "cv" ? assembleCv(v.draft, s.pack) : assembleLetter(v.draft, s.pack);
@@ -437,7 +448,7 @@ async function renderCommand(args: string[], f: Flags, out: Out): Promise<void> 
     ...(parse ? [parse.ok ? `Read back as a hiring system would: everything came through, in order (${parse.pages} page${parse.pages === 1 ? "" : "s"}).` : `Read back with problems: ${parse.problems.join("; ")}`] : []),
     ...notes,
     "",
-    "They review the files and send them themselves. When they have: ojs apply sent " + id + ' --how "…"',
+    isNoteKind(kind) ? `They send it themselves, from their own email or messages. When they have: ojs track ${id} sent-note --note ${kind}` : "They review the files and send them themselves. When they have: ojs apply sent " + id + ' --how "…"',
   ];
   out(human.join("\n"), { roleId: id, kind, version: v.version, rendered: true, formats, files, ...(engine ? { engine } : {}), ...(parse ? { parse: { ok: parse.ok, problems: parse.problems, pages: parse.pages } } : {}), notes });
 }
@@ -496,7 +507,7 @@ async function sentCommand(args: string[], f: Flags, out: Out): Promise<void> {
   if (!f.how?.trim()) throw new SourceError('say how they sent it: --how "the company\'s site" (their words)');
   const s = await setup(id, f);
   const chosen: Partial<Record<DraftKind, number>> = {};
-  for (const k of DRAFT_KINDS) {
+  for (const k of ["cv", "letter", "answers"] as const) {
     const flag = f[k];
     if (flag) {
       const n = Number.parseInt(flag, 10);

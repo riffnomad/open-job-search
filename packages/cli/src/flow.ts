@@ -11,6 +11,7 @@ export const FLOW_HELP = `Flow (the path through open-job-search, one step at a 
 
 function render(status: FlowStatus, who: WorkingOn): string {
   const lines: string[] = [`Working on: ${who.person.name}${who.search ? `, search "${who.search.name}"` : ""}`, ""];
+  if (status.due?.length) lines.push(`Due today (${status.due.length}): ${status.due.slice(0, 3).map((d) => `${d.company}: ${d.what}`).join("; ")}${status.due.length > 3 ? "; …" : ""}. Details: \`ojs track due\`.`, "");
   for (const s of status.steps) {
     const mark = s.state === "done" ? "✓" : s.state === "current" ? "→" : " ";
     lines.push(`${mark} ${s.n}. ${s.title}${s.state === "done" ? "" : s.state === "current" ? "  (you are here)" : ""}`, `     ${s.about}`);
@@ -19,7 +20,7 @@ function render(status: FlowStatus, who: WorkingOn): string {
       if (s.state === "current") for (const sug of s.suggestions) lines.push(`     + ${sug}`);
     }
   }
-  if (status.complete) lines.push("", "All steps so far are done. More are coming: applications, tracking, interviews and offers.");
+  if (status.complete) lines.push("", "All steps so far are done. More are coming: interviews and offers.");
   else {
     const cur = status.steps.find((s) => s.state === "current")!;
     lines.push("", `The more you add, the better the roles we can find you. When you're happy with step ${cur.n}: \`ojs flow done ${cur.id}\`.`);
