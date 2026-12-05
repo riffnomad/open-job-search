@@ -29,6 +29,7 @@ import { sayPriorities } from "./preferences.ts";
 import { checkTitles, titlesEmpty } from "./titles.ts";
 import { loadContacts } from "./network/contacts.ts";
 import { wayInForJob, wayInJobs, workspaceMatcher } from "./network/jobs.ts";
+import { applications } from "./apply/store.ts";
 
 export const FLOW_FILE = "flow.json";
 
@@ -91,6 +92,14 @@ export const FLOW_STEPS: readonly FlowStepInfo[] = [
     title: "A way in",
     about: "For the jobs worth applying to: who you know there, whether you've worked there before, people to approach when you know no one, and a short note to each for you to send.",
     skills: ["warm-paths"],
+    scope: "search",
+  },
+  {
+    id: "applications",
+    n: 7,
+    title: "Applications",
+    about: "For each job you'll apply to: a CV fitted to it and a cover letter when one helps, every line checked against your profile, and the facts a form asks for. You review everything and send it yourself.",
+    skills: ["apply"],
     scope: "search",
   },
 ] as const;
@@ -246,6 +255,10 @@ export async function flowStatus(opts: FlowOptions = {}): Promise<FlowStatus> {
       const w = await warmProgress(person, opts.search, profile, opts);
       progress.push(...w.progress);
       suggestions.push(...w.suggestions);
+    } else if (info.id === "applications" && opts.search) {
+      const a = await applyProgress(person, opts.search, profile, opts);
+      progress.push(...a.progress);
+      suggestions.push(...a.suggestions);
     }
 
     if (info.scope === "search") {
@@ -352,6 +365,38 @@ async function warmProgress(
   } finally {
     store.close();
   }
+  return { progress, suggestions };
+}
+
+/** What step 7 has so far: saved jobs, applications drafted, ready and sent. */
+async function applyProgress(
+  person: string,
+  search: string,
+  profile: Awaited<ReturnType<typeof loadProfile>>,
+  opts: FlowOptions,
+): Promise<{ progress: string[]; suggestions: string[] }> {
+  const progress: string[] = [];
+  const suggestions: string[] = [];
+  const apps = await applications(person, basename(search));
+  const byRole = new Map(apps.map((a) => [a.roleId, a]));
+  const path = opts.store ?? storePath();
+  let saved: { roleId: number; title: string; company: string }[] = [];
+  if (existsSync(path)) {
+    const { preferences } = await preferencesFor(person, search);
+    const store = openStore(path);
+    try {
+      const views = roleViews(store, { person: basename(person), search: basename(search), brief: profile.roles.length ? profileBrief(profile, opts.now) : "", preferences, isOwnBoard, ...(opts.now ? { now: opts.now } : {}) });
+      saved = [...views.values()].filter((v) => v.state.state === "saved").map((v) => ({ roleId: v.roleId, title: v.title, company: v.company }));
+    } finally {
+      store.close();
+    }
+  }
+  const sent = apps.filter((a) => a.sent.length).length;
+  const ready = apps.filter((a) => !a.sent.length && a.versions.some((v) => v.kind === "cv" && v.ready)).length;
+  progress.push(saved.length ? `${plural(saved.length, "saved job")}: ${apps.length} started, ${ready} ready to send, ${sent} sent` : "No saved jobs yet: save the ones they'd apply to in step 5");
+  const next = saved.find((j) => !byRole.has(j.roleId));
+  if (next) suggestions.push(`Start the next saved job, ${next.title} at ${next.company}: \`ojs apply pack ${next.roleId}\`, then draft the CV from it`);
+  for (const a of apps.filter((x) => !x.sent.length && x.versions.some((v) => v.kind === "cv" && v.ready)).slice(0, 3)) suggestions.push(`${a.folder} is ready: go through it with them, render it (\`ojs apply render ${a.roleId}\`), and once they've sent it, \`ojs apply sent ${a.roleId}\``);
   return { progress, suggestions };
 }
 
