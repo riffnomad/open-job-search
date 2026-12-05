@@ -114,8 +114,8 @@ export const FLOW_STEPS: readonly FlowStepInfo[] = [
     id: "tracking",
     n: 8,
     title: "Keeping track",
-    about: "Where each application stands once it's sent: replies, each interview stage as it comes, offers and how it ended, with a nudge when a check-in or a thank-you is due. Notes are drafted for you to send.",
-    skills: ["track", "interview"],
+    about: "Where each application stands once it's sent: replies, each interview stage as it comes, offers and how it ended, with a nudge when a check-in or a thank-you is due. Offers are weighed term by term against your own numbers. Notes are drafted for you to send.",
+    skills: ["track", "interview", "offers"],
     scope: "search",
   },
 ] as const;
@@ -290,6 +290,8 @@ export async function flowStatus(opts: FlowOptions = {}): Promise<FlowStatus> {
       // Interviews: a brief once a stage is booked, a debrief once it's happened.
       for (const a of open) {
         const t = a.tracked;
+        // An offer: its terms first, then weigh it (the offers skill).
+        if (t.state === "offer") suggestions.push(t.offer?.terms?.base ? `${a.company}: an offer: what it's worth and what to raise (\`ojs offer ${a.roleId}\`, \`ojs offer compare\`, the offers skill)` : `${a.company}: an offer: record every term they were given (\`ojs offer ${a.roleId} --yaml\`, the offers skill)`);
         const booked = t.stages.find((s) => s.status === "booked");
         if (booked && !(await readBrief(a.dir, booked.id))) suggestions.push(`${a.company}: ${booked.name} is booked: prepare a brief for it (\`ojs interview prep ${a.roleId} ${booked.id}\`, the interview skill)`);
         else if (booked && !(await readSessions(a.dir)).some((x) => x.stage === booked.id)) suggestions.push(`${a.company}: offer a practice interview for ${booked.name} (\`ojs interview practice ${a.roleId} ${booked.id}\`)`);

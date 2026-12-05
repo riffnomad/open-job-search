@@ -36,7 +36,7 @@ Stories live in `stories.yaml` in their profile, shared by every search.
 2. `interview prep <id> [<stage>] --json` has the stage, the process so far, coverage, the stories, earlier debriefs, any rules on AI in the ad, and the ad.
 3. Write the brief with them: the 5 or 6 likeliest questions, each saying where it came from (`ad` with the ad's words, `debrief`, `stage`, or `inferred`) and the story that answers it; two or three lines on why this company (the ad's words, or theirs); three to five questions to ask them; anything for this kind of stage; and two calm lines on what to expect. Ask what they know about the interviewers: use only what they tell you.
 4. `interview prep <id> <stage> --file <path> --json` checks it and keeps it as `prep-<stage>.md` beside the application. Go through it together.
-5. **Adjustments**: if they mention a disability, a health condition or neurodivergence, say once that they can ask for reasonable adjustments (questions in advance, extra time, breaks, camera off) and that telling the employer is entirely their choice. Note only what they agree with the employer, in `adjustments`. Never record a diagnosis.
+5. **Adjustments**: if they mention a disability, a health condition or neurodivergence, say once that they can ask for reasonable adjustments (questions in advance, extra time, breaks, camera off) and that telling the employer is entirely their choice. If they'd like to ask, `interview adjustments <id> --json` has how to write the request; draft it with them and check it with `--file` (they send it). Note only what they agree with the employer, in `adjustments`. Never record a diagnosis.
 
 ## Practice interviews
 

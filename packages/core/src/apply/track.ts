@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { findQuote } from "../jobs/quotes.ts";
 import { SourceError } from "../jobs/source.ts";
+import { mergeTerms, OfferTerms, TERM_NAMES, type TermKey } from "../offers/terms.ts";
 import { NOTE_KINDS, type NoteKind } from "./draft.ts";
 import { readSent, type Sent } from "./store.ts";
 
@@ -70,7 +71,8 @@ export type TrackEvent = Base &
     | ({ kind: "stage"; id: string; status: StageStatus; on?: string; heardBy?: string } & StageDetails)
     | ({ kind: "stage-edit"; id: string; name?: string; type?: StageType } & StageDetails)
     | { kind: "stage-move"; id: string; after: string | null }
-    | { kind: "offer"; deadline?: string; note?: string }
+    /** An offer, or a revised one: terms given replace those terms, the rest stay. */
+    | { kind: "offer"; deadline?: string; note?: string; terms?: OfferTerms }
     | { kind: "end"; outcome: Outcome; reason?: string }
     | { kind: "reopen"; note?: string }
     | { kind: "note"; text: string }
@@ -144,7 +146,14 @@ export interface Tracked {
   planGiven: boolean;
   /** Where the plan came from, when one was given: the ad, or someone told them (the latest wins). */
   planFrom?: "told" | "ad";
-  offer?: { at: string; deadline?: string; note?: string };
+  offer?: {
+    at: string;
+    deadline?: string;
+    note?: string;
+    terms?: OfferTerms;
+    /** Each time the offer changed after it came, and which terms. */
+    revisions: { at: string; changed: TermKey[] }[];
+  };
   ended?: { at: string; outcome: Outcome; reason?: string };
   notes: { at: string; text: string }[];
   /** Notes they've sent since applying. */
@@ -336,14 +345,23 @@ export function trackState(events: TrackEvent[], sent: Sent[]): Tracked {
         s.history.push({ at: e.at, change: e.after === null ? "moved to the start" : `moved after ${find(e.after)?.name ?? e.after}` });
         break;
       }
-      case "offer":
-        offer = { at: e.at, ...(e.deadline ? { deadline: e.deadline } : {}), ...(e.note ? { note: e.note } : {}) };
+      case "offer": {
+        // A later offer event revises the one there: the deadline and terms given win, the rest stay.
+        const m = e.terms ? mergeTerms(offer?.terms, e.terms) : undefined;
+        const revisions = offer ? [...offer.revisions, ...(m?.changed.length ? [{ at: e.at, changed: m.changed }] : [])] : [];
+        const deadline = e.deadline ?? e.terms?.deadline ?? offer?.deadline;
+        const note = e.note ?? offer?.note;
+        const terms = m?.terms ?? offer?.terms;
+        offer = { at: offer?.at ?? e.at, ...(deadline ? { deadline } : {}), ...(note ? { note } : {}), ...(terms ? { terms } : {}), revisions };
         break;
+      }
       case "end":
         ended = { at: e.at, outcome: e.outcome, ...(e.reason ? { reason: e.reason } : {}) };
         break;
       case "reopen":
         ended = undefined;
+        // An offer that was declined or accepted doesn't come back with a reopen: it's recorded again if it's still there.
+        offer = undefined;
         break;
       case "note":
         notes.push({ at: e.at, text: e.text });
@@ -501,9 +519,24 @@ export async function recordEvent(dir: string, e: NewEvent, o: { now?: Date } = 
       }
       break;
     }
-    case "offer":
+    case "offer": {
+      if (event.terms) {
+        const r = OfferTerms.safeParse(event.terms);
+        if (!r.success) throw new SourceError(`those terms aren't valid: ${r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+        event.terms = r.data;
+        if (r.data.deadline) {
+          event.deadline ??= r.data.deadline;
+          delete event.terms.deadline;
+        }
+      }
       if (event.deadline) event.deadline = parseDay(event.deadline, { what: "--deadline", now });
+      if (before.offer) {
+        const m = event.terms ? mergeTerms(before.offer.terms, event.terms) : undefined;
+        hints.push(m?.changed.length ? `the offer changed: ${m.changed.map((k) => TERM_NAMES[k]).join(", ")} (the rest stay as they were)` : "an offer was already recorded: this updates it");
+      }
+      if (event.deadline && event.deadline < event.at.slice(0, 10)) hints.push(`the deadline ${event.deadline} has passed: check it with them`);
       break;
+    }
     case "end":
       if (!(OUTCOMES as readonly string[]).includes(event.outcome)) throw new SourceError(`an application ends one of these ways: ${OUTCOMES.join(", ")}`);
       if ((event.outcome === "accepted" || event.outcome === "declined") && !before.offer) hints.push("there was no offer recorded: add it first if there was one (ojs track <id> offer)");
@@ -594,7 +627,7 @@ export function describeEvent(e: TrackEvent, t?: Tracked): string {
     case "stage-move":
       return `${name(e.id)} moved ${e.after === null ? "to the start" : `after ${name(e.after)}`}`;
     case "offer":
-      return `an offer${e.deadline ? `, answer by ${e.deadline}` : ""}`;
+      return `an offer${e.terms?.base ? ` (base ${e.terms.base.amount.toLocaleString("en-GB")}${e.terms.currency && e.terms.currency !== "GBP" ? ` ${e.terms.currency}` : ""})` : ""}${e.deadline ? `, answer by ${e.deadline}` : ""}`;
     case "end":
       return `ended: ${OUTCOME_TEXT[e.outcome]}${e.reason ? ` (${e.reason})` : ""}`;
     case "reopen":
@@ -610,7 +643,21 @@ export function describeEvent(e: TrackEvent, t?: Tracked): string {
   }
 }
 
-export const NOTE_TEXT: Record<NoteKind, string> = { checkin: "a check-in", thanks: "a thank-you", reply: "an answer", withdraw: "a withdrawal" };
+export const NOTE_TEXT: Record<NoteKind, string> = {
+  checkin: "a check-in",
+  thanks: "a thank-you",
+  reply: "an answer",
+  withdraw: "a withdrawal",
+  adjustments: "a request for adjustments",
+  time: "a request for time to decide",
+  written: "a request for the offer in writing",
+  counter: "a counter",
+  terms: "a question about other terms",
+  accept: "an acceptance",
+  decline: "a decline",
+  extend: "a request for more time",
+  "counter-offer": "an answer to a counter-offer",
+};
 
 const debriefBits = (d: Debrief) =>
   [
@@ -633,6 +680,7 @@ export function trackText(t: Tracked): string[] {
     : t.state === "sent" ? `Sent ${last!.at.slice(0, 10)} (${last!.how}), no reply yet.`
     : "Not sent yet.";
   lines.push(head);
+  if (t.offer?.terms && t.state === "offer") lines.push(`Offer terms recorded: ${t.offer.terms.base ? `base ${t.offer.terms.base.amount.toLocaleString("en-GB")}` : "no base pay recorded yet"}${t.offer.revisions.length ? `; changed ${t.offer.revisions.length}× since` : ""}.`);
   if (last && t.state !== "sent") lines.push(`Sent ${last.at.slice(0, 10)} (${last.how}).`);
   for (const r of t.replies) lines.push(`Reply ${r.at}${r.from ? ` from ${r.from}` : ""}${r.note ? `: ${r.note}` : ""}`);
   if (t.stages.length) {

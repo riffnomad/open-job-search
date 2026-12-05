@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FlowError, flowStatus, markStepDone, reopenStep } from "../src/flow.ts";
-import { applicationDir, companySighting, markSent, openStore, parseBriefYaml, recordEvent, saveBrief, saveJobs, setRoleState, tracked } from "../src/index.ts";
+import { applicationDir, companySighting, markSent, openStore, parseBriefYaml, parseOfferYaml, recordEvent, saveBrief, saveJobs, setRoleState, tracked } from "../src/index.ts";
 import { addBullets, createEntry } from "../src/profile/store.ts";
 
 const roots: string[] = [];
@@ -145,6 +145,13 @@ describe("flow", () => {
     expect(withBrief.suggestions).toContainEqual(expect.stringMatching(/Acme: offer a practice interview for Panel .*interview practice/));
     const later = (await flowStatus({ ...eng, now: new Date("2026-12-20T12:00:00Z") })).steps[7]!;
     expect(later.suggestions.some((x) => /debrief/.test(x))).toBe(false);
+    // An offer: record its terms first, then weigh it.
+    await recordEvent(app, { kind: "offer" }, { now: new Date("2026-12-20T12:00:00Z") });
+    const offered = (await flowStatus({ ...eng, now: new Date("2026-12-20T12:00:00Z") })).steps[7]!;
+    expect(offered.suggestions).toContainEqual(expect.stringMatching(/Acme: an offer: record every term .*ojs offer \d+ --yaml/));
+    await recordEvent(app, { kind: "offer", terms: parseOfferYaml("base: {amount: 60000}") }, { now: new Date("2026-12-20T12:00:00Z") });
+    const terms = (await flowStatus({ ...eng, now: new Date("2026-12-20T12:00:00Z") })).steps[7]!;
+    expect(terms.suggestions).toContainEqual(expect.stringMatching(/Acme: an offer: what it's worth .*offer compare/));
     // Another search starts step 4 afresh, without repeating steps 1 to 3.
     const mgmt = await flowStatus({ ...ws, search: join(ws.person, "searches", "mgmt") });
     expect(mgmt.current).toBe("preferences");

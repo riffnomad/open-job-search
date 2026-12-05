@@ -44,6 +44,9 @@ export const CHECKS = {
   claims: "each claim holds against its entries alone",
   filler: "says something: no empty follow-up phrases",
   known: "names and numbers in a note are ones code knows",
+  "other-offer": "mentions another offer only when one is recorded",
+  "current-pay": "mentions current pay only when they choose to",
+  counter: "a counter names one number and a reason",
 } as const;
 export type CheckId = keyof typeof CHECKS;
 
@@ -154,7 +157,7 @@ export function namesIn(text: string): string[] {
     const words = s.split(/\s+/).filter(Boolean);
     words.forEach((raw, i) => {
       const w = raw.replace(/^[("'“‘[]+|[)"'”’\],.!?:;]+$/g, "");
-      if (!w || w === "I") return;
+      if (!w || /^I(['’](m|d|ve|ll))?$/.test(w)) return;
       const technical = /[A-Za-z]/.test(w) && (/\d/.test(w) || /[+#]|\.[a-z]/i.test(w) || /[a-z][A-Z]/.test(w));
       const acronym = /^[A-Z]{2,}s?$/.test(w);
       const capital = i > 0 && /^\p{Lu}/u.test(w);
@@ -342,7 +345,7 @@ export function checkDraft(draft: Draft, ctx: CheckContext): CheckResult {
     if (!draft.lines.some((l) => l.section === "Experience" || l.section === "Earlier experience")) add({ check: "section", level: "block", message: "a CV needs at least one Experience line" });
   }
   if (isNoteKind(draft.kind)) {
-    const max = draft.kind === "reply" ? 200 : 120;
+    const max = draft.kind === "reply" || draft.kind === "adjustments" || draft.kind === "counter" || draft.kind === "terms" ? 200 : 120;
     if (words > max) add({ check: "length", level: "warn", message: `${words} words: a ${draft.kind === "checkin" ? "check-in" : draft.kind === "thanks" ? "thank-you" : "note"} reads best under ${max}` });
     const t = tidy(draft.lines.map((l) => l.text).join(" "));
     const hits = FILLER_PHRASES.filter((p) => new RegExp(`(^|[^\\p{L}])${escape(p)}($|[^\\p{L}])`, "u").test(t));

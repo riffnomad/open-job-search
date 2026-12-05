@@ -7,7 +7,9 @@ import {
   applications,
   assembleCv,
   checkClaimAnswers,
-  checkDraft,
+  checkNote,
+  offerDraftContext,
+  offerKnown,
   checkPdfText,
   type Choices,
   chooseTypst,
@@ -20,6 +22,7 @@ import {
   cvText,
   DRAFT_KINDS,
   DRAFT_YAML_EXAMPLE,
+  type Draft,
   type DraftKind,
   type EvidencePack,
   evidencePack,
@@ -95,7 +98,9 @@ export const APPLY_HELP = `Applications (a CV, cover letter and form answers for
                                   maritalStatus,fullAddress,graduationYears (identity details are off unless shown)
                                   The look: --font sans|serif --accent navy|black --headline job|profile|off (the line
                                   under the name: the job's title, the profile's headline, or none)
-  apply draft <id> --file <path>  Save a draft as a new version (--kind cv|letter|answers|checkin|thanks|reply|withdraw; YAML lines citing entries)
+  apply draft <id> --file <path>  Save a draft as a new version (--kind cv|letter|answers, or a note: checkin,
+                                  thanks, reply, withdraw, adjustments, or an offer note from ojs offer <id> draft;
+                                  YAML lines citing entries)
                                   and run the code checks; then shows each line's claims to check. --judge has
                                   your AI check every claim, one at a time, seeing only that line's entries
   apply check <id> --file <path>  The agent's claim verdicts for the latest version (--kind), checked against the entries
@@ -285,7 +290,7 @@ async function packCommand(args: string[], f: Flags, out: Out): Promise<void> {
     "Hand the draft back as YAML, like this:",
     DRAFT_YAML_EXAMPLE,
     "",
-    `Save with: ojs apply draft ${id} --file <path> [--kind cv|letter|answers|checkin|thanks|reply|withdraw]`,
+    `Save with: ojs apply draft ${id} --file <path> [--kind cv|letter|answers|checkin|thanks|reply|withdraw|adjustments|an offer note]`,
   ];
   out(human.join("\n"), { roleId: id, person: s.person, search: s.search, dir: s.dir, pack: s.pack, notes, rules: WRITING_RULES, yamlExample: DRAFT_YAML_EXAMPLE });
 }
@@ -314,17 +319,36 @@ async function judgeClaims(s: Setup, v: Version, f: Flags): Promise<Version> {
 }
 
 async function draftCommand(args: string[], f: Flags, out: Out): Promise<void> {
-  const id = roleIdOf(args, "draft <id> --file <path> [--kind cv|letter|answers|checkin|thanks|reply|withdraw] [--judge]");
+  const id = roleIdOf(args, "draft <id> --file <path> [--kind cv|letter|answers|checkin|thanks|reply|withdraw|adjustments|an offer note] [--judge]");
   const draft = parseDraftYaml(await input(f, `ojs apply draft ${id} --file <path>`));
   if (f.kind && draft.kind !== KIND(f)) throw new SourceError(`the draft says kind: ${draft.kind}, but --kind says ${f.kind}`);
   const s = await setup(id, f);
   const note = isNoteKind(draft.kind);
-  const checked = checkDraft(draft, { pack: s.pack, ...(note ? { known: noteKnown(await tracked(s.dir)) } : {}) });
+  const checked = note ? await checkNoteFor(s, draft) : checkNote(draft, { pack: s.pack });
   let v = await saveVersion(s.dir, { kind: draft.kind, roleId: id, by: f.by ?? "agent", draft, findings: checked.findings });
   // A note whose lines cite no entry has no claims to check: the code checks are all there is.
   if (note && !checked.blocked && !claimTasks(draft, s.pack).length) v = await recordClaims(s.dir, v, [], "code");
   else if (f.judge && !checked.blocked) v = await judgeClaims(s, v, f);
   return sayChecked(s, v, out, checked.blocked ? "The code checks found problems: fix them in a new draft before the claims are checked." : undefined);
+}
+
+/**
+ * A note's checks: names and numbers it may use (the process, the offer's
+ * terms, their ask and target, the ad's range), and the offer checks: another
+ * offer only when one is recorded, current pay only when they choose, a
+ * counter with one number and a reason.
+ */
+async function checkNoteFor(s: Setup, draft: Draft) {
+  const t = await tracked(s.dir);
+  const offer = await offerDraftContext(personDir(undefined, s.person), searchDir(undefined, s.person), s.role.roleId, t);
+  const store = openStore(storePath());
+  let adPay: { min?: number; max?: number } | undefined;
+  try {
+    adPay = savedFacts(store, s.role.roleId)?.facts.pay?.value;
+  } finally {
+    store.close();
+  }
+  return checkNote(draft, { pack: s.pack, known: [...noteKnown(t), ...offerKnown(offer, adPay)], offer });
 }
 
 function sayChecked(s: Setup, v: Version, out: Out, note?: string): void {
@@ -356,7 +380,7 @@ function sayChecked(s: Setup, v: Version, out: Out, note?: string): void {
 }
 
 async function checkCommand(args: string[], f: Flags, out: Out): Promise<void> {
-  const id = roleIdOf(args, "check <id> --file <path> [--kind cv|letter|answers|checkin|thanks|reply|withdraw] | --judge");
+  const id = roleIdOf(args, "check <id> --file <path> [--kind cv|letter|answers|checkin|thanks|reply|withdraw|adjustments|an offer note] | --judge");
   const kind = KIND(f);
   const s = await setup(id, f);
   const v = await latest(s.dir, kind);
@@ -386,7 +410,7 @@ export const LETTER_FORMAT_QUESTION =
   "How will they send the letter? If the form has an upload for a cover letter, a PDF or Word file (whichever the form accepts; PDF when either will do). If it only has a box to type in, text to paste. If they're emailing it, a PDF attached, or the text in the email itself.";
 
 async function renderCommand(args: string[], f: Flags, out: Out): Promise<void> {
-  const id = roleIdOf(args, "render <id> [--kind cv|letter|answers|checkin|thanks|reply|withdraw] [--format pdf,docx,text]");
+  const id = roleIdOf(args, "render <id> [--kind cv|letter|answers|checkin|thanks|reply|withdraw|adjustments|an offer note] [--format pdf,docx,text]");
   const kind = KIND(f);
   const asked = formatsOf(f);
   const s = await setup(id, f);
