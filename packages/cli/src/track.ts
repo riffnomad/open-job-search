@@ -275,6 +275,7 @@ function dueLine(d: Due, roleId: number): string {
     : d.kind === "how-did-it-go" ? `ojs track ${roleId} stage ${d.stage!.id} done (or passed, not-passed, or booked --on for a new date); then, while it's fresh, a debrief: ojs interview debrief ${roleId} ${d.stage!.id}`
     : d.kind === "prepare" ? `a brief for it: ojs interview prep ${roleId} ${d.stage!.id}; a practice run: ojs interview practice ${roleId} ${d.stage!.id}`
     : d.kind === "ask-no-reply" ? `only if they say so: ojs track ${roleId} end no-reply`
+    : d.kind === "apply-by" ? `still open? ojs jobs check ${roleId}; once sent: ojs apply sent ${roleId}`
     : "";
   return `${d.what}${how ? `\n      ${how}` : ""}`;
 }

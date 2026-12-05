@@ -30,7 +30,7 @@ import { checkTitles, titlesEmpty } from "./titles.ts";
 import { loadContacts } from "./network/contacts.ts";
 import { wayInForJob, wayInJobs, workspaceMatcher } from "./network/jobs.ts";
 import { applications } from "./apply/store.ts";
-import { addDays, dueNow, searchApplications, type Due } from "./apply/due.ts";
+import { addDays, addWorkingDays, dueNow, searchApplications, type Due } from "./apply/due.ts";
 import { today } from "./apply/track.ts";
 
 /** A debrief is suggested for this many days after a stage: later, memory has faded. */
@@ -421,6 +421,11 @@ async function warmProgress(
   return { progress, suggestions };
 }
 
+/** A saved job closing within this many working days is worth starting first. */
+export const CLOSING_SOON_DAYS = 3;
+/** A saved job not seen open for longer than this is worth checking before work starts on it. */
+export const CHECK_SAVED_DAYS = 7;
+
 /** What step 7 has so far: saved jobs, applications drafted, ready and sent. */
 async function applyProgress(
   person: string,
@@ -433,13 +438,13 @@ async function applyProgress(
   const apps = await applications(person, basename(search));
   const byRole = new Map(apps.map((a) => [a.roleId, a]));
   const path = opts.store ?? storePath();
-  let saved: { roleId: number; title: string; company: string }[] = [];
+  let saved: { roleId: number; title: string; company: string; open: boolean; closesAt?: string; lastSeen: string }[] = [];
   if (existsSync(path)) {
     const { preferences } = await preferencesFor(person, search);
     const store = openStore(path);
     try {
       const views = roleViews(store, { person: basename(person), search: basename(search), brief: profile.roles.length ? profileBrief(profile, opts.now) : "", preferences, isOwnBoard, ...(opts.now ? { now: opts.now } : {}) });
-      saved = [...views.values()].filter((v) => v.state.state === "saved").map((v) => ({ roleId: v.roleId, title: v.title, company: v.company }));
+      saved = [...views.values()].filter((v) => v.state.state === "saved").map((v) => ({ roleId: v.roleId, title: v.title, company: v.company, open: v.open, lastSeen: v.lastSeen, ...(v.closesAt ? { closesAt: v.closesAt } : {}) }));
     } finally {
       store.close();
     }
@@ -447,7 +452,16 @@ async function applyProgress(
   const sent = apps.filter((a) => a.sent.length).length;
   const ready = apps.filter((a) => !a.sent.length && a.versions.some((v) => v.kind === "cv" && v.ready)).length;
   progress.push(saved.length ? `${plural(saved.length, "saved job")}: ${apps.length} started, ${ready} ready to send, ${sent} sent` : "No saved jobs yet: save the ones they'd apply to in step 5");
-  const next = saved.find((j) => !byRole.has(j.roleId));
+  const now = opts.now ?? new Date();
+  const todayIs = now.toISOString().slice(0, 10);
+  const notSent = saved.filter((j) => !byRole.get(j.roleId)?.sent.length);
+  const closed = notSent.filter((j) => !j.open);
+  if (closed.length) suggestions.push(`${closed.length === 1 ? `${closed[0]!.title} at ${closed[0]!.company} has` : `${plural(closed.length, "saved job")} have`} closed before they applied: ask whether to keep ${closed.length === 1 ? "it" : "them"} saved or dismiss ${closed.length === 1 ? "it" : "them"}`);
+  const soon = notSent.filter((j) => j.open && j.closesAt && j.closesAt >= todayIs && j.closesAt <= addWorkingDays(todayIs, CLOSING_SOON_DAYS));
+  for (const j of soon.slice(0, 3)) suggestions.push(`${j.title} at ${j.company} closes on ${j.closesAt}: start it first if they still want it`);
+  const unchecked = notSent.filter((j) => j.open && now.getTime() - new Date(j.lastSeen).getTime() > CHECK_SAVED_DAYS * 86_400_000);
+  if (unchecked.length) suggestions.push(`${plural(unchecked.length, "saved job")} not seen open for over ${CHECK_SAVED_DAYS} days: check they're still open (\`ojs jobs check\`) before starting`);
+  const next = notSent.find((j) => j.open && !byRole.has(j.roleId));
   if (next) suggestions.push(`Start the next saved job, ${next.title} at ${next.company}: \`ojs apply pack ${next.roleId}\`, then draft the CV from it`);
   for (const a of apps.filter((x) => !x.sent.length && x.versions.some((v) => v.kind === "cv" && v.ready)).slice(0, 3)) suggestions.push(`${a.folder} is ready: go through it with them, render it (\`ojs apply render ${a.roleId}\`), and once they've sent it, \`ojs apply sent ${a.roleId}\``);
   return { progress, suggestions };

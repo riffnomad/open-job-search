@@ -26,7 +26,7 @@ import { loadUsualPreferences } from "../search.ts";
 import { applications } from "./store.ts";
 import { showDay, today, tracked, type Stage, type Tracked } from "./track.ts";
 
-export type DueKind = "checkin" | "thanks" | "prepare" | "how-did-it-go" | "offer-deadline" | "ask-no-reply";
+export type DueKind = "checkin" | "thanks" | "prepare" | "how-did-it-go" | "offer-deadline" | "ask-no-reply" | "apply-by";
 
 export interface Due {
   kind: DueKind;
@@ -55,11 +55,12 @@ export function addDays(from: string, n: number): string {
   return day(d);
 }
 
-/** A day plus n working days, Monday to Friday. */
+/** A day plus n working days, Monday to Friday (n may be negative). */
 export function addWorkingDays(from: string, n: number): string {
   const d = date(from);
-  for (let left = n; left > 0; ) {
-    d.setUTCDate(d.getUTCDate() + 1);
+  const step = n < 0 ? -1 : 1;
+  for (let left = Math.abs(n); left > 0; ) {
+    d.setUTCDate(d.getUTCDate() + step);
     const w = d.getUTCDay();
     if (w !== 0 && w !== 6) left--;
   }
@@ -86,8 +87,11 @@ export function writeTo(t: Tracked, known: string[] = []): string[] {
  * Everything still to come on one application, due or not yet: callers
  * filter with `isDue`. Nothing for an ended application or one not sent.
  */
-export function dueFor(t: Tracked, o: { reminders?: Partial<Reminders>; known?: string[] } = {}): Due[] {
-  if (t.state === "ended" || t.state === "drafting") return [];
+export function dueFor(t: Tracked, o: { reminders?: Partial<Reminders>; known?: string[]; closesAt?: string } = {}): Due[] {
+  // Not sent yet: only the ad's closing date, a few working days ahead.
+  if (t.state === "drafting")
+    return o.closesAt ? [{ kind: "apply-by", on: addWorkingDays(o.closesAt, -APPLY_BY_DAYS), until: o.closesAt, what: `applications close on ${o.closesAt}: finish and send it before then, if they still want it`, to: [] }] : [];
+  if (t.state === "ended") return [];
   const R = reminderSettings(o.reminders);
   const to = writeTo(t, o.known);
   const out: Due[] = [];
@@ -128,6 +132,9 @@ export function dueFor(t: Tracked, o: { reminders?: Partial<Reminders>; known?: 
 
   return out.sort((a, b) => a.on.localeCompare(b.on));
 }
+
+/** Working days before an ad's closing date to say an unsent application is due. */
+export const APPLY_BY_DAYS = 3;
 
 /** Due today or overdue, and still worth doing. */
 export const isDue = (d: Due, today: string): boolean => d.on <= today && (!d.until || d.until >= today);
@@ -193,6 +200,7 @@ export async function searchApplications(person: string, search: string, o: { st
       const company = r?.company ?? a.folder;
       const known = matcher ? knownAt([company], contacts, matcher).filter((k) => k.match === "same").map((k) => `${k.name} (a contact${k.position ? `, ${k.position}` : ""})`) : [];
       const band = store ? savedFit(store, basename(person), basename(search), r?.roleId ?? a.roleId)?.band : undefined;
+      const closesAt = r?.ads.filter((x) => !x.closedAt).map((x) => x.job.closesAt).filter((d): d is string => !!d).sort()[0];
       const source = r?.ads.length ? [...r.ads].sort((x, y) => x.firstSeen.localeCompare(y.firstSeen))[0]!.job.source : undefined;
       out.push({
         roleId: a.roleId,
@@ -201,7 +209,7 @@ export async function searchApplications(person: string, search: string, o: { st
         dir: a.dir,
         tracked: t,
         adClosed: !!r && r.ads.length > 0 && r.ads.every((x) => x.closedAt),
-        due: dueFor(t, { reminders, known }),
+        due: dueFor(t, { reminders, known, ...(closesAt ? { closesAt } : {}) }),
         ...(band ? { band } : {}),
         ...(source ? { source } : {}),
         warm: known.length > 0,
