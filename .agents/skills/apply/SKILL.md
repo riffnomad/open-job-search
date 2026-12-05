@@ -63,7 +63,7 @@ Then draft with `--kind letter` (Opening, Body, Closing): 250 to 350 words, two 
 
 **Never send anything, fill in a website or apply on their behalf.** They paste, attach and submit. When they've sent it, `bun run ojs apply sent <id> --how "…" --json` records which versions went and how, with a sentence on how AI was used that they can give if they're ever asked.
 
-**After it's sent**, record what happens with `bun run ojs track … --json` (see AGENTS.md), always from what they tell you, each with the day it happened (ask which day when they're vague): a reply (`track <id> reply`); the interview plan when they learn it, as that company's own stages in their words (`track <id> stages --yaml`), or each stage as it comes (`track <id> stage add`); a booking, a stage done, an offer. End an application only when they say it's over (`track <id> end …`): silence is never a rejection. An application they made elsewhere goes in with `track add`.
+**After it's sent**, record what happens with `bun run ojs track … --json` (see AGENTS.md), always from what they tell you, each with the day it happened (ask which day when they're vague): a reply (`track <id> reply`); the interview plan when they learn it, as that company's own stages in their words (`track <id> stages --yaml`), or each stage as it comes (`track <id> stage add`); a booking, a stage done, an offer. End an application only when they say it's over (`track <id> end …`): silence is never a rejection. An application they made elsewhere goes in with `track add`. Step 8 ([track](../track/SKILL.md)) carries on from there: what's due, and the notes to send.
 
 ## Before finishing
 

@@ -30,6 +30,7 @@ import { checkTitles, titlesEmpty } from "./titles.ts";
 import { loadContacts } from "./network/contacts.ts";
 import { wayInForJob, wayInJobs, workspaceMatcher } from "./network/jobs.ts";
 import { applications } from "./apply/store.ts";
+import { dueNow, searchApplications, type Due } from "./apply/due.ts";
 
 export const FLOW_FILE = "flow.json";
 
@@ -102,6 +103,14 @@ export const FLOW_STEPS: readonly FlowStepInfo[] = [
     skills: ["apply"],
     scope: "search",
   },
+  {
+    id: "tracking",
+    n: 8,
+    title: "Keeping track",
+    about: "Where each application stands once it's sent: replies, each interview stage as it comes, offers and how it ended, with a nudge when a check-in or a thank-you is due. Notes are drafted for you to send.",
+    skills: ["track"],
+    scope: "search",
+  },
 ] as const;
 
 export class FlowError extends Error {
@@ -129,6 +138,8 @@ export interface FlowStatus {
   steps: FlowStepStatus[];
   /** True when every step so far is done. More steps are coming. */
   complete: boolean;
+  /** What's due today on this search's applications, soonest first: say it at the start of a session. */
+  due?: (Due & { roleId: number; company: string; title: string })[];
 }
 
 function flowPath(dir: string): string {
@@ -191,6 +202,7 @@ export async function flowStatus(opts: FlowOptions = {}): Promise<FlowStatus> {
 
   const steps: FlowStepStatus[] = [];
   let current: string | undefined;
+  let due: FlowStatus["due"];
   for (const info of FLOW_STEPS) {
     const progress: string[] = [];
     const suggestions: string[] = [];
@@ -259,6 +271,18 @@ export async function flowStatus(opts: FlowOptions = {}): Promise<FlowStatus> {
       const a = await applyProgress(person, opts.search, profile, opts);
       progress.push(...a.progress);
       suggestions.push(...a.suggestions);
+    } else if (info.id === "tracking" && opts.search) {
+      const { applications: apps } = await searchApplications(person, opts.search, opts.store ? { store: opts.store } : {});
+      const sent = apps.filter((a) => a.tracked.state !== "drafting");
+      const open = sent.filter((a) => a.tracked.state !== "ended");
+      due = dueNow(apps, opts.now);
+      const by = (st: string) => sent.filter((a) => a.tracked.state === st).length;
+      progress.push(sent.length ? `${plural(sent.length, "application")} sent: ${[["in-process", "in process"], ["offer", "with an offer"], ["sent", "waiting to hear"], ["ended", "ended"]].filter(([k]) => by(k!)).map(([k, w]) => `${by(k!)} ${w}`).join(", ")}` : "Nothing sent yet");
+      if (due.length) progress.push(`${plural(due.length, "thing")} due: \`ojs track due\``);
+      for (const d of due.slice(0, 5)) suggestions.push(`${d.company}: ${d.what}`);
+      if (sent.length) suggestions.push("Ask what's happened since last time: a reply, an interview booked, how one went. Record exactly what they say (`ojs track <id> …`), and ask for the day when it's vague");
+      if (!sent.length) blockers.push("Nothing sent yet: this step starts once an application has gone (`ojs apply sent`, or `ojs track add` for one made elsewhere).");
+      else if (open.length) blockers.push(`${plural(open.length, "application")} still open: this step is done when each has ended, on their word.`);
     }
 
     if (info.scope === "search") {
@@ -281,7 +305,7 @@ export async function flowStatus(opts: FlowOptions = {}): Promise<FlowStatus> {
     if (stepState === "locked") blockers.push(`Step ${FLOW_STEPS.find((s) => s.id === current)!.n} comes first.`);
     steps.push({ ...info, state: stepState, ...(doneAt ? { doneAt } : {}), progress, suggestions, blockers });
   }
-  return { ...(current ? { current } : {}), steps, complete: !current };
+  return { ...(current ? { current } : {}), steps, complete: !current, ...(due?.length ? { due } : {}) };
 }
 
 /** What step 5 has so far, from the job store, without fetching or asking any AI. */

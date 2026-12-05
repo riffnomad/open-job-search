@@ -6,6 +6,7 @@ import { searchDir } from "../src/paths.ts";
 import { addPerson, addSearch, preferencesFor, setFit, setPreferences } from "../src/people.ts";
 import { checkPreferences, effectivePreferences, exactPriorityWeights, hardRules, Preferences, priorityWeights, sayPriorities, setTopLevelKey, unexplained } from "../src/preferences.ts";
 import { readHistory } from "../src/profile/history.ts";
+import { loadUsualPreferences } from "../src/search.ts";
 
 const prefs = (p: Record<string, unknown>) => Preferences.parse(p);
 
@@ -112,6 +113,13 @@ describe("saving preferences", () => {
     await expect(setPreferences("workMode: [sometimes]", {}, env)).rejects.toThrow(/nothing was saved/);
     await expect(setPreferences("vibes: good", {}, env)).rejects.toThrow(/not a preference: vibes/);
     await expect(setPreferences("- a list", {}, env)).rejects.toThrow(/mapping/);
+
+    // Reminders are the person's, for every search, and never part of a search's preferences.
+    await expect(setPreferences("reminders: {checkin: 10}", {}, env)).rejects.toThrow(/add --usual/);
+    await expect(setPreferences("reminders: {checkin: -1}", { usual: true }, env)).rejects.toThrow(/nothing was saved/);
+    await setPreferences("reminders: {checkin: 10, thanks: false}", { usual: true }, env);
+    expect((await loadUsualPreferences(personFolder))?.reminders).toMatchObject({ checkin: 10, thanks: false, afterStage: 7 });
+    expect("reminders" in (await preferencesFor(personFolder, searchDir(env))).preferences).toBe(false);
 
     const cleared = await setPreferences("salary: null", {}, env);
     expect(cleared.cleared).toEqual(["salary"]);

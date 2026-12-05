@@ -22,7 +22,7 @@
  */
 import { normaliseForQuote } from "../jobs/quotes.ts";
 import { contentWords, type Entry, type EvidencePack, wordStems } from "./entries.ts";
-import { CV_SECTIONS, type Draft, FILLED_SECTIONS, LETTER_SECTIONS, type Line } from "./draft.ts";
+import { CV_SECTIONS, type Draft, FILLED_SECTIONS, isNoteKind, LETTER_SECTIONS, type Line } from "./draft.ts";
 
 export const CHECKS = {
   cites: "cites entries that exist",
@@ -42,6 +42,8 @@ export const CHECKS = {
   own: "has a sentence of their own",
   limit: "fits the form's limit",
   claims: "each claim holds against its entries alone",
+  filler: "says something: no empty follow-up phrases",
+  known: "names and numbers in a note are ones code knows",
 } as const;
 export type CheckId = keyof typeof CHECKS;
 
@@ -210,7 +212,16 @@ export const STOCK_PHRASES = [
 
 export interface CheckContext {
   pack: EvidencePack;
+  /**
+   * For a note: what code knows about this application, so a line that cites
+   * no entry can still use them: the company, the job, stage names and dates,
+   * the people they've dealt with, the person's own name.
+   */
+  known?: string[];
 }
+
+/** Follow-up phrases that say nothing: a check-in should give a reason to write. */
+export const FILLER_PHRASES = ["just checking in", "just following up", "just wanted to follow up", "touching base", "circling back", "bumping this", "any update", "any updates"] as const;
 
 /** Words a line needs a source for when it uses them: every requirement's words. */
 function requirementWords(pack: EvidencePack): Set<string> {
@@ -234,6 +245,18 @@ export function checkDraft(draft: Draft, ctx: CheckContext): CheckResult {
     stockPhrases(line, at);
     if (line.limit && line.text.length > line.limit) at("limit", "block", `${line.text.length} characters, over the form's ${line.limit}`);
     if (line.own) return; // the person's own words: they confirm them
+
+    // A note's lines about the process itself (the stage, the date, who they met) cite no entry:
+    // their names and numbers must be ones code knows, or the person confirms them.
+    if (isNoteKind(draft.kind) && !line.from.length) {
+      const known = tidy([pack.job.company, pack.job.title, pack.facts.name ?? "", ...(ctx.known ?? [])].join(" \n "));
+      const names = [...new Set(namesIn(line.text))].filter((w) => !containsWord(known, w));
+      if (names.length) at("known", "warn", `${names.map((w) => `"${w}"`).join(", ")}: not a name ojs knows for this application; check it with them`);
+      const knownNumbers = numbersIn(known);
+      const nums = numbersIn(line.text).filter((n) => !numberIsBacked(n, knownNumbers, new Set()));
+      if (nums.length) at("known", "warn", `${nums.map((n) => `"${n.raw}"`).join(", ")}: not a number or date ojs knows for this application; check it with them`);
+      return;
+    }
 
     // Cites
     const cited: Entry[] = [];
@@ -317,6 +340,13 @@ export function checkDraft(draft: Draft, ctx: CheckContext): CheckResult {
     const max = pack.choices.pages === 1 ? 500 : 950;
     if (words > max) add({ check: "length", level: "warn", message: `${words} words: likely over ${pack.choices.pages} page${pack.choices.pages === 1 ? "" : "s"} once rendered` });
     if (!draft.lines.some((l) => l.section === "Experience" || l.section === "Earlier experience")) add({ check: "section", level: "block", message: "a CV needs at least one Experience line" });
+  }
+  if (isNoteKind(draft.kind)) {
+    const max = draft.kind === "reply" ? 200 : 120;
+    if (words > max) add({ check: "length", level: "warn", message: `${words} words: a ${draft.kind === "checkin" ? "check-in" : draft.kind === "thanks" ? "thank-you" : "note"} reads best under ${max}` });
+    const t = tidy(draft.lines.map((l) => l.text).join(" "));
+    const hits = FILLER_PHRASES.filter((p) => new RegExp(`(^|[^\\p{L}])${escape(p)}($|[^\\p{L}])`, "u").test(t));
+    if (hits.length) add({ check: "filler", level: "warn", message: `${hits.map((h) => `"${h}"`).join(", ")}: give a reason to write instead (a date they gave, something new since, a question)` });
   }
   if (draft.kind === "letter") {
     if (words > 400) add({ check: "length", level: "warn", message: `${words} words: a letter reads best at 250–350` });

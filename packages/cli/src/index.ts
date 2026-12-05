@@ -178,6 +178,7 @@ const { values, positionals } = parseArgs({
     deadline: { type: "string" },
     link: { type: "string" },
     sent: { type: "string" },
+    stage: { type: "string" },
   },
 });
 

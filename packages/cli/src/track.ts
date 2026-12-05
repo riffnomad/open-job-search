@@ -2,8 +2,19 @@ import {
   activePerson,
   activeSearch,
   applicationDir,
-  applications,
   describeEvent,
+  type Due,
+  dueFor,
+  dueNow,
+  isDue,
+  isReady,
+  latest,
+  loadUsualPreferences,
+  NOTE_KINDS,
+  type NoteKind,
+  reminderSettings,
+  searchApplications,
+  searchDir,
   type Job,
   markSent,
   type NewEvent,
@@ -56,11 +67,14 @@ interface Flags {
   how?: string;
   yes?: boolean;
   json?: boolean;
+  to?: string;
+  stage?: string;
 }
 
 export const TRACK_HELP = `Tracking (where each application stands after it's sent; recorded only from what the person says):
-  track                           Every application in this search: where it stands and the next stage
-  track <id>                      One application: sent, replies, its interview stages, offer, how it ended
+  track                           Every application in this search: where it stands, the next stage, what's due
+  track due                       Only what's due today: check-ins, thank-yous, a stage tomorrow, an offer's deadline
+  track <id>                      One application: sent, replies, its interview stages, offer, how it ended, what's coming
   track <id> reply [--from …] [--note …]                  The company replied
   track <id> stages --yaml '[…]'  The whole interview plan, when they know it: stage names in order, in their
                                   words, each with an optional type (${STAGE_TYPES.join(", ")})
@@ -73,9 +87,15 @@ export const TRACK_HELP = `Tracking (where each application stands after it's se
   track <id> end ${OUTCOMES.join("|")} [--reason "…"]   Only when they say so
   track <id> reopen               It started again after it ended
   track <id> note "<text>"        Anything else worth keeping
+  track <id> contact "<who>"      Someone there they can write to (a recruiter, the hiring manager), as they give it
+  track <id> sent-note --note ${NOTE_KINDS.join("|")} [--stage <stage>] [--to …]
+                                  They sent a note themselves (drafted with apply draft <id> --kind <note>; the
+                                  latest ready version of it is noted)
   track add --company … --title … [--link …] [--sent <date> --how "…"]   An application made outside ojs
   track undo <id> [--yes]         Take back the last thing recorded (shows it first)
   Every record takes --on <date> for the day it happened (default today). A vague day ("last week"): ask which.
+  Reminders are counted in working days; change them with prefs set --usual --yaml "reminders: {checkin: 10}"
+  (checkin, secondCheckin, askNoReply in days, afterHeardBy, afterStage, thanks, dayBefore, offerDeadline; 0 or false: off).
 `;
 
 function who(): { person: string; search: string } {
@@ -119,7 +139,8 @@ const pick = <T extends string>(v: string | undefined, all: readonly T[], what: 
 
 export async function trackCommand(args: string[], f: Flags, out: Out): Promise<void> {
   const [first, ...rest] = args;
-  if (first === undefined) return listCommand(out);
+  if (first === undefined) return listCommand(out, false);
+  if (first === "due") return listCommand(out, true);
   if (first === "add") return addCommand(f, out);
   if (first === "undo") return undoCommand(rest, f, out);
   const id = idOf(first, "<id> [reply|stages|stage|offer|end|reopen|note]");
@@ -128,9 +149,14 @@ export async function trackCommand(args: string[], f: Flags, out: Out): Promise<
   const [sub, ...more] = rest;
   if (sub === undefined) return showCommand(app, out);
   const event = eventFor(sub, more, f);
+  if (event.kind === "note-sent") {
+    const v = await latest(app.dir, event.note);
+    if (v && isReady(v)) event.version = v.version;
+  }
   const r = await recordEvent(app.dir, event);
-  const human = [`${app.company}, ${app.title}: ${describeEvent(r.event, r.tracked)} (${r.event.at}).`, ...r.hints.map((h) => `Note: ${h}`), "", ...trackText(r.tracked)];
-  out(human.join("\n"), { roleId: id, company: app.company, title: app.title, recorded: r.event, hints: r.hints, ...view(r.tracked) });
+  const coming = dueFor(r.tracked, { reminders: await reminders(w.person) });
+  const human = [`${app.company}, ${app.title}: ${describeEvent(r.event, r.tracked)} (${r.event.at}).`, ...r.hints.map((h) => `Note: ${h}`), "", ...trackText(r.tracked), ...comingText(coming, id)];
+  out(human.join("\n"), { roleId: id, company: app.company, title: app.title, recorded: r.event, hints: r.hints, ...view(r.tracked), coming });
 }
 
 /** What was said, as one event. */
@@ -161,8 +187,18 @@ function eventFor(sub: string, more: string[], f: Flags): NewEvent {
       if (!text) throw new SourceError('usage: ojs track <id> note "<text>"');
       return { kind: "note", ...at, text };
     }
+    case "contact": {
+      const whom = more.join(" ").trim();
+      if (!whom) throw new SourceError('usage: ojs track <id> contact "<who>" (a name and how to reach them, as they give it)');
+      return { kind: "contact", ...at, who: whom };
+    }
+    case "sent-note": {
+      const note = pick<NoteKind>(f.note, NOTE_KINDS, "--note");
+      if (!note) throw new SourceError(`which note did they send? --note ${NOTE_KINDS.join("|")}`);
+      return { kind: "note-sent", ...at, note, ...(f.stage ? { stage: f.stage } : {}), ...(f.to ? { to: f.to } : {}) };
+    }
     default:
-      throw new SourceError(`unknown "track <id> ${sub}". It takes reply, stages, stage, offer, end, reopen or note`);
+      throw new SourceError(`unknown "track <id> ${sub}". It takes reply, stages, stage, offer, end, reopen, note, contact or sent-note`);
   }
 }
 
@@ -204,37 +240,58 @@ function view(t: Tracked) {
   return { ...rest, events: events.length };
 }
 
+const reminders = async (person: string) => reminderSettings((await loadUsualPreferences(personDir(undefined, person)))?.reminders);
+
+/** One due item in plain words, with what to run. */
+function dueLine(d: Due, roleId: number): string {
+  const how =
+    d.nobody ? `nobody to write to yet: a contact there could help (ojs jobs paths ${roleId}), or ojs track ${roleId} contact "<who>" if they have one`
+    : d.note ? `draft it with ojs apply draft ${roleId} --kind ${d.note}${d.to.length ? `; to ${d.to.join(" or ")}` : ""}; once sent: ojs track ${roleId} sent-note --note ${d.note}${d.stage ? ` --stage ${d.stage.id}` : ""}`
+    : d.kind === "how-did-it-go" ? `ojs track ${roleId} stage ${d.stage!.id} done (or passed, not-passed, or booked --on for a new date)`
+    : d.kind === "ask-no-reply" ? `only if they say so: ojs track ${roleId} end no-reply`
+    : "";
+  return `${d.what}${how ? `\n      ${how}` : ""}`;
+}
+
+/** What's coming on one application, due or not. */
+function comingText(coming: Due[], roleId: number): string[] {
+  if (!coming.length) return [];
+  const d = today();
+  return ["", "Coming up:", ...coming.filter((x) => !x.until || x.until >= d).map((x) => `  ${isDue(x, d) ? (x.on < d ? `due since ${x.on}` : "due today") : `from ${x.on}`}: ${dueLine(x, roleId)}`)];
+}
+
 async function showCommand(app: App, out: Out): Promise<void> {
   const t = await tracked(app.dir);
   const human = [`${app.company}, ${app.title} (${app.roleId})`, ...trackText(t)];
   if (app.adClosed && t.state !== "ended") human.push("Every ad for this job has closed since. That isn't a no: they may still be choosing.");
   if (!t.events.length && !t.sent.length) human.push(`Nothing recorded yet. When they've sent it: ojs apply sent ${app.roleId} --how "…"; when the company replies: ojs track ${app.roleId} reply.`);
-  out(human.join("\n"), { roleId: app.roleId, company: app.company, title: app.title, adClosed: app.adClosed, ...view(t), history: t.events.map((e) => ({ at: e.at, what: describeEvent(e, t) })) });
+  const w = who();
+  const all = await searchApplications(personDir(undefined, w.person), searchDir(undefined, w.person));
+  const coming = all.applications.find((a) => a.roleId === app.roleId)?.due ?? dueFor(t, { reminders: all.reminders });
+  human.push(...comingText(coming, app.roleId));
+  out(human.join("\n"), { roleId: app.roleId, company: app.company, title: app.title, adClosed: app.adClosed, ...view(t), coming, history: t.events.map((e) => ({ at: e.at, what: describeEvent(e, t) })) });
 }
 
-async function listCommand(out: Out): Promise<void> {
+async function listCommand(out: Out, dueOnly: boolean): Promise<void> {
   const w = who();
-  const apps = await applications(personDir(undefined, w.person), w.search);
-  const store = openStore(storePath());
-  const rows: { roleId: number; company: string; title: string; state: Tracked["state"]; outcome?: Outcome; next?: { name: string; on?: string; status: string }; lastActivity?: string; adClosed: boolean }[] = [];
-  try {
-    for (const a of apps) {
-      const t = await tracked(a.dir);
-      const r = roleWithAds(store, a.roleId);
-      rows.push({
-        roleId: a.roleId,
-        company: r?.company ?? a.folder,
-        title: r?.title ?? "",
-        state: t.state,
-        ...(t.ended ? { outcome: t.ended.outcome } : {}),
-        ...(t.next ? { next: { name: t.next.name, status: t.next.status, ...(t.next.on ? { on: t.next.on } : {}) } } : {}),
-        ...(t.lastActivity ? { lastActivity: t.lastActivity } : {}),
-        adClosed: !!r && r.ads.length > 0 && r.ads.every((x) => x.closedAt),
-      });
-    }
-  } finally {
-    store.close();
-  }
+  const { reminders: settings, applications: apps } = await searchApplications(personDir(undefined, w.person), searchDir(undefined, w.person));
+  const due = dueNow(apps);
+  const dueText = due.length ? ["", `Due now (${due.length}):`, ...due.map((d) => `  ${String(d.roleId).padStart(5)}  ${d.company}: ${dueLine(d, d.roleId)}`)] : ["", "Nothing due today."];
+  if (dueOnly) return out([`${w.person}, ${w.search}: what's due`, ...dueText.slice(1)].join("\n"), { search: w, due, reminders: settings });
+  const rows = apps.map((a) => {
+    const t = a.tracked;
+    return {
+      roleId: a.roleId,
+      company: a.company,
+      title: a.title,
+      state: t.state,
+      ...(t.ended ? { outcome: t.ended.outcome } : {}),
+      ...(t.next ? { next: { name: t.next.name, status: t.next.status, ...(t.next.on ? { on: t.next.on } : {}) } } : {}),
+      ...(t.lastActivity ? { lastActivity: t.lastActivity } : {}),
+      adClosed: a.adClosed,
+      due: due.filter((d) => d.roleId === a.roleId).length,
+    };
+  });
   const order: Tracked["state"][] = ["offer", "in-process", "sent", "drafting", "ended"];
   rows.sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || (b.lastActivity ?? "").localeCompare(a.lastActivity ?? ""));
   const counts = Object.fromEntries(order.map((s) => [s, rows.filter((r) => r.state === s).length]));
@@ -243,12 +300,13 @@ async function listCommand(out: Out): Promise<void> {
     ? [
         `${w.person}, ${w.search}: ${order.filter((s) => counts[s]).map((s) => `${counts[s]} ${label[s]}`).join(", ")}`,
         ...rows.map((r) => {
-          const bits = [r.state === "ended" ? `ended: ${OUTCOME_TEXT[r.outcome!]}` : label[r.state], r.next ? `next: ${r.next.name}${r.next.on ? ` ${showDay(r.next.on)}` : ""}` : "", r.lastActivity ? `last ${r.lastActivity}` : "", r.adClosed && r.state !== "ended" ? "ad closed" : ""].filter(Boolean);
+          const bits = [r.state === "ended" ? `ended: ${OUTCOME_TEXT[r.outcome!]}` : label[r.state], r.next ? `next: ${r.next.name}${r.next.on ? ` ${showDay(r.next.on)}` : ""}` : "", r.lastActivity ? `last ${r.lastActivity}` : "", r.adClosed && r.state !== "ended" ? "ad closed" : "", r.due ? `${r.due} due` : ""].filter(Boolean);
           return `  ${String(r.roleId).padStart(5)}  ${r.company}, ${r.title}: ${bits.join("; ")}`;
         }),
+        ...dueText,
       ]
     : ["No applications in this search yet. They start with ojs apply pack <id>, or ojs track add for one made elsewhere."];
-  out(human.join("\n"), { search: w, counts, applications: rows });
+  out(human.join("\n"), { search: w, counts, applications: rows, due, reminders: settings });
 }
 
 const slug = (s: string) =>
