@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Config, ConfigError, createProvider, loadConfig, ProviderError, resolveProvider, saveConfig } from "../src/index.ts";
@@ -30,6 +30,30 @@ describe("agent-cli provider", () => {
       timeoutMs: 5000,
     });
     await expect(p.generateText({ prompt: "x" })).rejects.toThrow(/not installed/);
+  });
+
+  test("runs claude as a plain model: no tools, MCP servers or skills, and our system prompt in a file", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ojs-fake-claude-"));
+    try {
+      // Stands in for claude: prints its args, the system prompt file it was given, and its stdin.
+      const fake = join(dir, "claude");
+      await writeFile(fake, `#!/bin/sh\nfor a in "$@"; do printf '[%s]' "$a"; done\necho\nwhile [ $# -gt 0 ]; do [ "$1" = --system-prompt-file ] && cat "$2" && echo; shift; done\ncat\n`);
+      await chmod(fake, 0o755);
+      const p = createProvider("claude-cli", { type: "agent-cli", preset: "claude", command: fake, timeoutMs: 5000 });
+      const [args, system, stdin] = (await p.generateText({ system: "SYS", prompt: "hello" })).split("\n");
+      expect(args).toContain("[--tools][]");
+      expect(args).toContain("[--strict-mcp-config]");
+      expect(args).toContain("[--disable-slash-commands]");
+      expect(args).toContain("[--system-prompt-file]");
+      expect(system).toBe("SYS");
+      expect(stdin).toBe("hello");
+      // No system prompt of the caller's: still a short one of ours, never the CLI's own.
+      const [args2, system2] = (await p.generateText({ prompt: "hi" })).split("\n");
+      expect(args2).toContain("[--system-prompt-file]");
+      expect(system2).toContain("Do what the request below asks");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   test("rejects unknown presets without a command", () => {

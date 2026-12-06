@@ -27,3 +27,4 @@ export * from "./profile/edit.ts";
 export * from "./interview/index.ts";
 export * from "./offers/index.ts";
 export * from "./planrun.ts";
+export * from "./talk/index.ts";

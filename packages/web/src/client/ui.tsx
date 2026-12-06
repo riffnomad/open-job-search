@@ -75,8 +75,9 @@ export function usageLine(t: Pick<Task, "inputTokens" | "outputTokens" | "costUs
  * and Stop. A reload picks up where it was (the stream replays). Progress is
  * announced without moving focus, and there's no time limit.
  */
-export function TaskView({ id, onEnd }: { id: string; onEnd: (task: Task) => void }) {
+export function TaskView({ id, onEnd, hint }: { id: string; onEnd: (task: Task) => void; /** Shown once it's been a while, so a long wait doesn't look stuck. */ hint?: string }) {
   const [steps, setSteps] = useState<string[]>([]);
+  const [seconds, setSeconds] = useState(0);
   const [chars, setChars] = useState(0);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<unknown>();
@@ -92,7 +93,11 @@ export function TaskView({ id, onEnd }: { id: string; onEnd: (task: Task) => voi
       ended.current = true;
       get<{ task: Task }>(`/api/tasks/${id}`).then((r) => onEnd(r.task), setError);
     });
-    return () => es.close();
+    const tick = setInterval(() => setSeconds((n) => n + 1), 1000);
+    return () => {
+      es.close();
+      clearInterval(tick);
+    };
   }, [id]);
 
   const stop = () => {
@@ -103,7 +108,7 @@ export function TaskView({ id, onEnd }: { id: string; onEnd: (task: Task) => voi
   return (
     <section className="task" aria-busy="true">
       <ul className="steps">
-        {steps.map((s, i) => (
+        {steps.slice(0, -1).map((s, i) => (
           <li key={i}>{s}</li>
         ))}
       </ul>
@@ -111,6 +116,11 @@ export function TaskView({ id, onEnd }: { id: string; onEnd: (task: Task) => voi
         <span className="pulse" aria-hidden="true" />
         {steps.at(-1) ?? "Starting…"}
       </p>
+      {seconds >= 3 && (
+        <p className="small">
+          {seconds}s so far.{seconds >= 8 && hint ? ` ${hint}` : ""}
+        </p>
+      )}
       {chars > 0 && <p className="small">The AI has written {plural(chars, "character")} so far.</p>}
       <ErrorBox error={error} />
       <div className="actions">

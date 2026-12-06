@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type GenerateRequest, type LLMProvider, ProviderAbortError, type ProviderEvent, ProviderError } from "../types.ts";
@@ -15,6 +15,11 @@ export interface AgentCliPreset {
   verified: boolean;
   /** Args to use instead when the caller wants progress, and how to read their output line by line. */
   stream?: { args: string[]; format: "claude-stream-json" };
+  /**
+   * Flag that reads the system prompt from a file, replacing the CLI's own.
+   * Without it the system prompt leads the input.
+   */
+  systemFileFlag?: string;
 }
 
 /** What one line of streamed output says: text so far, what was used, or the final answer. */
@@ -52,6 +57,9 @@ export function parseClaudeStreamLine(line: string): StreamLine[] {
   return [];
 }
 
+/** What makes `claude -p` a plain model rather than a coding agent. */
+const CLAUDE_PLAIN = ["--no-session-persistence", "--tools", "", "--strict-mcp-config", "--disable-slash-commands"];
+
 /**
  * Built-in presets for agent CLIs people already pay for and are signed in
  * to. `{prompt}` in args is replaced with the prompt; if absent, the prompt
@@ -59,12 +67,17 @@ export function parseClaudeStreamLine(line: string): StreamLine[] {
  * no project files to read or change.
  */
 export const AGENT_CLI_PRESETS: Record<string, AgentCliPreset> = {
+  // Claude Code as a plain model: no tools, no MCP servers, no skills, and our
+  // system prompt in place of its own. Its own prompt changes between calls, so
+  // nothing could be reused from one call to the next; ours stays the same, so
+  // the provider's prompt cache makes later turns of a conversation cheap.
   claude: {
     command: "claude",
-    args: ["-p", "--no-session-persistence", "--output-format", "text"],
+    args: ["-p", ...CLAUDE_PLAIN, "--output-format", "text"],
     modelFlag: "--model",
     verified: true,
-    stream: { args: ["-p", "--no-session-persistence", "--output-format", "stream-json", "--verbose", "--include-partial-messages"], format: "claude-stream-json" },
+    stream: { args: ["-p", ...CLAUDE_PLAIN, "--output-format", "stream-json", "--verbose", "--include-partial-messages"], format: "claude-stream-json" },
+    systemFileFlag: "--system-prompt-file",
   },
   codex: {
     command: "codex",
@@ -127,10 +140,13 @@ export class AgentCliProvider implements LLMProvider {
 
   async generateText(req: GenerateRequest): Promise<string> {
     if (req.signal?.aborted) throw new ProviderAbortError(this.id);
-    // Agent CLIs have no separate system channel, so the system prompt leads the input.
-    const fullPrompt = req.system ? `${req.system}\n\n---\n\n${req.prompt}` : req.prompt;
     const workdir = await mkdtemp(join(tmpdir(), "ojs-agent-"));
     try {
+      // A CLI that takes a system prompt file gets one (never with custom args); otherwise the system prompt leads the input.
+      // A call without one still gets a short one, so the CLI's own long prompt is never sent.
+      const systemFile = this.preset?.systemFileFlag && !this.opts.args ? join(workdir, "system.txt") : undefined;
+      if (systemFile) await writeFile(systemFile, req.system ?? "Do what the request below asks, and answer with only what it asks for.");
+      const fullPrompt = req.system && !systemFile ? `${req.system}\n\n---\n\n${req.prompt}` : req.prompt;
       // Streamed output only for presets that have it and callers that want it, and never with custom args.
       const stream = req.onEvent && !this.opts.args ? this.preset?.stream : undefined;
       const base = stream ? stream.args : this.args;
@@ -138,6 +154,7 @@ export class AgentCliProvider implements LLMProvider {
       const args = base.map((a) => a.replaceAll("{prompt}", fullPrompt));
       // Appended, not prepended: presets may start with a subcommand (`codex exec`, `opencode run`).
       if (this.opts.model && this.preset?.modelFlag) args.push(this.preset.modelFlag, this.opts.model);
+      if (systemFile) args.push(this.preset!.systemFileFlag!, systemFile);
       const outFile = this.preset?.outputFileFlag ? join(workdir, "answer.txt") : undefined;
       if (outFile) args.push(this.preset!.outputFileFlag!, outFile);
 

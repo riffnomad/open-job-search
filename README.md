@@ -71,7 +71,7 @@ bun run ojs profile                 # overview of your profile
 bun run ojs profile import          # import new files in your documents folder (shows changes, asks first)
 bun run ojs profile gaps            # what's missing in each role
 bun run ojs profile edit [role]     # open in your editor, checked when you save
-bun run ojs web                     # the local web app (early: step 1, your CV and profile, so far)
+bun run ojs web                     # the local web app (early: steps 1 to 4 so far)
 bun run ojs help                    # everything else
 ```
 
