@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { pathsCommand } from "./contacts.ts";
+import { PLAN_HELP, planCommand, pruneCommand } from "./plan.ts";
 import {
   activePerson,
   activeSearch,
@@ -101,6 +102,7 @@ import {
   fitCounts,
   LIST_LIMIT,
   markSeen,
+  newSinceLooked,
   NUDGE_AFTER,
   type Nudge,
   type Preferences,
@@ -152,7 +154,7 @@ export const JOBS_HELP = `Jobs (fetching job ads from the sources):
                                   (Reed, Workday, Dice; LinkedIn when switched on). Others can't be checked:
                                   open the link. A closed ad never ends an application. Ads seen open in the
                                   last day aren't asked about again; --again checks them too
-  jobs save <id> [<id>…]          Keep a job: listed first, even after its ad closes. --why "…"
+${PLAN_HELP}  jobs save <id> [<id>…]          Keep a job: listed first, even after its ad closes. --why "…"
   jobs dismiss <id> [<id>…] --reason <reason> [--why "…"]
                                   Hide a job. Reasons: place, work-mode, pay, too-junior, too-senior, company,
                                   contract, skills, judgment (the band was wrong, not what they want), other.
@@ -216,6 +218,8 @@ interface Flags {
   reason?: string;
   changed?: boolean;
   kept?: boolean;
+  days?: string;
+  os?: string;
 }
 
 type Tag = TitleCall["verdict"] | "unjudged";
@@ -780,7 +784,8 @@ function showTriage(r: Read, t: Triage, groups: Shown[], st: { person: string; s
     saved.length && `${saved.length} saved`,
     dismissed.length && `${dismissed.length} dismissed`,
   ].filter(Boolean);
-  const human: string[] = [`${r.heading}: ${active.length} job${active.length === 1 ? "" : "s"}${summary.length ? ` · ${summary.join(" · ")}` : ""}`, ...r.notes];
+  const fresh = newSinceLooked(t.views.values());
+  const human: string[] = [`${r.heading}: ${active.length} job${active.length === 1 ? "" : "s"}${summary.length ? ` · ${summary.join(" · ")}` : ""}`, ...(fresh.count ? [`${fresh.say} since you last looked.`] : []), ...r.notes];
   for (const s of sections) {
     if (!s.items.length && s.title !== "Strong and good") continue;
     while (human.at(-1) === "") human.pop();
@@ -828,6 +833,7 @@ function showTriage(r: Read, t: Triage, groups: Shown[], st: { person: string; s
     titlesFrom: st ? { person: st.person, search: st.search } : null,
     bands: { ...bands, ruledOut: ruledOut.length, notJudged: notJudged.length, saved: saved.length, dismissed: dismissed.length },
     todo,
+    newSinceLooked: { count: fresh.count, strong: fresh.strong, good: fresh.good },
     ...(more.size ? { moreAt: Object.fromEntries(more) } : {}),
     ...(t.nudges.length ? { nudges: t.nudges } : {}),
     shown: shown.length,
@@ -1426,6 +1432,10 @@ export async function jobsCommand(rest: string[], f: Flags, out: Out): Promise<v
       return showCommand(args, f, out);
     case "check":
       return checkCommand(args, f, out);
+    case "plan":
+      return planCommand(args, f, out);
+    case "prune":
+      return pruneCommand(f, out);
     case "brief":
       return briefCommand(out);
     case "facts":

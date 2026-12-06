@@ -17,7 +17,8 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { isOwnBoard } from "./jobs/index.ts";
 import { openStore, storePath } from "./jobs/store.ts";
-import { dismissNudges, roleViews, todoFor } from "./jobs/triage.ts";
+import { planFor, sayEvery } from "./jobs/plan.ts";
+import { dismissNudges, newSinceLooked, roleViews, todoFor } from "./jobs/triage.ts";
 import { profileBrief } from "./profile/brief.ts";
 import { documentsDir, personDir } from "./paths.ts";
 import { findGaps } from "./profile/gaps.ts";
@@ -366,18 +367,21 @@ async function jobsProgress(
     const judged = live.filter((v) => v.current).length;
     const saved = count((v) => v.state.state === "saved");
     const dismissed = views.filter((v) => v.state.state === "dismissed").length;
-    const fresh = count((v) => v.state.state === "new");
+    const fresh = newSinceLooked(live);
+    const plan = planFor(store, who, opts.now);
     const progress = [
-      `${plural(live.length, "job")} found${fresh ? `, ${fresh} not looked at yet` : ""}`,
+      `${plural(live.length, "job")} found${fresh.count ? `, ${fresh.say} since they last looked` : ""}`,
       judged ? `${judged} judged: ${Object.entries(bands).filter(([, n]) => n).map(([b, n]) => `${n} ${b}`).join(", ") || "none in a band"}${ruledOut ? `, ${ruledOut} ruled out` : ""}` : "None judged yet",
       `${saved} saved, ${dismissed} dismissed`,
+      plan?.items.length ? `Plan: ${plural(plan.items.length, "board")} to look at every ${sayEvery(plan.everyHours)}${plan.lastRun ? `, last run ${plan.lastRun.slice(0, 10)}` : ", not run yet"}` : "No plan yet for looking again",
     ];
     const suggestions: string[] = [];
     if (live.some((v) => todoFor(v))) suggestions.push("Some jobs still need reading or judging: `ojs jobs todo` lists the ones like theirs first");
-    if (bands.strong! + bands.good! > 0 && fresh) suggestions.push("Go through the strong and good jobs with them, with the reasons: `ojs jobs list`");
+    if (bands.strong! + bands.good! > 0 && fresh.count) suggestions.push("Go through the strong and good jobs with them, with the reasons: `ojs jobs list`");
     if (judged && !saved) suggestions.push("Save the ones they'd apply to (`ojs jobs save`), and ask why when they dismiss one");
     for (const n of dismissNudges(store, who.person, who.search)) suggestions.push(`They've dismissed ${n.count} jobs as "${n.says}": ask whether ${n.prefs.join(" or ") || "a preference"} should change, then \`ojs jobs nudge ${n.reason}\``);
-    suggestions.push("Before finishing, make a plan with them: which job boards, how often to look again, and what to do with saved jobs");
+    if (!plan?.items.length) suggestions.push("Before finishing, make a plan with them: which job boards and company boards to look at again (`ojs jobs plan add`), how often (`ojs jobs plan every 2d`), and whether to have it run by itself (`ojs worker setup`)");
+    else if (plan.due) suggestions.push("The plan is due: `ojs jobs plan run` looks again now (or set up the worker to do it by itself: `ojs worker setup`)");
     return { found: views.length, progress, suggestions };
   } finally {
     store.close();

@@ -33,6 +33,7 @@ import { TRACK_HELP, trackCommand } from "./track.ts";
 import { INTERVIEW_HELP, interviewCommand } from "./interview.ts";
 import { OFFER_HELP, offerCommand } from "./offer.ts";
 import { PEOPLE_HELP, personCommand, searchCommand, workingOnSummary } from "./people.ts";
+import { WORKER_HELP, workerCommand } from "./plan.ts";
 import { PREFS_HELP, prefsCommand } from "./prefs.ts";
 import { PRIVACY_HELP, privacyCommand } from "./privacy.ts";
 import { PROFILE_HELP, profileCommand } from "./profile.ts";
@@ -67,6 +68,7 @@ ${PREFS_HELP}
 ${FLOW_HELP}
 ${PROFILE_HELP}
 ${JOBS_HELP}
+${WORKER_HELP}
 ${PAY_HELP}
 ${CONTACTS_HELP}
 ${APPLY_HELP}
@@ -185,6 +187,8 @@ const { values, positionals } = parseArgs({
     link: { type: "string" },
     sent: { type: "string" },
     stage: { type: "string" },
+    days: { type: "string" },
+    os: { type: "string" },
   },
 });
 
@@ -363,6 +367,8 @@ async function main(): Promise<void> {
     case "companies":
     case "company":
       return companiesCommand(cmd, rest, values, out);
+    case "worker":
+      return workerCommand(rest, values, out);
     case "doctor":
       return doctor();
     default:

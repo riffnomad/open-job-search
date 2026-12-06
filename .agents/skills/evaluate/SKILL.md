@@ -58,8 +58,10 @@ People who make a concrete plan send more applications and get more offers, with
 - how often to look again (new ads get most of their applicants in the first few days, so every day or two for a busy search, weekly for a narrow one);
 - what to do with saved jobs, and by when.
 
+Save the boards in the plan so it can run again without you: `jobs plan add search <job board> "<words>" --where <place>` for each job board search, `jobs plan add board <source> <board>` for each company to check directly, and `jobs plan every 2d` (or `1d`, `1w`). `jobs plan --json` shows it. To have it run by itself, offer `ojs worker setup`: it prints a scheduler file for their computer, with how to install and remove it. They install it themselves, and ojs never changes their system. The worker only fetches and saves, so it costs nothing and never uses their AI. New jobs wait as `new` until the next session.
+
 Write it back to them so they can keep it. Then, when they're happy, `bun run ojs flow done jobs --json`. Step 6 ([warm-paths](../warm-paths/SKILL.md)) finds a way in to the jobs they saved.
 
 ## Later
 
-Whenever they come back: `jobs list` for what's new, `jobs todo` for what's left, then section 3. If their preferences or profile change, fits go out of date by themselves and `jobs todo` lists them again.
+Whenever they come back: `jobs plan run` if the plan is due and no worker runs it (`flow` says so), then `jobs todo` to read and judge what's new, then `jobs list` (`newSinceLooked`: "6 new since you last looked (2 strong)"), then section 3. If their preferences or profile change, fits go out of date by themselves and `jobs todo` lists them again.

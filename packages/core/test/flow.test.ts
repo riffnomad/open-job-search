@@ -109,7 +109,7 @@ describe("flow", () => {
     setRoleState(store, { person: "sam", search: "eng", roleId: saved.byJob.get(jobs[0]!.id)!.roleId, state: "dismissed", reason: "place", by: "person" });
     store.close();
     const s5 = (await flowStatus(eng)).steps[4]!;
-    expect(s5.progress).toEqual(["2 jobs found, 2 not looked at yet", "None judged yet", "0 saved, 1 dismissed", "Other searches still to do: Management"]);
+    expect(s5.progress).toEqual(["2 jobs found, 2 new since they last looked", "None judged yet", "0 saved, 1 dismissed", "No plan yet for looking again", "Other searches still to do: Management"]);
     expect(s5.suggestions[0]).toMatch(/ojs jobs todo/);
     expect(s5.suggestions.at(-1)).toMatch(/make a plan/);
     expect(s5.blockers).toEqual([]);
