@@ -189,6 +189,32 @@ const MIGRATIONS: string[] = [
      UNIQUE (person, search, kind, source, board, words, place, country),
      FOREIGN KEY (person, search) REFERENCES plans(person, search) ON DELETE CASCADE
    );`,
+  // 9: tasks. Long AI jobs started from the web app, and what each said as it ran, so a page that reloads
+  // picks up where it was. Events are numbered per task.
+  `CREATE TABLE tasks (
+     id TEXT PRIMARY KEY,
+     person TEXT NOT NULL,
+     search TEXT NOT NULL DEFAULT '',
+     kind TEXT NOT NULL,
+     title TEXT NOT NULL,
+     status TEXT NOT NULL CHECK (status IN ('running', 'done', 'failed', 'stopped')),
+     result TEXT,
+     error TEXT,
+     input_tokens INTEGER NOT NULL DEFAULT 0,
+     output_tokens INTEGER NOT NULL DEFAULT 0,
+     cost_usd REAL,
+     started_at TEXT NOT NULL,
+     ended_at TEXT
+   );
+   CREATE INDEX tasks_person ON tasks(person, started_at);
+   CREATE TABLE task_events (
+     task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+     seq INTEGER NOT NULL,
+     type TEXT NOT NULL,
+     data TEXT NOT NULL,
+     at TEXT NOT NULL,
+     PRIMARY KEY (task_id, seq)
+   );`,
 ];
 
 export const STORE_VERSION = MIGRATIONS.length;

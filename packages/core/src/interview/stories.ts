@@ -12,7 +12,7 @@
  *
  * Code only, no AI.
  */
-import { readFile, rename, writeFile, mkdir } from "node:fs/promises";
+import { readFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml, stringify } from "yaml";
 import { z } from "zod";
@@ -21,6 +21,7 @@ import type { Profile } from "../profile/load.ts";
 import { checkDraft, type Finding } from "../apply/checks.ts";
 import type { Draft } from "../apply/draft.ts";
 import { contentWords, evidencePack, MATCH_AT, type EvidencePack, type MatchedRequirement } from "../apply/entries.ts";
+import { writeAtomic } from "../files.ts";
 
 export const STORIES_FILE = "stories.yaml";
 
@@ -112,8 +113,7 @@ export async function readStories(profileDir: string): Promise<Story[]> {
 async function writeStories(profileDir: string, stories: Story[]): Promise<void> {
   await mkdir(profileDir, { recursive: true });
   const path = join(profileDir, STORIES_FILE);
-  await writeFile(`${path}.tmp`, stringify(stories, { lineWidth: 0 }));
-  await rename(`${path}.tmp`, path);
+  await writeAtomic(path, stringify(stories, { lineWidth: 0 }));
 }
 
 /** The pack a story is checked against: every entry in the profile, no job. */

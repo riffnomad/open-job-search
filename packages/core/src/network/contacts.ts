@@ -8,12 +8,13 @@
  * Contacts never go in the brief or the fit question, and never change a
  * job's band.
  */
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 import { companyNameKey, slugOf } from "../jobs/companies.ts";
 import { SourceError } from "../jobs/source.ts";
+import { writeAtomic } from "../files.ts";
 
 export const CONTACTS_FILE = "contacts.yaml";
 
@@ -94,10 +95,7 @@ const HEADER = "# People chosen to help find a way in to jobs. Only the people p
 
 async function saveContacts(personDir: string, contacts: Contact[]): Promise<void> {
   const path = contactsPath(personDir);
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.tmp-${process.pid}`;
-  await writeFile(tmp, HEADER + stringifyYaml({ version: 1, contacts }), { mode: 0o600 });
-  await rename(tmp, path);
+  await writeAtomic(path, HEADER + stringifyYaml({ version: 1, contacts }));
 }
 
 const sameCompany = (a?: string, b?: string) => companyNameKey(a ?? "") === companyNameKey(b ?? "");

@@ -15,7 +15,7 @@
  *
  * Code only, no AI.
  */
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
@@ -25,6 +25,7 @@ import type { Tracked } from "../apply/track.ts";
 import { findQuote, normaliseForQuote } from "../jobs/quotes.ts";
 import { SourceError } from "../jobs/source.ts";
 import type { Story } from "./stories.ts";
+import { writeAtomic } from "../files.ts";
 
 /** What a behavioural answer is marked on. */
 export const BEHAVIOURAL_MARKS = {
@@ -261,8 +262,7 @@ export async function saveSession(appDir: string, session: Session, o: { stage?:
   const n = (await sessionFiles(appDir)).filter((f) => f.startsWith(`${prefix}-`)).length + 1;
   const saved: SavedSession = { id: `${prefix}-${n}`, ...(o.stage ? { stage: o.stage } : {}), saved: (o.now ?? new Date()).toISOString(), session };
   const file = join(dir, `${saved.id}.json`);
-  await writeFile(`${file}.tmp`, JSON.stringify(saved, null, 2) + "\n");
-  await rename(`${file}.tmp`, file);
+  await writeAtomic(file, JSON.stringify(saved, null, 2) + "\n");
   return { ...saved, file };
 }
 

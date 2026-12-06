@@ -178,3 +178,17 @@ export function searchDir(env?: Env, person = activePerson(env)): string {
   }
   return join(searchesDir(env, person), id);
 }
+
+/**
+ * The environment for working on one person and search, named outright, as
+ * the web app does on every request: no `active.json`, so the browser and the
+ * terminal agent can each work on someone different. Throws PersonError when
+ * the person or search isn't there.
+ */
+export function envFor(env: Env, person: string, search?: string): Env {
+  const ids = personIds(env);
+  if (!ids.includes(person)) throw new PersonError(`no one called "${person}" here.`);
+  if (search !== undefined && !searchIds(env, person).includes(search)) throw new PersonError(`${person} has no search called "${search}".`);
+  const { OJS_SEARCH: _, ...rest } = env;
+  return { ...rest, OJS_PERSON: person, ...(search !== undefined ? { OJS_SEARCH: search } : {}) };
+}

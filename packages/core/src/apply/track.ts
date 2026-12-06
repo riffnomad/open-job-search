@@ -15,7 +15,7 @@
  *
  * Code only; no AI decides anything here.
  */
-import { readFile, rename, writeFile, mkdir } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { findQuote } from "../jobs/quotes.ts";
@@ -23,6 +23,7 @@ import { SourceError } from "../jobs/source.ts";
 import { mergeTerms, OfferTerms, TERM_NAMES, type TermKey } from "../offers/terms.ts";
 import { NOTE_KINDS, type NoteKind } from "./draft.ts";
 import { readSent, type Sent } from "./store.ts";
+import { writeAtomic } from "../files.ts";
 
 export const TRACK_FILE = "track.json";
 
@@ -253,10 +254,7 @@ export async function readTrack(dir: string): Promise<TrackEvent[]> {
 }
 
 async function writeTrack(dir: string, events: TrackEvent[]): Promise<void> {
-  await mkdir(dir, { recursive: true });
-  const tmp = join(dir, `${TRACK_FILE}.tmp`);
-  await writeFile(tmp, JSON.stringify(events, null, 2) + "\n");
-  await rename(tmp, join(dir, TRACK_FILE));
+  await writeAtomic(join(dir, TRACK_FILE), JSON.stringify(events, null, 2) + "\n");
 }
 
 const clean = (s: string | undefined) => (s?.trim() ? s.trim() : undefined);

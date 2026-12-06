@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { BetaMessage } from "@anthropic-ai/sdk/resources/beta/messages/messages";
-import { type GenerateRequest, type LLMProvider, type ObjectRequest, ProviderError } from "../types.ts";
+import { type GenerateRequest, type LLMProvider, type ObjectRequest, ProviderAbortError, ProviderError } from "../types.ts";
 
 export interface AnthropicOptions {
   id: string;
@@ -46,13 +46,30 @@ export class AnthropicProvider implements LLMProvider {
     }
   }
 
+  /** Tokens used; the API doesn't say what they cost, so no cost. */
+  private report(req: GenerateRequest, message: BetaMessage): void {
+    const u = message.usage;
+    const input = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
+    req.onEvent?.({ type: "usage", inputTokens: input, outputTokens: u.output_tokens });
+  }
+
   async generateText(req: GenerateRequest): Promise<string> {
     try {
-      const message = await this.client.beta.messages.create({
+      const params = {
         ...this.base(req),
         ...(this.opts.effort ? { output_config: { effort: this.opts.effort } } : {}),
-      });
+      };
+      const options = req.signal ? { signal: req.signal } : {};
+      let message: BetaMessage;
+      if (req.onEvent) {
+        const stream = this.client.beta.messages.stream(params, options);
+        stream.on("text", (text) => req.onEvent!({ type: "text", text }));
+        message = await stream.finalMessage();
+      } else {
+        message = await this.client.beta.messages.create(params, options);
+      }
       this.checkStop(message);
+      this.report(req, message);
       return message.content
         .filter((b) => b.type === "text")
         .map((b) => b.text)
@@ -70,8 +87,9 @@ export class AnthropicProvider implements LLMProvider {
           format: betaZodOutputFormat(req.schema),
           ...(this.opts.effort ? { effort: this.opts.effort } : {}),
         },
-      });
+      }, req.signal ? { signal: req.signal } : {});
       this.checkStop(message);
+      this.report(req, message);
       if (message.parsed_output == null) {
         throw new ProviderError(this.id, `response did not match the "${req.name ?? "result"}" schema`);
       }
@@ -82,7 +100,8 @@ export class AnthropicProvider implements LLMProvider {
   }
 
   private wrap(err: unknown): Error {
-    if (err instanceof ProviderError) return err;
+    if (err instanceof ProviderError || err instanceof ProviderAbortError) return err;
+    if (err instanceof Anthropic.APIUserAbortError) return new ProviderAbortError(this.id);
     if (err instanceof Anthropic.AuthenticationError) {
       return new ProviderError(this.id, "authentication failed: set the API key env var or run `ant auth login`", { cause: err });
     }

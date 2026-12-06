@@ -1,5 +1,5 @@
 import { generateObject } from "../structured.ts";
-import { type GenerateRequest, type LLMProvider, type ObjectRequest, ProviderError } from "../types.ts";
+import { type GenerateRequest, type LLMProvider, type ObjectRequest, ProviderAbortError, ProviderError } from "../types.ts";
 
 export interface OpenAICompatibleOptions {
   id: string;
@@ -44,8 +44,10 @@ export class OpenAICompatibleProvider implements LLMProvider {
           ...(req.maxTokens ? { max_tokens: req.maxTokens } : {}),
           ...(json ? { response_format: { type: "json_object" } } : {}),
         }),
+        ...(req.signal ? { signal: req.signal } : {}),
       });
     } catch (err) {
+      if (req.signal?.aborted) throw new ProviderAbortError(this.id);
       throw new ProviderError(this.id, `could not reach ${url}: ${(err as Error).message}`, { cause: err });
     }
     if (!res.ok) {
@@ -54,6 +56,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
     }
     const data = (await res.json()) as {
       choices?: { message?: { content?: string | null }; finish_reason?: string }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
     const choice = data.choices?.[0];
     if (choice?.finish_reason === "length") {
@@ -61,6 +64,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
     }
     const content = choice?.message?.content;
     if (typeof content !== "string") throw new ProviderError(this.id, "response had no message content");
+    if (data.usage) req.onEvent?.({ type: "usage", inputTokens: data.usage.prompt_tokens, outputTokens: data.usage.completion_tokens });
+    req.onEvent?.({ type: "text", text: content });
     return content;
   }
 

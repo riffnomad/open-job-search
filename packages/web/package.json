@@ -3,5 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "dependencies": { "@ojs/core": "workspace:*" }
+  "exports": {
+    ".": "./src/server.ts"
+  },
+  "dependencies": {
+    "@ojs/core": "workspace:*"
+  }
 }

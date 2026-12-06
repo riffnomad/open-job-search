@@ -7,7 +7,7 @@
  *   save a file it couldn't read back
  */
 import { access, mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import { profileDir, SEARCH_FILE } from "../paths.ts";
 import { parseSearchYaml, parseUsualPreferences } from "../search.ts";
 import { USUAL_PREFERENCES_FILE } from "../preferences.ts";
@@ -38,6 +38,7 @@ import {
   type Source,
 } from "./role-file.ts";
 import { readHistory, recordChange, reverseEntry, undoTarget, type HistoryEntry } from "./history.ts";
+import { checkFresh, writeAtomic } from "../files.ts";
 
 export class ProfileError extends Error {
   override name = "ProfileError";
@@ -73,14 +74,12 @@ async function readOrNull(path: string): Promise<string | null> {
  * `action` is what the history shows: "dig", "import", "correct", "edit"...
  * Returns the history entry number, or undefined if nothing changed.
  */
-export async function writeProfileText(dir: string, rel: string, text: string, action: string): Promise<number | undefined> {
+export async function writeProfileText(dir: string, rel: string, text: string, action: string, opts: { expectHash?: string } = {}): Promise<number | undefined> {
   const path = join(dir, rel);
   const before = await readOrNull(path);
+  checkFresh(path, before, opts.expectHash);
   if (before === text) return undefined;
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = join(dirname(path), `.${basename(path)}.tmp-${process.pid}`);
-  await writeFile(tmp, text, { mode: 0o600 });
-  await rename(tmp, path);
+  await writeAtomic(path, text);
   return recordChange(dir, rel, before, text, action);
 }
 

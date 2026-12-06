@@ -1,4 +1,6 @@
 export * from "./config.ts";
+export * from "./files.ts";
+export * from "./tasks.ts";
 export * from "./detect.ts";
 export * from "./llm/index.ts";
 export * from "./paths.ts";
