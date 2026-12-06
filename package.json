@@ -12,7 +12,7 @@
     "web": "bun packages/web/src/server.ts",
     "worker": "bun packages/worker/src/index.ts",
     "test": "bun test",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p packages/web/src/client/tsconfig.json"
   },
   "devDependencies": {
     "@types/bun": "latest",

@@ -1,0 +1,140 @@
+/* Buttons: the main action, a quieter one, a link-like one, and one that undoes. */
+button, .btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
+  min-height: 2.25rem; min-width: 24px; padding: 0 0.9rem; border-radius: var(--radius-sm);
+  font: inherit; font-size: 0.88rem; font-weight: 600; text-decoration: none; cursor: pointer;
+  border: 1px solid var(--accent); background: var(--accent); color: var(--accent-fg);
+}
+button:hover:not(:disabled), .btn:hover { filter: brightness(1.08); }
+button.secondary, .btn.secondary { background: var(--surface); color: var(--fg); border-color: var(--border-strong); }
+button.secondary:hover:not(:disabled), .btn.secondary:hover { background: var(--sunken); filter: none; }
+button.quiet, .btn.quiet { background: transparent; border-color: transparent; color: var(--accent); padding: 0 0.6rem; }
+button.link { background: none; border: 0; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; padding: 0; min-height: 24px; font-weight: 500; }
+button.danger { background: var(--danger); border-color: var(--danger); color: var(--danger-fg); }
+button:disabled { opacity: 0.55; cursor: not-allowed; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.75rem; margin-top: 1.1rem; }
+
+/* Forms */
+label { display: block; font-weight: 600; margin: 1rem 0 0.35rem; }
+input[type="text"], select, textarea {
+  font: inherit; color: inherit; background: var(--surface);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 0.4rem 0.65rem; min-height: 2.25rem;
+}
+input[type="text"] { width: 100%; max-width: 24rem; }
+textarea { width: 100%; line-height: 1.5; font-size: 0.88rem; }
+fieldset { border: 0; padding: 0; margin: 1rem 0; }
+legend { font-weight: 650; font-size: 1.05rem; margin-bottom: 0.5rem; }
+.choice { display: flex; align-items: flex-start; gap: 0.7rem; margin: 0.5rem 0; padding: 0.75rem 0.9rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.choice input { width: 1.25rem; height: 1.25rem; margin: 0.2rem 0 0; flex: none; accent-color: var(--accent); }
+.choice label { margin: 0; font-weight: 500; flex: 1; }
+.hint { display: block; font-weight: 400; }
+
+/* Cards and notices */
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem 1.15rem; }
+/* A card with a header bar and rows: no padding of its own. */
+.card.flush { padding: 0; }
+.card-h { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.7rem 1rem; border-bottom: 1px solid var(--border); }
+.card-h h2 { font-size: 0.88rem; font-weight: 700; margin: 0; }
+.card-h span { font-size: 0.8rem; color: var(--muted); }
+.card-b { padding: 0.9rem 1rem; }
+.card-foot { padding: 0.75rem 1rem; font-size: 0.82rem; color: var(--muted); border-top: 1px solid var(--border); background: var(--sunken); border-radius: 0 0 var(--radius) var(--radius); }
+.card + .card { margin-top: 1rem; }
+.notice { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: var(--radius-sm); padding: 0.75rem 1rem; margin: 1rem 0; }
+.notice.success { border-left-color: var(--good-fg); }
+.notice.warning { background: var(--warn-bg); border-color: var(--warn-border); }
+.notice.error { border-color: var(--error); }
+.notice.error p { color: var(--error); font-weight: 600; }
+.notice h2 { margin: 0.2rem 0 0.4rem; font-size: 1rem; }
+.notice ul { margin: 0.4rem 0; }
+
+/* Labels: a coloured pill with a dot, so meaning never rests on colour alone. */
+.tag { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.75rem; font-weight: 600; line-height: 1.5; border-radius: 999px; padding: 0.05rem 0.6rem; white-space: nowrap; vertical-align: middle; background: var(--neutral-bg); color: var(--neutral-fg); }
+.tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.tag.info { background: var(--info-bg); color: var(--info-fg); }
+.tag.good { background: var(--good-bg); color: var(--good-fg); }
+.tag.caution { background: var(--caution-bg); color: var(--caution-fg); }
+
+/* A running task */
+.task { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem 1.25rem; margin: 1rem 0; }
+.task .steps { margin: 0 0 0.5rem; }
+.pulse { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); margin-right: 0.5rem; animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.4; } }
+
+/* Diffs and files */
+.diff pre, pre.file { background: var(--sunken); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0.6rem 0.75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; margin: 0.35rem 0; }
+.diff .add { background: var(--add); display: block; }
+.diff .del { background: var(--del); display: block; text-decoration: line-through; }
+.diff .ctx { color: var(--muted); display: block; }
+
+/* A dialog asking to confirm (React Aria's Modal). */
+.overlay { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 1rem; background: rgb(0 0 0 / 0.45); }
+.dialog { background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow); padding: 1.5rem; max-width: 30rem; width: 100%; }
+.dialog:focus { outline: none; }
+.dialog h2 { margin: 0 0 0.5rem; }
+
+/* Dropping a file */
+.drop { display: grid; justify-items: center; gap: 0.5rem; text-align: center; padding: 2rem 1.25rem; border: 2px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface); }
+.drop[data-drop-target] { border-color: var(--accent); background: var(--accent-soft); }
+.drop[data-focus-visible] { outline: 3px solid var(--focus); outline-offset: 2px; }
+.drop p { margin: 0; }
+.spaced { margin-top: 2rem; }
+.card > h2:first-child, .card > h3:first-child { margin-top: 0; }
+
+/* The next-step banner: the one thing to do now. */
+.hero { border-radius: var(--radius); padding: 1.35rem 1.5rem; color: var(--hero-fg); background: linear-gradient(120deg, var(--hero-a), var(--hero-b)); box-shadow: var(--shadow); }
+.hero :focus-visible { outline-color: var(--hero-fg); }
+.hero a { color: var(--hero-fg); }
+.hero .kicker { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.92; }
+.hero h2 { font-size: 1.35rem; font-weight: 700; letter-spacing: -0.015em; margin: 0.25rem 0 0.35rem; }
+.hero p { margin: 0.25rem 0; max-width: 64ch; }
+.hero .checks { margin-top: 0.75rem; }
+.hero .checks .mark-ok, .hero .checks .mark-todo { color: var(--hero-fg); }
+.hero .actions { margin-top: 1rem; }
+.hero .btn, .hero button { background: var(--hero-fg); color: var(--hero-a); border-color: var(--hero-fg); }
+.hero .btn.secondary, .hero button.quiet { background: color-mix(in srgb, var(--hero-fg) 14%, transparent); color: var(--hero-fg); border-color: color-mix(in srgb, var(--hero-fg) 55%, transparent); }
+.hero .notice { color: var(--fg); }
+.hero .notice a { color: var(--accent); }
+
+/* Forms for the profile: fields in a grid, lists of rows, problems beside the field. */
+input[type="email"], input[type="tel"], input[type="url"] {
+  font: inherit; color: inherit; background: var(--surface); width: 100%;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 0.4rem 0.65rem; min-height: 2.25rem;
+}
+.form-card h2 { margin-top: 0; }
+.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0 1rem; }
+.field { display: flex; flex-direction: column; min-width: 0; }
+.field.wide { grid-column: 1 / -1; }
+.field label { margin: 0.8rem 0 0.3rem; font-size: 0.88rem; }
+.field .hint { margin-top: 0.25rem; color: var(--muted); }
+.field input[type="text"] { max-width: none; }
+.field [aria-invalid="true"] { border-color: var(--error); border-width: 2px; }
+.field-error { color: var(--error); font-size: 0.82rem; font-weight: 600; margin-top: 0.25rem; }
+.field.check { flex-direction: row; align-items: center; gap: 0.5rem; align-self: end; min-height: 2.25rem; }
+.field.check label { margin: 0; }
+.field.check input, .inline-check input { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
+.rows-field { margin: 1.25rem 0 0.5rem; }
+.rows-field legend { font-size: 0.95rem; }
+.rows-field > p { margin: 0 0 0.5rem; }
+.row-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 0 1rem; align-items: start; padding: 0.25rem 0.9rem 0.9rem; margin-bottom: 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--sunken); }
+.row-fields .remove { grid-column: 1 / -1; justify-self: start; margin-top: 0.6rem; }
+.edit-lines { list-style: none; margin: 0 0 0.75rem; padding: 0; display: grid; gap: 0.75rem; }
+.edit-lines li { margin: 0; }
+.line-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; margin-top: 0.35rem; font-size: 0.82rem; }
+.inline-check, .inline-select { display: inline-flex; align-items: center; gap: 0.4rem; }
+.inline-check label, .inline-select label { margin: 0; font-weight: 500; font-size: 0.82rem; }
+.inline-select select { min-height: 1.9rem; font-size: 0.82rem; padding: 0.15rem 0.4rem; }
+.review { margin-top: 1rem; }
+.sticky-actions { position: sticky; bottom: 0; background: var(--bg); padding: 0.75rem 0; border-top: 1px solid var(--border); z-index: 5; }
+.buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+/* Guesses to confirm, at the top of the profile. */
+.guesses { margin: 1.25rem 0; border-left: 4px solid var(--caution-fg); }
+.guesses h2 { margin-top: 0; }
+.guess-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.9rem; }
+.guess { margin: 0; padding-top: 0.9rem; border-top: 1px solid var(--border); }
+.guess:first-child { border-top: 0; padding-top: 0; }
+.guess-text { margin: 0 0 0.5rem; }
+.guess-edit { display: grid; gap: 0.6rem; }
+
+/* A section not built yet: what it will hold, and the agent meanwhile. */
+.soon-card p:last-child { margin-bottom: 0; }

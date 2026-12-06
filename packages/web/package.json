@@ -7,6 +7,13 @@
     ".": "./src/server.ts"
   },
   "dependencies": {
-    "@ojs/core": "workspace:*"
+    "@ojs/core": "workspace:*",
+    "react": "^19.3",
+    "react-aria-components": "^1.23",
+    "react-dom": "^19.3"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0"
   }
 }

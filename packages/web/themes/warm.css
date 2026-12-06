@@ -1,0 +1,62 @@
+/*
+ * name: Warm
+ * about: Warm off-white paper, a warm ink sidebar, white cards and one deep-teal accent.
+ *
+ * Each colour is light-dark(light, dark). Contrast ratios (WCAG 2) are noted
+ * against the surfaces each colour sits on.
+ */
+:root {
+  --bg: light-dark(#f8f5ef, #171512);
+  --surface: light-dark(#ffffff, #211e1a);
+  --sunken: light-dark(#f2eee6, #1b1916);
+  --border: light-dark(#e4ddd1, #36312b);
+  --border-strong: light-dark(#8a8174, #7b7368); /* 3.8:1 / 3.6:1 on surface */
+
+  --fg: light-dark(#231e19, #f3eee7); /* 16.5:1 / 14.4:1 on surface */
+  --muted: light-dark(#5d554b, #b8afa3); /* 7.3:1 / 7.7:1 on surface; 6.3:1 / 8.1:1 on sunken */
+
+  --accent: light-dark(#0e5c57, #6fd0c5); /* as text 7.8:1 / 9.1:1 on surface */
+  --accent-fg: light-dark(#ffffff, #0b1f1d); /* 7.8:1 / 9.4:1 on accent */
+  --accent-soft: light-dark(#e2efed, #1d3633); /* accent text on it 6.6:1 / 7.1:1 */
+  --focus: light-dark(#b35c00, #ffb35c); /* 4.7:1 / 9.4:1 on surface */
+
+  /* The sidebar: warm ink in both modes. */
+  --side: light-dark(#1f1b16, #100e0b);
+  --side-2: light-dark(#2e2922, #211d18);
+  --side-fg: light-dark(#f3eee7, #f3eee7); /* 14.8:1 / 16.7:1 on side; 12.5:1 on side-2 */
+  --side-muted: light-dark(#bdb4a8, #b8afa3); /* 7.0:1 / 7.7:1 on side-2 */
+  --side-accent: light-dark(#7fd8cd, #6fd0c5); /* 8.7:1 / 9.2:1 on side-2 */
+  --side-focus: light-dark(#ffb35c, #ffb35c); /* 9.7:1 on side */
+
+  /* The next-step banner: deep teal. */
+  --hero-a: light-dark(#0b4d49, #0b3d3a);
+  --hero-b: light-dark(#127068, #11625b);
+  --hero-fg: light-dark(#ffffff, #ffffff); /* 5.9:1 / 7.2:1 at the lighter end; hero-a on a white button 9.7:1 */
+
+  --neutral-bg: light-dark(#efebe4, #302b25);
+  --neutral-fg: light-dark(#463f37, #ddd5ca); /* 8.7:1 / 9.6:1 */
+  --info-bg: light-dark(#e2efed, #1d3633);
+  --info-fg: light-dark(#0e5c57, #6fd0c5); /* 6.6:1 / 7.1:1 */
+  --good-bg: light-dark(#dcefe3, #183526);
+  --good-fg: light-dark(#14532d, #a8e6bf); /* 7.6:1 / 9.3:1 */
+  --caution-bg: light-dark(#fbecc8, #3b2f12);
+  --caution-fg: light-dark(#6a4400, #f5d58a); /* 7.4:1 / 9.2:1 */
+
+  --warn-bg: light-dark(#fdf4e1, #2c2414);
+  --warn-border: light-dark(#d9a441, #9a7428);
+  --error: light-dark(#b42318, #f28b82); /* 6.5:1 / 7.0:1 on surface */
+  --danger: light-dark(#b42318, #f28b82);
+  --danger-fg: light-dark(#ffffff, #1b0000); /* 6.5:1 / 9.0:1 on danger */
+
+  --add: light-dark(#dcefe3, #183526);
+  --del: light-dark(#fbe4e2, #3d1714);
+
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --font-display: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 16px;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px -16px rgb(0 0 0 / 0.25);
+}

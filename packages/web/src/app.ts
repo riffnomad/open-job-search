@@ -6,24 +6,51 @@
 import { join } from "node:path";
 import {
   AGENT_CLI_PRESETS,
+  ConfigError,
   configPath,
   endInterruptedTasks,
+  ExtractError,
+  FlowError,
   getTask,
   loadConfig,
   openStore,
   PersonError,
   personIds,
+  ProfileError,
+  ProfileFileError,
+  FormError,
+  ProfileLoadError,
+  ProviderError,
   recentTasks,
+  StaleEditError,
   type Store,
-  searchIds,
   stopTask,
   storePath,
   taskEvents,
+  textHash,
+  UndoError,
   which,
 } from "@ojs/core";
+import { clientBundle, styleBundle } from "./client.ts";
+import { HttpError, type Env, type Routes } from "./context.ts";
 import { guard, withSecurityHeaders } from "./guard.ts";
+import { importRoutes } from "./routes/imports.ts";
+import { peopleRoutes } from "./routes/people.ts";
+import { profileRoutes } from "./routes/profile.ts";
+import { DEFAULT_THEME, listThemes, themeCss } from "./themes.ts";
 
-type Env = Record<string, string | undefined>;
+const ROUTES: Routes[] = [peopleRoutes, profileRoutes, importRoutes];
+
+/** How an error is answered: problems the person can fix say so plainly; anything else is a 500. */
+function errorResponse(e: unknown): Response {
+  if (e instanceof HttpError) return Response.json({ error: e.message, ...e.extra }, { status: e.status });
+  if (e instanceof FormError) return Response.json({ error: e.message, errors: e.errors }, { status: 422 });
+  if (e instanceof StaleEditError) return Response.json({ error: e.message, stale: true, current: e.current, hash: textHash(e.current) }, { status: 409 });
+  if (e instanceof PersonError) return Response.json({ error: e.message }, { status: 404 });
+  const fixable = [ProfileError, ProfileFileError, ProfileLoadError, FlowError, ExtractError, ConfigError, ProviderError, UndoError];
+  if (fixable.some((k) => e instanceof k)) return Response.json({ error: (e as Error).message }, { status: 422 });
+  return Response.json({ error: `Something went wrong: ${(e as Error)?.message ?? String(e)}` }, { status: 500 });
+}
 
 export interface AppOptions {
   env: Env;
@@ -36,8 +63,6 @@ export interface AppOptions {
 const PUBLIC = join(import.meta.dir, "..", "public");
 const STATIC: Record<string, { file: string; type: string }> = {
   "/": { file: "index.html", type: "text/html; charset=utf-8" },
-  "/app.js": { file: "app.js", type: "text/javascript; charset=utf-8" },
-  "/app.css": { file: "app.css", type: "text/css; charset=utf-8" },
 };
 
 const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
@@ -62,6 +87,8 @@ function taskStream(store: Store, id: string, after: number, signal: AbortSignal
             lastWrite = Date.now();
           }
           if (events.some((e) => e.type === "end")) break;
+          // Reconnected after the end (it was already sent): nothing more will come.
+          if (!events.length && getTask(store, id)?.status !== "running") break;
           // A comment now and then keeps the connection from being dropped as idle.
           if (Date.now() - lastWrite > 15_000) {
             controller.enqueue(enc.encode(": still here\n\n"));
@@ -87,9 +114,17 @@ export function createApp(o: AppOptions): { fetch: (req: Request) => Promise<Res
     const path = url.pathname;
     const page = STATIC[path];
     if (page && req.method === "GET") return new Response(Bun.file(join(PUBLIC, page.file)), { headers: { "content-type": page.type } });
+    if (path === "/app.js" && req.method === "GET") return new Response(await clientBundle(), { headers: { "content-type": "text/javascript; charset=utf-8" } });
+    if (path === "/app.css" && req.method === "GET") return new Response(await styleBundle(), { headers: { "content-type": "text/css; charset=utf-8" } });
+    const theme = path.match(/^\/themes\/([^/]+)\.css$/);
+    if (theme && req.method === "GET") {
+      const css = await themeCss(theme[1]!);
+      return css === undefined ? new Response("Not found", { status: 404 }) : new Response(css, { headers: { "content-type": "text/css; charset=utf-8" } });
+    }
     if (!path.startsWith("/api/")) return new Response("Not found", { status: 404 });
 
     if (path === "/api/health" && req.method === "GET") return Response.json({ ok: true });
+    if (path === "/api/themes" && req.method === "GET") return Response.json({ themes: await listThemes(), default: DEFAULT_THEME });
 
     if (path === "/api/providers" && req.method === "GET") {
       const config = await loadConfig(configPath(o.env));
@@ -97,10 +132,6 @@ export function createApp(o: AppOptions): { fetch: (req: Request) => Promise<Res
         configured: Object.entries(config.providers).map(([id, c]) => ({ id, type: c.type, default: id === config.defaultProvider })),
         agentClis: Object.entries(AGENT_CLI_PRESETS).map(([preset, p]) => ({ preset, installed: Boolean(which(p.command, o.env)) })),
       });
-    }
-
-    if (path === "/api/people" && req.method === "GET") {
-      return Response.json({ people: personIds(o.env).map((id) => ({ id, searches: searchIds(o.env, id) })) });
     }
 
     if (path === "/api/tasks" && req.method === "GET") {
@@ -120,6 +151,10 @@ export function createApp(o: AppOptions): { fetch: (req: Request) => Promise<Res
       }
       if (m[2] === "/stop" && req.method === "POST") return Response.json({ stopped: stopTask(task.id) });
     }
+    for (const r of ROUTES) {
+      const res = await r(req, url, { env: o.env, store });
+      if (res) return res;
+    }
     return notFound();
   }
 
@@ -130,8 +165,7 @@ export function createApp(o: AppOptions): { fetch: (req: Request) => Promise<Res
       try {
         return withSecurityHeaders(await route(req));
       } catch (e) {
-        const status = e instanceof PersonError ? 404 : 500;
-        return withSecurityHeaders(Response.json({ error: (e as Error).message }, { status }));
+        return withSecurityHeaders(errorResponse(e));
       }
     },
     store,
