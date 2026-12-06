@@ -1,0 +1,400 @@
+/**
+ * The web app's page. Pages are addressed by the part after # (so the server
+ * serves one page), and whose search it is lives in this browser only, never
+ * in the terminal agent's choice. How it looks (theme, light or dark) is
+ * also kept in this browser.
+ */
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { get, type Flow, type Person } from "./api.ts";
+import { applyAppearance, savedAppearance, saveAppearance, type Appearance, type Mode } from "./appearance.ts";
+import { FLOW_CHANGED, Home, Start } from "./pages/home.tsx";
+import { ImportStart, ImportTask } from "./pages/import.tsx";
+import { Entry, History, Profile } from "./pages/profile.tsx";
+import { FOOT, GROUPS, Icon, NEW_SEARCH, sectionOf, Soon, type Section } from "./sections.tsx";
+import { ErrorBox, Loading, Title, useLoad } from "./ui.tsx";
+
+export interface Who {
+  person: string;
+  search?: string;
+}
+
+interface ThemeInfo {
+  id: string;
+  name: string;
+  about: string;
+}
+
+const KEY = "ojs.who";
+
+function savedWho(): Who | undefined {
+  try {
+    const w = JSON.parse(localStorage.getItem(KEY) ?? "null") as Who | null;
+    return w && typeof w.person === "string" ? w : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function useRoute(): string {
+  const read = () => decodeURIComponent(location.hash.replace(/^#/, "")) || "/";
+  const [route, setRoute] = useState(read);
+  useEffect(() => {
+    const on = () => {
+      setRoute(read());
+      window.scrollTo(0, 0);
+    };
+    addEventListener("hashchange", on);
+    return () => removeEventListener("hashchange", on);
+  }, []);
+  return route;
+}
+
+/** The theme and light or dark, with the themes there are to choose from. */
+function useAppearance() {
+  const [appearance, setAppearance] = useState<Appearance>(savedAppearance);
+  const [themes, setThemes] = useState<{ themes: ThemeInfo[]; default: string }>();
+  useEffect(() => {
+    get<{ themes: ThemeInfo[]; default: string }>("/api/themes").then((t) => {
+      setThemes(t);
+      // A theme that's gone (its file removed) falls back to the default.
+      const a = savedAppearance();
+      if (a.theme && !t.themes.some((x) => x.id === a.theme)) {
+        const { theme: _, ...rest } = a;
+        saveAppearance(rest);
+        setAppearance(rest);
+      } else applyAppearance(a, t.default);
+    }, () => undefined);
+  }, []);
+  const change = (a: Appearance) => {
+    saveAppearance(a);
+    setAppearance(a);
+  };
+  return { appearance, themes, change };
+}
+
+type AppearanceState = ReturnType<typeof useAppearance>;
+
+function App() {
+  const route = useRoute();
+  const look = useAppearance();
+  const [people, setPeople] = useState<Person[]>();
+  const [error, setError] = useState<unknown>();
+  const [who, setWho] = useState<Who | undefined>(savedWho);
+
+  const loadPeople = () => get<{ people: Person[] }>("/api/people").then((r) => setPeople(r.people), setError);
+  useEffect(() => {
+    loadPeople();
+  }, []);
+
+  /** Whose search, and which: Home after changing person, the same page after changing search. */
+  const choose = (w: Who) => {
+    localStorage.setItem(KEY, JSON.stringify(w));
+    const samePerson = w.person === who?.person;
+    setWho(w);
+    if (!samePerson || route === "/start") location.hash = "#/";
+  };
+
+  if (error) return <Bare><ErrorBox error={error} /></Bare>;
+  if (!people) return <Bare><Loading /></Bare>;
+
+  const person = who && people.find((p) => p.id === who.person);
+  // A search that's gone (renamed in the terminal, say) falls back to their first.
+  const current = person && { person: person.id, ...(person.searches.some((s) => s.id === who?.search) ? { search: who!.search } : person.searches[0] ? { search: person.searches[0].id } : {}) };
+
+  if (!person || !current || route === "/start") {
+    return (
+      <Bare>
+        <Start people={people} who={current} choose={choose} reload={loadPeople} />
+      </Bare>
+    );
+  }
+
+  let page;
+  if (route === "/") page = <Home who={current} person={person} choose={choose} />;
+  else if (route === "/import") page = <ImportStart who={current} />;
+  else if (route.startsWith("/import/")) page = <ImportTask who={current} id={route.slice("/import/".length)} />;
+  else if (route === "/profile") page = <Profile who={current} />;
+  else if (route.startsWith("/profile/")) page = <Entry who={current} file={route.slice("/profile/".length)} />;
+  else if (route === "/history") page = <History who={current} />;
+  else if (route === "/settings") page = <Settings look={look} />;
+  else if (sectionOf(route) && !sectionOf(route)!.built) page = <Soon section={sectionOf(route)!} />;
+  else
+    page = (
+      <p>
+        There's no page here. <a href="#/">Back home</a>
+      </p>
+    );
+
+  return (
+    <Frame person={person} who={current} route={route} choose={choose} look={look}>
+      {/* A new key per page and person, so each page starts fresh. */}
+      <div key={`${route}|${current.person}|${current.search ?? ""}`}>{page}</div>
+    </Frame>
+  );
+}
+
+function Skip() {
+  return (
+    <a
+      className="skip"
+      href="#main"
+      onClick={(e) => {
+        e.preventDefault();
+        document.getElementById("main")?.focus();
+      }}
+    >
+      Skip to the page
+    </a>
+  );
+}
+
+function Brand() {
+  return (
+    <a className="brand" href="#/">
+      <span className="mark" aria-hidden="true">
+        oj
+      </span>
+      open-job-search
+    </a>
+  );
+}
+
+/** Before anyone's chosen: just the page. */
+function Bare({ children }: { children: ReactNode }) {
+  return (
+    <div className="bare">
+      <Skip />
+      <main id="main" className="content" tabIndex={-1}>
+        <Brand />
+        {children}
+      </main>
+    </div>
+  );
+}
+
+function Frame({ children, person, who, route, choose, look }: { children: ReactNode; person: Person; who: Who; route: string; choose: (w: Who) => void; look: AppearanceState }) {
+  const here = sectionOf(route);
+  return (
+    <div className="app">
+      <Skip />
+      <aside className="side" aria-label="Who and where">
+        <Brand />
+        <div className="who">
+          <span className="avatar" aria-hidden="true">
+            {initials(person.name)}
+          </span>
+          <strong>
+            <span className="visually-hidden">Working on </span>
+            {person.name}
+          </strong>
+          <span className="who-line">
+            <a href="#/start">Change</a>
+          </span>
+        </div>
+        <Switcher person={person} who={who} route={route} choose={choose} place="top" />
+        <nav aria-label="Main" className="mainnav">
+          {GROUPS.map((g, i) => (
+            <div className="navgroup" key={g.label ?? i}>
+              {g.perSearch ? (
+                <>
+                  <p className="group" id={`nav-${i}`}>
+                    {g.label}
+                  </p>
+                  <Switcher person={person} who={who} route={route} choose={choose} place="nav" />
+                </>
+              ) : (
+                g.label && (
+                  <p className="group" id={`nav-${i}`}>
+                    {g.label}
+                  </p>
+                )
+              )}
+              <ul className="nav" aria-labelledby={g.label ? `nav-${i}` : undefined}>
+                {g.sections.map((x) => (
+                  <NavItem key={x.route} section={x} current={here === x} />
+                ))}
+              </ul>
+            </div>
+          ))}
+        </nav>
+        <Progress who={who} />
+        <div className="side-foot">
+          <ul className="nav">
+            {FOOT.map((x) => (
+              <NavItem key={x.route} section={x} current={here === x} />
+            ))}
+          </ul>
+          <p>Everything stays on this computer.</p>
+        </div>
+      </aside>
+      <main id="main" className="content" tabIndex={-1}>
+        {children}
+      </main>
+    </div>
+  );
+}
+
+/**
+ * Which search the "This search" sections follow. With one search it's just
+ * its name; with more, it opens a list of them, and "Start another search".
+ * Shown in the sidebar's list on wide screens, and above the row of links on
+ * narrow ones.
+ */
+function Switcher({ person, who, route, choose, place }: { person: Person; who: Who; route: string; choose: (w: Who) => void; place: "nav" | "top" }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const current = person.searches.find((s) => s.id === who.search);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        box.current?.querySelector("button")?.focus();
+      }
+    };
+    addEventListener("mousedown", away);
+    addEventListener("keydown", esc);
+    return () => {
+      removeEventListener("mousedown", away);
+      removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  useEffect(() => setOpen(false), [route, who.search]);
+
+  if (!current)
+    return (
+      <div className={`switcher none ${place}`}>
+        <span className="switcher-name">No search yet</span>
+        <span className="switcher-sub">Your searches are set up in step 3. Until then, these wait.</span>
+      </div>
+    );
+
+  const list = `search-list-${place}`;
+  return (
+    <div className={`switcher ${place}`} ref={box}>
+      <button type="button" className="switcher-btn" aria-expanded={open} aria-controls={list} onClick={() => setOpen((o) => !o)}>
+        <span className="visually-hidden">Search: </span>
+        <span className="switcher-name">{current.name}</span>
+        <span className="switcher-count">{person.searches.length > 1 ? `${person.searches.indexOf(current) + 1} of ${person.searches.length}` : ""}</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M6 9l6 6 6-6" />
+        </svg>
+      </button>
+      <ul id={list} className="switcher-list" hidden={!open}>
+        {person.searches.map((s) => (
+          <li key={s.id}>
+            <button type="button" aria-current={s.id === who.search ? "true" : undefined} onClick={() => choose({ person: person.id, search: s.id })}>
+              <span>{s.name}</span>
+              {s.targetRoles.length > 0 && <small>{s.targetRoles.join(", ")}</small>}
+            </button>
+          </li>
+        ))}
+        <li className="switcher-new">
+          <a href={`#${NEW_SEARCH.route}`}>+ {NEW_SEARCH.label}</a>
+        </li>
+      </ul>
+    </div>
+  );
+}
+
+/** One section in the sidebar: muted, with the step it opens at, while it's done with the agent only. */
+function NavItem({ section, current }: { section: Section; current: boolean }) {
+  return (
+    <li>
+      <a href={`#${section.route}`} className={section.built ? undefined : "soon"} aria-current={current ? "page" : undefined}>
+        <Icon name={section.icon} />
+        <span className="nav-label">{section.label}</span>
+        {!section.built && section.step && (
+          <span className="nav-soon">
+            <span className="visually-hidden">, opens with </span>
+            {section.step.replace(/^s/, "S").replace(" and ", "–")}
+          </span>
+        )}
+      </a>
+    </li>
+  );
+}
+
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]!.toUpperCase())
+    .join("");
+
+/** How far along, in a line: the steps themselves are on Home. */
+function Progress({ who }: { who: Who }) {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const on = () => setN((x) => x + 1);
+    addEventListener(FLOW_CHANGED, on);
+    return () => removeEventListener(FLOW_CHANGED, on);
+  }, []);
+  const flow = useLoad(() => get<Flow>("/api/flow", { person: who.person, search: who.search }), [who.person, who.search, n]);
+  const f = flow.data;
+  if (!f) return null;
+  const done = f.steps.filter((s) => s.state === "done").length;
+  const current = f.steps.find((s) => s.state === "current");
+  return (
+    <a className="overall" href="#/">
+      <span className="overall-row">
+        <span>{current ? `Step ${current.n} of ${f.steps.length}: ${current.title}` : "Every step done"}</span>
+      </span>
+      <span className="track" aria-hidden="true">
+        <span style={{ width: `${(done / f.steps.length) * 100}%` }} />
+      </span>
+      <span className="visually-hidden">{`, ${done} of ${f.steps.length} steps done`}</span>
+    </a>
+  );
+}
+
+/** Settings: how it looks, kept in this browser. */
+function Settings({ look }: { look: AppearanceState }) {
+  return (
+    <div className="narrow">
+      <Title>Settings</Title>
+      <p className="lead">How the app looks. It's kept in this browser, so each computer can have its own.</p>
+      <div className="card">
+        <AppearancePicker look={look} />
+      </div>
+    </div>
+  );
+}
+
+/** Light or dark, and the theme when there's more than one. */
+function AppearancePicker({ look }: { look: AppearanceState }) {
+  const { appearance, themes, change } = look;
+  return (
+    <div className="appearance">
+      <div>
+        <label htmlFor="mode-pick">Light or dark</label>
+        <select id="mode-pick" value={appearance.mode} onChange={(e) => change({ ...appearance, mode: e.target.value as Mode })}>
+          <option value="system">Same as this computer</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </div>
+      {themes && themes.themes.length > 1 && (
+        <div>
+          <label htmlFor="theme-pick">Theme</label>
+          <select id="theme-pick" value={appearance.theme ?? themes.default} onChange={(e) => change({ ...appearance, theme: e.target.value })}>
+            {themes.themes.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Light or dark before the first paint, so the page doesn't flash.
+applyAppearance(savedAppearance());
+createRoot(document.getElementById("app")!).render(<App />);

@@ -274,10 +274,21 @@ export function formatSource(source: Source): string {
 
 /** Bullets in a section, with their source tag and `### ` subheading. Prose lines are skipped. */
 export function sectionBullets(section: Section): Bullet[] {
-  const bullets: Bullet[] = [];
+  return bulletSpans(section).map(({ start: _s, end: _e, ...b }) => b);
+}
+
+/**
+ * The same bullets, each with the lines it spans in `section.raw` (from
+ * `start` up to, not including, `end`), so one can be changed or removed
+ * without touching anything else.
+ */
+export function bulletSpans(section: Section): (Bullet & { start: number; end: number })[] {
+  const bullets: (Bullet & { start: number; end: number })[] = [];
   let sub: string | undefined;
   let current: string[] | undefined;
   let currentSub: string | undefined;
+  let start = 0;
+  let end = 0;
   let inFence = false;
 
   const flush = () => {
@@ -287,17 +298,17 @@ export function sectionBullets(section: Section): Bullet[] {
     const text = m ? joined.slice(0, m.index).trim() : joined;
     const source = sourceFromMatch(m);
     const position = m?.[4]?.trim();
-    if (text) bullets.push({ text, source, ...(currentSub ? { subheading: currentSub } : {}), ...(position ? { position } : {}) });
+    if (text) bullets.push({ text, source, ...(currentSub ? { subheading: currentSub } : {}), ...(position ? { position } : {}), start, end });
     current = undefined;
   };
 
-  for (const line of section.raw.split("\n")) {
+  section.raw.split("\n").forEach((line, i) => {
     if (FENCE.test(line)) {
       flush();
       inFence = !inFence;
-      continue;
+      return;
     }
-    if (inFence) continue;
+    if (inFence) return;
     const h3 = H3.exec(line);
     const b = BULLET.exec(line);
     if (h3) {
@@ -307,17 +318,20 @@ export function sectionBullets(section: Section): Bullet[] {
       flush();
       current = [b[1]!];
       currentSub = sub;
+      start = i;
+      end = i + 1;
     } else if (current && /^\s+\S/.test(line)) {
       current.push(line.trim());
+      end = i + 1;
     } else {
       flush();
     }
-  }
+  });
   flush();
   return bullets;
 }
 
-function bulletLine(b: { text: string; source: Source; position?: string }): string {
+export function bulletLine(b: { text: string; source: Source; position?: string }): string {
   const text = b.text.replace(/\s+/g, " ").trim().replace(TAG, "");
   if (!text) throw new Error("bullet text is empty");
   return `- ${text} ${formatTag(b.source, b.position)}`;

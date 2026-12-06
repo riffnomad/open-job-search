@@ -82,7 +82,7 @@ describe("only this computer's own pages, with this launch's key", () => {
     const page = await app.fetch(req("/"));
     expect(page.status).toBe(200);
     expect(await page.text()).toContain('<script type="module" src="/app.js">');
-    expect(await (await app.fetch(req("/api/people"))).json()).toEqual({ people: [{ id: "sam", searches: ["ops"] }] });
+    expect(await (await app.fetch(req("/api/people"))).json()).toMatchObject({ people: [{ id: "sam", searches: [{ id: "ops" }] }] });
     expect((await app.fetch(req("/api/tasks?person=alex"))).status).toBe(404);
   });
 });

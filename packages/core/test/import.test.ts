@@ -137,6 +137,30 @@ describe("planImport", () => {
     expect(f.text).toContain("- Cut planning time from 40 to 3 minutes. [linkedin]");
     expect(f.text).toContain("- Probably mentored juniors. [inferred from linkedin]");
   });
+
+  test("a position read with no title is the same job when its start matches; otherwise it's skipped, never written blank", async () => {
+    const dir = await temp();
+    await mkdir(join(dir, "roles"), { recursive: true });
+    await copyFile(join(fixtures, "role-acme.md"), join(dir, "roles", "2019-06-acme-logistics.md"));
+    const acme = extracted.roles[0]!;
+    const untitled: ExtractedCv = {
+      ...extracted,
+      education: [],
+      certifications: [],
+      languages: [],
+      roles: [
+        { ...acme, positions: [{ title: "", start: "Jun 2019", end: "Feb 2021" }, { title: " ", start: "2023-01" }], achievements: ["Cut planning time from 40 to 3 minutes."] },
+        { ...extracted.roles[1]!, employer: "Nowhere Ltd", positions: [{ title: "", start: "2012", end: "2013" }] },
+      ],
+    };
+    const plan = planImport(await loadProfile(dir), untitled, cv);
+    expect(plan.files.map((f) => f.file)).toEqual(["roles/2019-06-acme-logistics.md"]);
+    expect(plan.files[0]!.frontMatterChanges.filter((c) => c.startsWith("position"))).toEqual([]);
+    expect(plan.skipped.map((s) => s.what)).toEqual(["Acme Logistics (from 2023-01)", "Nowhere Ltd (from 2012)"]);
+    expect(plan.skipped[0]!.reason).toContain("no job title");
+    await applyImport(dir, plan, "cv.pdf");
+    expect((await loadProfile(dir)).roles[0]!.doc.frontMatter.positions.every((p) => p.title)).toBe(true);
+  });
 });
 
 describe("extractCv", () => {

@@ -1,0 +1,9 @@
+/*
+ * The page's styles. They use only the theme tokens (see src/themes.ts and
+ * themes/README.md), so changing a theme never means changing these.
+ * Bundled into one file in memory when /app.css is first asked for.
+ */
+@import "./base.css";
+@import "./shell.css";
+@import "./components.css";
+@import "./pages.css";

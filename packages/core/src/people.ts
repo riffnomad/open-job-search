@@ -129,16 +129,25 @@ async function createPersonFolders(id: string, name: string, env?: Env, now = ne
   await mkdir(join(documentsRoot(env), id, "writing-samples"), { recursive: true, mode: 0o700 });
 }
 
-/** Set up someone new, and make them the one we're working on. */
-export async function addPerson(name: string, env?: Env, now = new Date()): Promise<PersonInfo> {
+/**
+ * Set up someone new without switching to them: what the web app does, so
+ * the terminal agent keeps working on whoever it was.
+ */
+export async function createPerson(name: string, env?: Env, now = new Date()): Promise<PersonInfo> {
   const id = idFor(name, "person");
   if (existsSync(join(dataRoot(env), id))) throw new PersonError(`there's already a folder for "${id}" in data/. Use \`ojs person use ${id}\`.`);
   if (!personIds(env).length && hasLegacyLayout(env)) {
     throw new PersonError("there's a profile from before several people were supported. Move it into its owner's folder first with `ojs person migrate <name>`.");
   }
   await createPersonFolders(id, name.trim(), env, now);
-  await usePerson(id, env);
-  return { id, name: name.trim(), active: true, searches: [] };
+  return { id, name: name.trim(), active: false, searches: [] };
+}
+
+/** Set up someone new, and make them the one we're working on. */
+export async function addPerson(name: string, env?: Env, now = new Date()): Promise<PersonInfo> {
+  const person = await createPerson(name, env, now);
+  await usePerson(person.id, env);
+  return { ...person, active: true };
 }
 
 export async function usePerson(id: string, env?: Env): Promise<PersonInfo> {

@@ -23,6 +23,7 @@ export * from "./profile/extract.ts";
 export * from "./profile/dates.ts";
 export * from "./profile/import.ts";
 export * from "./profile/brief.ts";
+export * from "./profile/edit.ts";
 export * from "./interview/index.ts";
 export * from "./offers/index.ts";
 export * from "./planrun.ts";

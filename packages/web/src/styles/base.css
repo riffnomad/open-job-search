@@ -1,0 +1,39 @@
+/* Light or dark: the person's choice (data-mode on <html>), or else their system's. */
+:root { color-scheme: light dark; }
+:root[data-mode="light"] { color-scheme: light; }
+:root[data-mode="dark"] { color-scheme: dark; }
+
+* { box-sizing: border-box; }
+html { scrollbar-gutter: stable; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.55 var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+h1, h2, h3 { line-height: 1.25; margin: 0; }
+h1 { font-family: var(--font-display); font-size: 1.55rem; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 0.35rem; }
+h2 { font-size: 1.05rem; font-weight: 650; margin: 1.75rem 0 0.6rem; }
+h3 { font-size: 1rem; font-weight: 650; margin: 0 0 0.4rem; }
+h1:focus, main:focus { outline: none; }
+p { margin: 0.5rem 0; }
+ul, ol { padding-left: 1.25rem; }
+li { margin: 0.25rem 0; }
+a { color: var(--accent); text-underline-offset: 3px; }
+code, pre, textarea { font-family: var(--font-mono); font-size: 0.9rem; }
+code { background: var(--sunken); padding: 0.1em 0.35em; border-radius: 4px; }
+
+.muted { color: var(--muted); }
+.small, .hint { color: var(--muted); font-size: 0.9rem; }
+.lead { color: var(--muted); font-size: 1rem; margin: 0.15rem 0 1.4rem; max-width: 66ch; }
+
+/* Focus is always visible. */
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+.skip { position: absolute; left: -999px; top: 0.5rem; background: var(--surface); color: var(--accent); padding: 0.5rem 1rem; border-radius: var(--radius-sm); z-index: 20; }
+.skip:focus { left: 0.5rem; }
+.visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
