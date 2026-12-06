@@ -74,3 +74,27 @@
 .history { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.9rem; }
 .history > li { margin: 0; }
 .history h2 { font-size: 0.95rem; margin: 0; }
+
+/* Conversations: dig, roles to aim for, what you want */
+.talk { max-width: 46rem; }
+.chat { list-style: none; padding: 0; margin: 0 0 1rem; display: grid; gap: 0.6rem; }
+.chat > li { margin: 0; padding: 0.7rem 0.95rem; border-radius: var(--radius); border: 1px solid var(--border); max-width: 90%; }
+.chat > li p { margin: 0; }
+.chat > li p + p { margin-top: 0.5rem; }
+.chat > li.ai { background: var(--surface); justify-self: start; }
+.chat > li.you { background: var(--accent-soft); justify-self: end; }
+.chat > li.note { border: 0; padding: 0 0.2rem; font-size: 0.8rem; color: var(--muted); justify-self: center; text-align: center; }
+.proposal h2 { font-size: 0.95rem; margin: 0 0 0.4rem; }
+.proposal.saved { border-color: var(--good-fg); }
+.proposal.skipped, .proposal.undone { opacity: 0.75; }
+.proposal .lines li { display: block; }
+.error-text { color: var(--error); }
+.done-text { color: var(--good-fg); font-weight: 650; }
+.answer { margin-top: 1rem; }
+.answer label { display: block; font-weight: 650; margin-bottom: 0.3rem; }
+.choices { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
+.prefs { margin: 0; display: grid; gap: 0.6rem; }
+.prefs > div { border-top: 1px solid var(--border); padding-top: 0.55rem; }
+.prefs > div:first-child { border-top: 0; padding-top: 0; }
+.prefs dt { font-weight: 650; font-size: 0.85rem; }
+.prefs dd { margin: 0.15rem 0 0; }

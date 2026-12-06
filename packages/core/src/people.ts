@@ -299,14 +299,21 @@ function activeSearchOrUndefined(env: Env | undefined, person: string): string |
   }
 }
 
-/** Start a new search for the active person, and make it the active one. */
-export async function addSearch(name: string, opts: { targetRoles?: string[]; why?: string[] } = {}, env?: Env): Promise<SearchInfo> {
+/** The folder name a search called `name` gets. */
+export const searchIdFor = (name: string): string => idFor(name, "search");
+
+/**
+ * Start a new search for the active person, and make it the active one,
+ * unless `activate` is false (the web app never changes the terminal's choice).
+ */
+export async function addSearch(name: string, opts: { targetRoles?: string[]; why?: string[]; activate?: boolean } = {}, env?: Env): Promise<SearchInfo> {
   const person = activePerson(env);
   const id = idFor(name, "search");
   const dir = join(searchesDir(env, person), id);
   if (existsSync(dir)) throw new PersonError(`${person} already has a search called "${id}". Use \`ojs search use ${id}\`.`);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await writeProfileText(dir, SEARCH_FILE, searchYamlTemplate(name.trim(), opts.targetRoles ?? [], opts.why ?? []), "create");
+  if (opts.activate === false) return { id, name: name.trim(), targetRoles: opts.targetRoles ?? [], active: false };
   await useSearch(id, env);
   return { id, name: name.trim(), targetRoles: opts.targetRoles ?? [], active: true };
 }

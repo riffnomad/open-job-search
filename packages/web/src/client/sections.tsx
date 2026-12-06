@@ -12,6 +12,8 @@ export interface Section {
   route: string;
   label: string;
   icon: IconName;
+  /** Pages under another address that belong to it (digging into a role is part of Profile). */
+  also?: string[];
   /** False while it's done with the agent only. */
   built: boolean;
   /** The step it belongs to, in words ("step 5", "steps 3 and 4"). */
@@ -34,18 +36,18 @@ export const GROUPS: SectionGroup[] = [
   {
     label: "You",
     sections: [
-      { route: "/profile", label: "Profile", icon: "profile", built: true },
+      { route: "/profile", label: "Profile", icon: "profile", built: true, also: ["/dig"] },
       { route: "/cv", label: "Your CV", icon: "cv", built: false, step: "step 7", about: "Your CV, made from your profile: a preview beside it, and a PDF or Word file to download.", ask: "make my CV" },
       { route: "/import", label: "Documents", icon: "docs", built: true },
       { route: "/contacts", label: "Contacts", icon: "people", built: false, step: "step 6", about: "The people you've chosen to keep, and how you know them. They're yours across every search.", ask: "show my contacts" },
-      { route: "/wants", label: "What you want", icon: "target", built: false, step: "step 4", about: "What you usually want from a job, whatever the search: where and how you work, pay, the kind of company, and what rules a job out. A search can change any of it for itself.", ask: "let's talk about what I want from a job" },
+      { route: "/wants", label: "What you want", icon: "target", built: true, step: "step 4", about: "What you usually want from a job, whatever the search: where and how you work, pay, the kind of company, and what rules a job out. A search can change any of it for itself.", ask: "let's talk about what I want from a job" },
     ],
   },
   {
     label: "This search",
     perSearch: true,
     sections: [
-      { route: "/search", label: "About this search", icon: "compass", built: false, step: "step 3", about: "The role this search is for and why, how well your profile backs it, the job titles it looks for, anything it wants differently from your usual, which job boards it uses, and how often it looks again.", ask: "show my searches" },
+      { route: "/search", label: "About this search", icon: "compass", built: true, step: "step 3", about: "The role this search is for and why, how well your profile backs it, the job titles it looks for, anything it wants differently from your usual, which job boards it uses, and how often it looks again.", ask: "show my searches" },
       { route: "/jobs", label: "Jobs", icon: "jobs", built: false, step: "step 5", about: "Jobs found on the job boards for this search, each read and judged against what you want: strong, good, maybe or weak, with the reasons. Save the ones worth applying to.", ask: "what's new?" },
       { route: "/ways-in", label: "A way in", icon: "door", built: false, step: "step 6", about: "For each job worth applying to: who you know there, whether you've worked there before, and people to approach, with a short note to each for you to send.", ask: "do I know anyone at these jobs?" },
       { route: "/applications", label: "Applications", icon: "send", built: false, step: "step 7", about: "One for each job you apply to: a CV fitted to it, a cover letter when one helps, and answers for the form, every line checked against your profile. You send it yourself.", ask: "help me apply to this job" },
@@ -67,7 +69,7 @@ export const NEW_SEARCH: Section = {
   route: "/searches/new",
   label: "Start another search",
   icon: "compass",
-  built: false,
+  built: true,
   step: "step 3",
   about: "Another kind of role to look for, alongside the searches you have. Your profile, documents and contacts carry over; the new search gets its own job titles, jobs and applications, and can want different things.",
   ask: "I want to start another search",
@@ -77,7 +79,8 @@ export const ALL_SECTIONS = [...GROUPS.flatMap((g) => g.sections), ...FOOT, NEW_
 
 /** The section a page belongs to (a role's page is in Profile, an import in Documents). */
 export function sectionOf(route: string): Section | undefined {
-  return ALL_SECTIONS.find((s) => (s.route === "/" ? route === "/" : route === s.route || route.startsWith(`${s.route}/`)));
+  const under = (r: string) => route === r || route.startsWith(`${r}/`);
+  return ALL_SECTIONS.find((s) => (s.route === "/" ? route === "/" : under(s.route) || (s.also ?? []).some(under)));
 }
 
 /** A section not built yet: what it will hold, and how to do it with the agent meanwhile. */

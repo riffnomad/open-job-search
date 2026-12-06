@@ -30,6 +30,11 @@ function Cards({ cards }: { cards: Card[] }) {
           {c.titles.length > 0 && <p>{c.titles.join(" → ")}</p>}
           {c.period && <p className="small">{c.period}</p>}
           <p className="small">{depthLine(c)}</p>
+          <div className="actions">
+            <a className="btn" href={`#/dig/${c.file}`} aria-label={`Dig into ${c.name}`}>
+              Dig into this
+            </a>
+          </div>
         </li>
       ))}
     </ul>
@@ -115,7 +120,12 @@ export function Entry({ who, file }: { who: Who; file: string }) {
         {editing !== "text" && !f.problem && (
           <div className="buttons">
             {!editing && !details && (
-              <button type="button" onClick={() => startEditing("form")}>
+              <a className="btn" href={`#/dig/${f.file}`}>
+                Dig into this
+              </a>
+            )}
+            {!editing && !details && (
+              <button type="button" className="secondary" onClick={() => startEditing("form")}>
                 Edit
               </button>
             )}

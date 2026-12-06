@@ -11,6 +11,7 @@ import { applyAppearance, savedAppearance, saveAppearance, type Appearance, type
 import { FLOW_CHANGED, Home, Start } from "./pages/home.tsx";
 import { ImportStart, ImportTask } from "./pages/import.tsx";
 import { Entry, History, Profile } from "./pages/profile.tsx";
+import { AboutSearch, Dig, DigPick, NewSearch, SearchTalk, Wants, WantsTalk } from "./pages/search.tsx";
 import { FOOT, GROUPS, Icon, NEW_SEARCH, sectionOf, Soon, type Section } from "./sections.tsx";
 import { ErrorBox, Loading, Title, useLoad } from "./ui.tsx";
 
@@ -110,12 +111,27 @@ function App() {
     );
   }
 
+  /** A search was just saved: show it in the switcher and open it. */
+  const opened = (id: string) =>
+    loadPeople().then(() => {
+      choose({ person: person.id, search: id });
+      location.hash = "#/search";
+    });
+
   let page;
   if (route === "/") page = <Home who={current} person={person} choose={choose} />;
   else if (route === "/import") page = <ImportStart who={current} />;
   else if (route.startsWith("/import/")) page = <ImportTask who={current} id={route.slice("/import/".length)} />;
   else if (route === "/profile") page = <Profile who={current} />;
   else if (route.startsWith("/profile/")) page = <Entry who={current} file={route.slice("/profile/".length)} />;
+  else if (route === "/dig") page = <DigPick who={current} />;
+  else if (route.startsWith("/dig/")) page = <Dig who={current} file={route.slice("/dig/".length)} />;
+  else if (route === "/search") page = <AboutSearch who={current} />;
+  else if (route === "/search/talk") page = <SearchTalk who={current} onSearch={opened} />;
+  else if (route === "/search/wants") page = <WantsTalk who={current} forSearch />;
+  else if (route === NEW_SEARCH.route) page = <NewSearch who={current} onSearch={opened} first={person.searches.length === 0} />;
+  else if (route === "/wants") page = <Wants who={current} />;
+  else if (route === "/wants/talk") page = <WantsTalk who={current} forSearch={false} />;
   else if (route === "/history") page = <History who={current} />;
   else if (route === "/settings") page = <Settings look={look} />;
   else if (sectionOf(route) && !sectionOf(route)!.built) page = <Soon section={sectionOf(route)!} />;

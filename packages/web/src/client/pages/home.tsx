@@ -67,8 +67,8 @@ export function Start({ people, who, choose, reload }: { people: Person[]; who?:
   );
 }
 
-/** Where each step is done from, for now. Step 1 is on this page; the rest are coming. */
-function StepAction({ step }: { step: FlowStep }) {
+/** Where each step is done from: steps 1 to 4 on these pages; the rest are coming. */
+function StepAction({ step, hasSearch }: { step: FlowStep; hasSearch: boolean }) {
   if (step.id === "experience")
     return (
       <>
@@ -78,10 +78,39 @@ function StepAction({ step }: { step: FlowStep }) {
         <a className="btn secondary" href="#/import">
           Add your CV
         </a>
+        <a className="btn secondary" href="#/dig">
+          Dig into a role
+        </a>
+      </>
+    );
+  if (step.id === "past-lives")
+    return (
+      <a className="btn" href="#/dig">
+        Dig into an earlier job
+      </a>
+    );
+  if (step.id === "targets")
+    return (
+      <a className="btn" href={hasSearch ? "#/search" : "#/searches/new"}>
+        {hasSearch ? "See your search" : "Choose roles to aim for"}
+      </a>
+    );
+  if (step.id === "preferences")
+    return (
+      <>
+        <a className="btn" href="#/search/wants">
+          Talk about what you want
+        </a>
+        <a className="btn secondary" href="#/wants">
+          What you usually want
+        </a>
       </>
     );
   return null;
 }
+
+/** Steps done on these pages; the rest still say to use the agent. */
+const ON_THE_PAGE = new Set(["experience", "past-lives", "targets", "preferences"]);
 
 const STATE_TAG = {
   done: <Tag kind="good">Done</Tag>,
@@ -119,17 +148,17 @@ function NextStep({ step, total, who, onChange }: { step: FlowStep; total: numbe
               </span>
               <span>
                 <span className="visually-hidden">You could still add: </span>
-                {s.startsWith("Confirm or reject") ? <a href="#/profile">{s}</a> : s}
+                {s.startsWith("Confirm or reject") ? <a href="#/profile">{s}</a> : s.startsWith("Dig into") ? <a href={`#/dig${s.match(/\(([^()]+\.md)\)$/)?.[1] ? `/${s.match(/\(([^()]+\.md)\)$/)![1]}` : ""}`}>{s.replace(/ \([^()]+\.md\)$/, "")}</a> : s}
               </span>
             </li>
           ))}
         </ul>
       )}
-      {step.id !== "experience" && <p className="step-note">For now, do this step with your agent: open it in this folder and say “let's carry on”. It's coming to this page.</p>}
+      {!ON_THE_PAGE.has(step.id) && <p className="step-note">For now, do this step with your agent: open it in this folder and say “let's carry on”. It's coming to this page.</p>}
       {step.blockers.length > 0 && <p className="step-note">Before this step is done: {step.blockers.join(" ")}</p>}
       <ErrorBox error={act.error} />
       <div className="actions">
-        <StepAction step={step} />
+        <StepAction step={step} hasSearch={Boolean(who.search)} />
         {!step.blockers.length && (
           <button type="button" className="quiet" disabled={act.busy} onClick={() => act.run(() => post<Flow>("/api/flow/done", { ...who, step: step.id }).then(onChange))}>
             I'm happy with this step
