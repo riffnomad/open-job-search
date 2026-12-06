@@ -13,8 +13,8 @@
  * are done for each search: what they want, finding and scoring jobs, then a way in to the best ones.
  */
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { isOwnBoard } from "./jobs/index.ts";
 import { openStore, storePath } from "./jobs/store.ts";
 import { planFor, sayEvery } from "./jobs/plan.ts";
@@ -39,6 +39,7 @@ const DEBRIEF_FRESH_DAYS = 14;
 import { outcomeStats, outcomeSuggestions, pendingSuggestions } from "./apply/stats.ts";
 import { needsDebrief, readBrief } from "./interview/prep.ts";
 import { readSessions } from "./interview/practice.ts";
+import { writeAtomic } from "./files.ts";
 
 export const FLOW_FILE = "flow.json";
 
@@ -166,10 +167,7 @@ async function readState(dir: string): Promise<FlowState> {
 
 async function writeState(dir: string, state: FlowState): Promise<void> {
   const path = flowPath(dir);
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.tmp-${process.pid}`;
-  await writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  await rename(tmp, path);
+  await writeAtomic(path, `${JSON.stringify(state, null, 2)}\n`);
 }
 
 const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;

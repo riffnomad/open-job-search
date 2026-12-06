@@ -1,63 +1,74 @@
-import { AGENT_CLI_PRESETS, configPath, loadConfig, which } from "@ojs/core";
+/**
+ * Local web app. Binds to 127.0.0.1 only, with no option to change it: it
+ * reads personal data and must never be reachable from the network. Each
+ * launch has its own secret; the link that opens the browser carries it
+ * (see guard.ts).
+ *
+ * Start it with `ojs web` (which opens the browser) or `bun run web`.
+ */
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { createApp } from "./app.ts";
+
+type Env = Record<string, string | undefined>;
+
+export const DEFAULT_PORT = 4717;
+
+export interface WebServer {
+  url: string;
+  port: number;
+  stop: () => void;
+}
 
 /**
- * Local web app. Binds to 127.0.0.1 only: it reads personal data and must
- * never be reachable from the network.
- *
- * Placeholder until the first features land; the API mirrors the CLI so both
- * stay thin layers over @ojs/core.
+ * Starts the server on `port` (default OJS_PORT, else 4717; 0 for any free
+ * one), falling back to a free port when that one is taken.
  */
-const port = Number(process.env.OJS_PORT ?? 4717);
-
-const page = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>open-job-search</title>
-<style>
-  :root { color-scheme: light dark; --fg: #1b1b1f; --bg: #fafaf7; --muted: #6b6b73; }
-  @media (prefers-color-scheme: dark) { :root { --fg: #ececf1; --bg: #16161a; --muted: #9a9aa3; } }
-  body { font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
-  code { font-size: .9em; } .muted { color: var(--muted); } li { margin: .25rem 0; }
-</style>
-</head>
-<body>
-<h1>open-job-search</h1>
-<p class="muted">Local web app. Early skeleton: features arrive here as they land in the core.</p>
-<h2>Providers</h2>
-<ul id="providers"><li class="muted">Loading…</li></ul>
-<script>
-fetch("/api/providers").then(r => r.json()).then(d => {
-  const ul = document.getElementById("providers");
-  ul.innerHTML = "";
-  if (!d.configured.length) ul.innerHTML = '<li>None configured. Run <code>ojs init</code>.</li>';
-  for (const p of d.configured) {
-    const li = document.createElement("li");
-    li.textContent = (p.default ? "★ " : "") + p.id + " (" + p.type + ")";
-    ul.appendChild(li);
+export function startServer(o: { env?: Env; port?: number } = {}): WebServer {
+  const env = o.env ?? process.env;
+  const want = o.port ?? (env.OJS_PORT ? Number(env.OJS_PORT) : DEFAULT_PORT);
+  const token = randomBytes(24).toString("hex");
+  const listen = (port: number) => {
+    // The port is known only once listening (when 0), and the guard checks it, so the app is made per port.
+    let app: ReturnType<typeof createApp> | undefined;
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port,
+      idleTimeout: 0, // event streams stay open while a task runs
+      fetch: (req) => app!.fetch(req),
+    });
+    app = createApp({ env, port: server.port!, token });
+    return { server, app };
+  };
+  let started: ReturnType<typeof listen>;
+  try {
+    started = listen(want);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EADDRINUSE" || want === 0) throw e;
+    started = listen(0);
   }
-});
-</script>
-</body>
-</html>`;
+  const { server, app } = started;
+  return {
+    url: `http://127.0.0.1:${server.port}/?token=${token}`,
+    port: server.port!,
+    stop: () => {
+      server.stop(true);
+      app.close();
+    },
+  };
+}
 
-const server = Bun.serve({
-  hostname: "127.0.0.1",
-  port,
-  async fetch(req) {
-    const { pathname } = new URL(req.url);
-    if (pathname === "/") return new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } });
-    if (pathname === "/api/health") return Response.json({ ok: true, configPath: configPath() });
-    if (pathname === "/api/providers") {
-      const config = await loadConfig();
-      return Response.json({
-        configured: Object.entries(config.providers).map(([id, c]) => ({ id, type: c.type, default: id === config.defaultProvider })),
-        agentClis: Object.entries(AGENT_CLI_PRESETS).map(([preset, p]) => ({ preset, installed: Boolean(which(p.command)) })),
-      });
-    }
-    return new Response("Not found", { status: 404 });
-  },
-});
+/** Opens the link in the default browser, without a shell. */
+export function openBrowser(url: string): void {
+  const [cmd, args] = process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["explorer.exe", [url]] : ["xdg-open", [url]];
+  try {
+    spawn(cmd, args, { stdio: "ignore", detached: true }).on("error", () => {}).unref();
+  } catch {
+    // No browser to open: the link is printed anyway.
+  }
+}
 
-console.log(`open-job-search web: http://${server.hostname}:${server.port}`);
+if (import.meta.main) {
+  const web = startServer();
+  console.log(`open-job-search is running. Open this link (it holds this session's key, so keep it to yourself):\n\n  ${web.url}\n\nStop it with Ctrl+C.`);
+}

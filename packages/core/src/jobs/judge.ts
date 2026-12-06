@@ -18,7 +18,7 @@
  * lists and those are judged again. Verdicts the person gave always stick.
  */
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
@@ -26,6 +26,7 @@ import { generateObject } from "../llm/structured.ts";
 import type { LLMProvider } from "../llm/types.ts";
 import { matchTitle, type Titles } from "../titles.ts";
 import { SourceError } from "./source.ts";
+import { writeAtomic } from "../files.ts";
 
 /** The kind of job: like one of their titles in that list, or a different job. */
 export const VERDICTS = ["core", "related", "open", "different"] as const;
@@ -90,11 +91,7 @@ async function loadStore(dir: string): Promise<Store> {
 }
 
 async function saveStore(dir: string, store: Store): Promise<void> {
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const path = join(dir, JUDGMENTS_FILE);
-  const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(store, null, 1)}\n`, { mode: 0o600 });
-  await rename(tmp, path);
+  await writeAtomic(join(dir, JUDGMENTS_FILE), `${JSON.stringify(store, null, 1)}\n`);
 }
 
 /** Certain from the lists alone: an exclude word, or exactly one of their titles. */

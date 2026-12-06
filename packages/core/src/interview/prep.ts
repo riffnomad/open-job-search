@@ -11,7 +11,7 @@
  *
  * Code only, no AI.
  */
-import { readFile, rename, writeFile, mkdir } from "node:fs/promises";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
@@ -19,6 +19,7 @@ import { findQuote } from "../jobs/quotes.ts";
 import { SourceError } from "../jobs/source.ts";
 import { DEBRIEF_YAML_EXAMPLE, type Debrief, recordEvent, showDay, type Stage, type Tracked, type TrackRecorded } from "../apply/track.ts";
 import { markTold, readStories, type Story, unknownStories } from "./stories.ts";
+import { writeAtomic } from "../files.ts";
 
 export const QUESTION_FROM = ["ad", "debrief", "stage", "inferred"] as const;
 export type QuestionFrom = (typeof QUESTION_FROM)[number];
@@ -142,8 +143,7 @@ export async function saveBrief(dir: string, stage: Stage, brief: Brief, o: { no
   await mkdir(dir, { recursive: true });
   const saved: SavedBrief = { stage: stage.id, saved: (o.now ?? new Date()).toISOString(), brief };
   const file = join(dir, briefFile(stage.id));
-  await writeFile(`${file}.tmp`, JSON.stringify(saved, null, 2) + "\n");
-  await rename(`${file}.tmp`, file);
+  await writeAtomic(file, JSON.stringify(saved, null, 2) + "\n");
   const textFile = join(dir, briefTextFile(stage.id));
   await writeFile(textFile, briefText(brief, stage, o).join("\n") + "\n");
   return { file, textFile };

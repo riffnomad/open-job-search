@@ -4,7 +4,7 @@
  * several searches. See paths.ts for the layout.
  */
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { parse as parseYaml, parseDocument } from "yaml";
 import {
@@ -45,6 +45,7 @@ import {
   type PreferenceKey,
   type Preferences,
 } from "./preferences.ts";
+import { writeAtomic } from "./files.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -78,9 +79,7 @@ function personDirOf(env: Env | undefined, person: string): string {
 }
 
 async function writeJson(path: string, value: unknown): Promise<void> {
-  const tmp = `${path}.tmp-${process.pid}`;
-  await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  await rename(tmp, path);
+  await writeAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 async function writeActive(state: ActiveState, env?: Env): Promise<void> {

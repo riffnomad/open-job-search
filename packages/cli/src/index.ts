@@ -60,6 +60,7 @@ Commands:
   track                    Where each application stands after it's sent (see below)
   interview                Stories, a brief before each stage, and a debrief after (see below)
   offer                    An offer's terms, what it's worth, offers compared, and notes about it (see below)
+  web                      Open the local web app in your browser (--port <n>, --no-open)
   doctor                   Check your setup
   help                     Show this help
 
@@ -189,6 +190,8 @@ const { values, positionals } = parseArgs({
     stage: { type: "string" },
     days: { type: "string" },
     os: { type: "string" },
+    port: { type: "string" },
+    "no-open": { type: "boolean", default: false },
   },
 });
 
@@ -203,6 +206,17 @@ function out(human: string, data: unknown): void {
   // Every command about a person says whose data it acted on, so an agent can't lose track.
   const who = PERSON_COMMANDS.has(positionals[0] ?? "") && data && typeof data === "object" && !Array.isArray(data) ? workingOnSummary() : undefined;
   console.log(JSON.stringify(who ? { workingOn: who, ...(data as object) } : data, null, 2));
+}
+
+/** Starts the local web app and opens it; runs until stopped. */
+async function web(): Promise<void> {
+  const { openBrowser, startServer } = await import("@ojs/web");
+  const port = values.port === undefined ? undefined : Number(values.port);
+  if (port !== undefined && !(Number.isInteger(port) && port >= 0 && port < 65536)) throw new ConfigError(`--port must be a port number, not "${values.port}"`);
+  const server = startServer(port === undefined ? {} : { port });
+  console.log(`open-job-search is running on this computer only.${values["no-open"] ? "" : " Opening your browser…"}\n\nIf it doesn't open, use this link (it holds this session's key, so keep it to yourself):\n\n  ${server.url}\n\nStop it with Ctrl+C.`);
+  if (!values["no-open"]) openBrowser(server.url);
+  await new Promise(() => {});
 }
 
 async function init(): Promise<void> {
@@ -369,6 +383,8 @@ async function main(): Promise<void> {
       return companiesCommand(cmd, rest, values, out);
     case "worker":
       return workerCommand(rest, values, out);
+    case "web":
+      return web();
     case "doctor":
       return doctor();
     default:
