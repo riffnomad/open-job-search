@@ -163,6 +163,32 @@ const MIGRATIONS: string[] = [
      at TEXT NOT NULL,
      PRIMARY KEY (person, search, id)
    );`,
+  // 8: the plan. Each search's job boards and company boards to look at again, how often, and how each look went.
+  // Empty strings, not NULL, for parts an item doesn't have, so the same item can't be added twice.
+  `CREATE TABLE plans (
+     person TEXT NOT NULL,
+     search TEXT NOT NULL,
+     every_hours INTEGER NOT NULL,
+     last_run TEXT,
+     PRIMARY KEY (person, search)
+   );
+   CREATE TABLE plan_items (
+     id INTEGER PRIMARY KEY,
+     person TEXT NOT NULL,
+     search TEXT NOT NULL,
+     kind TEXT NOT NULL CHECK (kind IN ('search', 'board')),
+     source TEXT NOT NULL,
+     board TEXT NOT NULL DEFAULT '',
+     words TEXT NOT NULL DEFAULT '',
+     place TEXT NOT NULL DEFAULT '',
+     country TEXT NOT NULL DEFAULT '',
+     added_at TEXT NOT NULL,
+     last_run TEXT,
+     last_new INTEGER,
+     last_error TEXT,
+     UNIQUE (person, search, kind, source, board, words, place, country),
+     FOREIGN KEY (person, search) REFERENCES plans(person, search) ON DELETE CASCADE
+   );`,
 ];
 
 export const STORE_VERSION = MIGRATIONS.length;

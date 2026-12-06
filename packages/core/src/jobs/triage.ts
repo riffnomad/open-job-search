@@ -179,6 +179,26 @@ export interface RoleView {
   oldBand?: Evaluation["band"];
 }
 
+/**
+ * Jobs still new to the search (found since the person last looked: shown
+ * jobs stop being new), open ones only, with how many are strong or good.
+ * "6 new since you last looked (2 strong)".
+ */
+export function newSinceLooked(views: Iterable<RoleView>): { count: number; strong: number; good: number; say: string } {
+  let count = 0;
+  let strong = 0;
+  let good = 0;
+  for (const v of views) {
+    if (v.state.state !== "new" || !v.open) continue;
+    count++;
+    const e = v.current?.evaluation;
+    if (e?.status === "listed" && e.band === "strong") strong++;
+    if (e?.status === "listed" && e.band === "good") good++;
+  }
+  const bands = [strong && `${strong} strong`, good && `${good} good`].filter(Boolean).join(", ");
+  return { count, strong, good, say: `${count} new${bands ? ` (${bands})` : ""}` };
+}
+
 export interface ViewOptions {
   person: string;
   search: string;
