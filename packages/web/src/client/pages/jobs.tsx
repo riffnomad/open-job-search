@@ -811,6 +811,13 @@ export function JobPage({ who, id }: { who: Who; id: string }) {
       ))}
       <Calls who={who} job={job} reasons={job.reasons} onDone={reload} />
       {job.state === "saved" && <p className="small">Saved{job.why ? `: ${job.why}` : ""}.</p>}
+      {(job.state === "saved" || job.state === "applied") && (
+        <div className="actions">
+          <a className="btn" href={`#/applications/${job.roleId}`}>
+            Apply for this job
+          </a>
+        </div>
+      )}
       {job.state === "dismissed" && <p className="small">Hidden{job.reason ? `: ${job.reason}` : ""}{job.why ? ` (${job.why})` : ""}.</p>}
 
       {job.evaluation && job.fit ? (

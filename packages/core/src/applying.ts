@@ -1,0 +1,177 @@
+/**
+ * One application, shared by `ojs apply` and the web app: what it's written
+ * from, its form, checking a version's claims, making its files, and
+ * recording that they sent it. Like judging.ts, every call names the person
+ * and search; nothing reads active.json.
+ */
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { browserRenderer } from "./apply/browser.ts";
+import { type ClaimResult, claimTasks, verifyClaims, type VerifyOptions } from "./apply/claims.ts";
+import { type DraftKind, isNoteKind } from "./apply/draft.ts";
+import { type Choices, type EvidencePack, evidencePack, yearsWorked } from "./apply/entries.ts";
+import { findForm, type FormLookup, saveForm, workAuthText } from "./apply/form.ts";
+import { assembleCv, assembleLetter, checkPdfText, chooseTypst, cvText, INSTALL_TYPST, letterText, type ParseCheck, renderDocx, renderLetterDocx, renderLetterPdf, renderPdf } from "./apply/render.ts";
+import { applicationDir, isReady, latest, markSent, readChoices, recordClaims, type Sent, uncheckedLines, type Version, versionFile } from "./apply/store.ts";
+import { roleWithAds, type RoleAd } from "./jobs/adtext.ts";
+import { savedFacts } from "./jobs/rolefacts.ts";
+import { savedFit } from "./jobs/searchfit.ts";
+import { SourceError } from "./jobs/source.ts";
+import type { Store } from "./jobs/store.ts";
+import type { SearchWho } from "./judging.ts";
+import type { LLMProvider } from "./llm/types.ts";
+import { personDir, profileDir, searchesDir } from "./paths.ts";
+import { preferencesFor } from "./people.ts";
+import { loadProfile, type Profile } from "./profile/load.ts";
+
+export interface ApplicationSetup {
+  person: string;
+  search: string;
+  role: { roleId: number; title: string; company: string };
+  dir: string;
+  pack: EvidencePack;
+  profile: Profile;
+  ads: RoleAd[];
+  adText: string;
+  /** False when the ad's facts haven't been read, so no requirement is matched to the profile. */
+  factsRead: boolean;
+}
+
+/** Everything an application is written from. `choices` stands in for the saved ones (a change being made). */
+export async function applicationSetup(store: Store, w: SearchWho, roleId: number, o: { choices?: Partial<Choices> } = {}): Promise<ApplicationSetup> {
+  const profile = await loadProfile(profileDir(w.env, w.person));
+  if (!profile.roles.length && !profile.pastLives.length) throw new SourceError(`${w.person} has no profile yet: an application is written from it (step 1)`);
+  const r = roleWithAds(store, roleId);
+  if (!r) throw new SourceError(`no job ${roleId} in the store. jobs list --json gives each job's roleId`);
+  const facts = savedFacts(store, r.roleId);
+  const fit = savedFit(store, w.person, w.search, r.roleId);
+  const dir = applicationDir(personDir(w.env, w.person), w.search, r.roleId, r.company);
+  const role = { roleId: r.roleId, title: r.title, company: r.company };
+  const pack = evidencePack(profile, role, { ...(facts ? { facts: facts.facts } : {}), ...(fit ? { fit: fit.fit } : {}), choices: o.choices ?? (await readChoices(dir)) });
+  return { person: w.person, search: w.search, role, dir, pack, profile, ads: r.ads, adText: r.ads[0]?.job.description ?? "", factsRead: !!facts };
+}
+
+/** The job's form from its hiring system or its page (with this computer's browser when it needs one), kept when found. */
+export async function lookForForm(s: Pick<ApplicationSetup, "ads" | "dir">, env: SearchWho["env"], find: typeof findForm = findForm): Promise<FormLookup> {
+  const render = browserRenderer(env);
+  const found = await find(s.ads, render ? { render } : {});
+  if (found.form) await saveForm(s.dir, found.form);
+  return found;
+}
+
+/** The facts forms ask for, from the profile. Without an answer, it's the person's to give. */
+export function formFacts(p: Profile): { question: string; answer?: string }[] {
+  const d = p.data;
+  const auth = d.eligibility.workAuthorization;
+  const sponsored = auth.filter((w) => w.status === "needs-sponsorship").map((w) => w.country);
+  return [
+    ...(auth.length ? auth.map((w) => ({ question: `Right to work in ${w.country}`, answer: workAuthText(w) })) : [{ question: "Right to work" }]),
+    { question: "Needs visa sponsorship", ...(auth.length ? { answer: sponsored.length ? `In ${sponsored.join(", ")}` : "No" } : {}) },
+    { question: "Notice period", ...(d.eligibility.noticePeriod ? { answer: d.eligibility.noticePeriod } : {}) },
+    { question: "Where they're based", ...(d.basics.location ? { answer: d.basics.location } : {}) },
+    ...d.eligibility.securityClearance.map((c) => ({ question: `Security clearance (${c.country})`, answer: `${c.level}${c.active ? "" : ", lapsed"}` })),
+    ...d.eligibility.constraints.map((c) => ({ question: `Limit: ${c.kind}`, answer: c.note })),
+    ...(d.languages.length ? [{ question: "Languages", answer: d.languages.map((l) => `${l.language} (${l.level})`).join(", ") }] : []),
+    { question: "Years of experience in paid roles", answer: `${Math.round(yearsWorked(p))} (for years in one skill, count the roles that show it, and ask them)` },
+  ];
+}
+
+/** Pay to go by when a form asks: what the ad posts, and this search's own numbers. Never what they earn now. */
+export async function formPay(store: Store, w: SearchWho, roleId: number) {
+  const view = await preferencesFor(personDir(w.env, w.person), join(searchesDir(w.env, w.person), w.search));
+  const sal = view.preferences.salary;
+  const posted = savedFacts(store, roleId)?.facts.pay;
+  return {
+    posted: posted ? { ...posted.value, quote: posted.quote } : undefined,
+    search: sal ? { min: sal.min, target: sal.target, ask: sal.ask, currency: sal.currency, period: sal.period } : undefined,
+  };
+}
+
+/**
+ * A version's claims checked by the configured AI: the lines with no verdict
+ * yet, or every line when all have one. What's done is saved even when a later
+ * line fails or it's stopped, so the next check carries on from there.
+ */
+export async function judgeVersion(provider: LLMProvider, dir: string, v: Version, pack: EvidencePack, o: VerifyOptions = {}): Promise<Version> {
+  const open = new Set(uncheckedLines(v));
+  const all = claimTasks(v.draft, pack);
+  const tasks = open.size ? all.filter((t) => open.has(t.line)) : all;
+  const kept = open.size ? (v.claims ?? []) : [];
+  // A line whose entries have all gone from the profile since has nothing left to back it.
+  const got: ClaimResult[] = [...open].filter((i) => !tasks.some((t) => t.line === i)).map((line) => ({ line, claim: v.draft.lines[line]!.text, verdict: "unsupported" as const, why: "the profile lines it came from have changed or gone" }));
+  const save = () => recordClaims(dir, v, [...kept, ...got].sort((a, b) => a.line - b.line), provider.id);
+  try {
+    await verifyClaims(provider, tasks, {
+      ...o,
+      onLine: (results, task) => {
+        got.push(...results);
+        o.onLine?.(results, task);
+      },
+    });
+  } catch (e) {
+    if (got.length) await save();
+    throw e;
+  }
+  return save();
+}
+
+export type FileFormat = "pdf" | "docx" | "txt";
+
+export interface Rendered {
+  files: string[];
+  notes: string[];
+  engine?: { kind: string; version: string };
+  parse?: ParseCheck;
+}
+
+/** Makes a version's files beside it, and reads the PDF back. Form answers and notes are always text, to paste. */
+export async function renderVersion(dir: string, pack: EvidencePack, v: Version, formats: FileFormat[]): Promise<Rendered> {
+  const out: Rendered = { files: [], notes: [] };
+  const put = async (ext: FileFormat, data: string | Uint8Array) => {
+    const path = join(dir, versionFile(v.kind, v.version, ext));
+    await writeFile(path, data);
+    out.files.push(path);
+  };
+  if (v.kind === "answers") {
+    await put("txt", v.draft.lines.map((l) => `${l.section}\n${l.text}\n`).join("\n"));
+    return out;
+  }
+  if (isNoteKind(v.kind)) {
+    // A note is pasted into an email or a message: plain text, one paragraph per line.
+    await put("txt", `${v.draft.lines.map((l) => l.text).join("\n\n")}\n`);
+    return out;
+  }
+  const doc = v.kind === "cv" ? assembleCv(v.draft, pack) : assembleLetter(v.draft, pack);
+  const pages = v.kind === "cv" ? pack.choices.pages : 1;
+  if (formats.includes("pdf")) {
+    const choice = await chooseTypst();
+    if (choice.engine) {
+      out.engine = { kind: choice.engine.kind, version: choice.engine.version };
+      const pdf = "sections" in doc ? await renderPdf(doc, choice.engine) : await renderLetterPdf(doc, choice.engine);
+      await put("pdf", pdf);
+      out.parse = await checkPdfText(pdf, doc);
+      if (out.parse.pages > pages) out.notes.push(`${out.parse.pages} pages, over ${pages}: draft a shorter version.`);
+    } else out.notes.push(`No PDF: no Typst 0.14 or newer found (${choice.found.map((x) => `${x.kind}: ${x.version ?? "none"}`).join(", ")}). ${INSTALL_TYPST}${formats.includes("docx") ? "" : " A Word file works for most uploads meanwhile: --format docx."}`);
+  }
+  if (formats.includes("docx")) await put("docx", "sections" in doc ? await renderDocx(doc) : await renderLetterDocx(doc));
+  if (formats.includes("txt")) await put("txt", "sections" in doc ? cvText(doc) : letterText(doc));
+  return out;
+}
+
+/** What goes with an application: what its versions are for. */
+export const SENT_KINDS = ["cv", "letter", "answers"] as const;
+
+/** Records that they sent it: the versions named, else the latest of each kind when it's ready. */
+export async function sendApplication(dir: string, how: string, named: Partial<Record<DraftKind, number>> = {}): Promise<Sent> {
+  const chosen: Partial<Record<DraftKind, number>> = {};
+  for (const k of SENT_KINDS) {
+    const n = named[k];
+    if (n !== undefined) chosen[k] = n;
+    else {
+      const v = await latest(dir, k);
+      if (v && isReady(v)) chosen[k] = v.version;
+    }
+  }
+  if (!Object.keys(chosen).length) throw new SourceError("no version is ready to have been sent: name it with --cv N, --letter N or --answers N");
+  return markSent(dir, { how, versions: chosen });
+}

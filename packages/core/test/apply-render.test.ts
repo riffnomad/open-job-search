@@ -35,6 +35,8 @@ import {
   saveChoices,
   saveVersion,
   type TypstEngine,
+  uncheckedLines,
+  versionStatus,
 } from "../src/index.ts";
 
 // Synthetic examples. Not real people or companies.
@@ -253,6 +255,13 @@ describe("Typst", () => {
     expect(raw).toMatch(/\/BaseFont\s*\/[A-Z]{6}\+SourceSans3/);
   });
 
+  test("a hyphenated word that falls at a line's end isn't taken for a lost line", async () => {
+    const engine = await bundledTypst();
+    if (!engine) return;
+    const doc = assembleCv({ kind: "cv", lines: [...DRAFT.lines.slice(1), { section: "Summary", text: `${"late-delivery night-shift ".repeat(12)}work`, from: [R] }] }, pack());
+    expect((await checkPdfText(await renderPdf(doc, engine), doc)).problems).toEqual([]);
+  });
+
   test("the serif choice, in black, reads back as well", async () => {
     const engine = await bundledTypst();
     if (!engine) return;
@@ -297,7 +306,11 @@ describe("versions", () => {
     expect([v1.version, v2.version, l1.version]).toEqual([1, 2, 1]);
     expect((await readdir(dir)).sort()).toEqual(["cv.v1.yaml", "cv.v2.yaml", "letter.v1.yaml"]);
     expect(isReady(v1)).toBe(false); // claims not checked
-    const checked = await recordClaims(dir, v1, [{ line: 0, claim: "c", verdict: "supported", quote: "q" }], "agent");
+    const ok = (line: number) => ({ line, claim: "c", verdict: "supported" as const, quote: "q" });
+    // Part way through a check: the lines with no verdict still hold it back.
+    const part = await recordClaims(dir, v1, [ok(0)], "agent");
+    expect([isReady(part), uncheckedLines(part), versionStatus(part)]).toEqual([false, [1, 2, 3], "code checks pass; some claims not checked yet"]);
+    const checked = await recordClaims(dir, v1, [0, 1, 2, 3].map(ok), "agent");
     expect(isReady(checked)).toBe(true);
     expect(isReady({ ...checked, claims: [{ line: 0, claim: "c", verdict: "overstated" }] })).toBe(false);
     expect((await latest(dir, "cv"))?.version).toBe(2);

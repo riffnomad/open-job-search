@@ -106,3 +106,18 @@ details > summary { cursor: pointer; font-weight: 600; min-height: 24px; }
 details > .cards { margin-top: 0.75rem; }
 .card h3 + .small { margin-top: 0.15rem; }
 legend h2 { margin: 0; }
+
+/* Applications: each written line beside the profile lines behind it. */
+.draft { list-style: none; margin: 0; padding: 0; }
+.draft-line { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0.5rem 1.25rem; padding: 0.85rem 0; border-top: 1px solid var(--border); margin: 0; }
+.draft-line:first-child { border-top: 0; padding-top: 0.2rem; }
+.draft-text > p { margin: 0 0 0.35rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.draft-text .sub { font-weight: 650; }
+.draft-sources { border-left: 3px solid var(--border); padding-left: 0.9rem; }
+.draft-sources p { margin: 0 0 0.25rem; }
+.draft-sources ul { margin: 0; padding-left: 1rem; }
+.lines li p { margin: 0 0 0.2rem; }
+.section > .card + .notice, .section > .notice + .card { margin-top: 1rem; }
+@media (max-width: 800px) { .draft-line { grid-template-columns: 1fr; } }
+.section > h3 { margin: 1.25rem 0 0.6rem; }
+.section > details, .section > .card { margin-bottom: 1rem; }

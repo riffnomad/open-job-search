@@ -1,0 +1,467 @@
+/**
+ * Screens 9 and 10: the search's applications, and one application: what its
+ * form asks, the CV, letter and answers written by the AI with every line
+ * beside the entries behind it, the claim check with its size said first,
+ * files to download, and "I've sent it". Every change makes a new version; a
+ * line the profile doesn't back is edited or dropped, never waved through.
+ * Nothing is ever filled in or sent.
+ */
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  addToForm,
+  aiPolicy,
+  applications,
+  type ApplicationForm,
+  applicationSetup,
+  type ApplicationSetup,
+  carryClaims,
+  claimCalls,
+  CHECKS,
+  checkDraft,
+  type Choices,
+  configPath,
+  type Draft,
+  extractText,
+  type FileFormat,
+  FORM_ASKS,
+  formChecklist,
+  formPay,
+  isReady,
+  judgeVersion,
+  latest,
+  type Line,
+  loadConfig,
+  lookForForm,
+  readChoices,
+  readForm,
+  readFormText,
+  readSent,
+  recentTasks,
+  recordClaims,
+  renderVersion,
+  resolveProvider,
+  rewriteLine,
+  roleWithAds,
+  saveChoices,
+  saveForm,
+  saveVersion,
+  searchViews,
+  SENT_KINDS,
+  sendApplication,
+  SourceError,
+  startTask,
+  type Store,
+  type TaskContext,
+  uncheckedLines,
+  type Version,
+  versionFile,
+  versions,
+  versionStatus,
+  writeDraft,
+  writingSamplesDir,
+} from "@ojs/core";
+import { HttpError, jsonBody, who, whoFromQuery, type Env, type Routes, type Who } from "../context.ts";
+
+type SearchWho = { env: Env; person: string; search: string };
+type Kind = (typeof SENT_KINDS)[number];
+
+const MAX_PDF = 10 * 1024 * 1024;
+const MAX_FORM_TEXT = 60_000;
+const MAX_TEXT = 4000;
+const FORMATS: Record<string, string> = {
+  pdf: "application/pdf",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  txt: "text/plain; charset=utf-8",
+};
+const TASKS = { cv: "apply-write-cv", letter: "apply-write-letter", answers: "apply-write-answers" } as const;
+
+function searchWho(w: Who): SearchWho {
+  if (!w.search) throw new HttpError(400, "Say which search (search).");
+  return { env: w.env, person: w.person, search: w.search };
+}
+
+const kindOf = (raw: unknown): Kind => {
+  if (!(SENT_KINDS as readonly unknown[]).includes(raw)) throw new HttpError(400, "Say cv, letter or answers.");
+  return raw as Kind;
+};
+
+/** Words from the page: trimmed, undefined when empty, refused when too long. */
+function words(raw: unknown, max = MAX_TEXT): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "string") throw new HttpError(400, "That should be text.");
+  if (raw.length > max) throw new HttpError(400, `Keep it under ${max.toLocaleString("en-GB")} characters.`);
+  return raw.trim() || undefined;
+}
+
+/** The application, for a job this search has found. */
+async function setupFor(store: Store, w: SearchWho, roleId: number): Promise<ApplicationSetup> {
+  const role = roleWithAds(store, roleId);
+  if (!role || !(await searchViews(store, w, [role.roleId])).has(role.roleId)) throw new HttpError(404, "This search hasn't found that job.");
+  return applicationSetup(store, w, role.roleId);
+}
+
+/** The latest version, which must be the one the page was looking at: nothing is changed on top of words they haven't seen. */
+async function versionOn(s: ApplicationSetup, kind: Kind, base: unknown): Promise<Version> {
+  const v = await latest(s.dir, kind);
+  if (!v) throw new HttpError(422, "There's nothing written yet.");
+  if (v.version !== base) throw new HttpError(409, "There's a newer version than the one on this page. Reload to see it.", { stale: true });
+  return v;
+}
+
+/** A changed draft as a new version: checked by code, with the verdicts that still hold. */
+async function keep(s: ApplicationSetup, draft: Draft, by: string, from?: Version): Promise<Version> {
+  const claims = from && carryClaims(from, draft);
+  const v = await saveVersion(s.dir, { kind: draft.kind, roleId: s.role.roleId, by, draft, findings: checkDraft(draft, { pack: s.pack }).findings, ...(claims?.length ? { claims, claimsBy: from!.claimsBy ?? "" } : {}) });
+  // Only their own words in it: there's nothing for the claim check to do.
+  return v.claims === undefined && !uncheckedLines(v).length ? recordClaims(s.dir, v, [], "code") : v;
+}
+
+/** What tasks of one kind have cost lately for each thing they did (a draft, a line checked), from those that say. */
+function costEach(store: Store, person: string, kind: string, count: (result: unknown) => number): number | undefined {
+  let cost = 0;
+  let n = 0;
+  for (const t of recentTasks(store, person, 100)) {
+    const k = t.kind === kind && t.status === "done" && t.costUsd !== undefined ? count(t.result) : 0;
+    if (!k) continue;
+    cost += t.costUsd!;
+    n += k;
+  }
+  return n ? cost / n : undefined;
+}
+
+const usageOnly = (t: TaskContext): TaskContext["onEvent"] => (e) => {
+  if (e.type === "usage") t.onEvent(e);
+};
+
+/** A version as the page shows it: each line beside its entries, with what's wrong with it. */
+function versionView(store: Store, s: ApplicationSetup, v: Version) {
+  const byId = new Map(s.pack.entries.map((e) => [e.id, e]));
+  const roles = new Map(s.pack.facts.roles.map((r) => [r.role, r.where]));
+  const open = new Set(uncheckedLines(v));
+  const blocked = v.findings.some((f) => f.level === "block");
+  const each = costEach(store, s.person, "apply-check", (r) => (r as { lines?: number } | undefined)?.lines ?? 0);
+  return {
+    version: v.version,
+    at: v.at,
+    by: v.by,
+    ready: isReady(v),
+    status: versionStatus(v),
+    lines: v.draft.lines.map((l, i) => {
+      const problems = [
+        ...v.findings.filter((f) => f.line === i && f.level === "block").map((f) => ({ what: CHECKS[f.check], says: f.message })),
+        ...(v.claims ?? []).filter((c) => c.line === i && c.verdict !== "supported").map((c) => ({ what: c.verdict === "overstated" ? "says more than your profile does" : "not found in your profile", says: `${c.claim}${c.why ? ` (${c.why})` : ""}` })),
+      ];
+      return {
+        section: l.section,
+        ...(l.role ? { under: roles.get(l.role) ?? l.role } : {}),
+        text: l.text,
+        ...(l.limit ? { limit: l.limit } : {}),
+        ...(l.own ? { own: true } : {}),
+        sources: l.from.map((id) => ({ id, text: byId.get(id)?.text ?? null, ...(byId.get(id) ? { where: byId.get(id)!.where } : {}) })),
+        problems,
+        notes: v.findings.filter((f) => f.line === i && f.level === "warn").map((f) => f.message),
+        state: l.own ? "own" : problems.length ? "problem" : open.has(i) ? "unchecked" : "checked",
+      };
+    }),
+    problems: v.findings.filter((f) => f.line === undefined && f.level === "block").map((f) => f.message),
+    // Choosing not to add a sentence of their own was said where they chose it: no need to bring it up again.
+    notes: v.findings.filter((f) => f.line === undefined && f.level === "warn" && f.check !== "own").map((f) => f.message),
+    check: { lines: open.size, calls: claimCalls(open.size), canRun: !blocked && open.size > 0, ...(each !== undefined ? { cost: each * open.size } : {}) },
+  };
+}
+
+async function applicationView(store: Store, w: SearchWho, s: ApplicationSetup) {
+  const form = await readForm(s.dir);
+  const list = form && formChecklist(form, s.profile);
+  const drafts: Partial<Record<Kind, ReturnType<typeof versionView>>> = {};
+  for (const k of SENT_KINDS) {
+    const v = await latest(s.dir, k);
+    if (v) drafts[k] = versionView(store, s, v);
+  }
+  const answered = new Set((await latest(s.dir, "answers"))?.draft.lines.map((l) => l.section) ?? []);
+  const writeCost = Object.fromEntries(SENT_KINDS.map((k) => [k, costEach(store, s.person, TASKS[k], () => 1)]).filter(([, c]) => c !== undefined));
+  const open = s.ads.filter((a) => !a.closedAt);
+  return {
+    role: s.role,
+    closed: s.ads.length > 0 && !open.length,
+    adUrl: (open[0] ?? s.ads[0])?.job.url ?? null,
+    aiPolicy: aiPolicy(s.adText),
+    factsRead: s.factsRead,
+    gaps: s.pack.gaps.map((g) => g.text),
+    choices: s.pack.choices,
+    form: form && list ? { from: form.from, whole: form.whole, at: form.at, ...(form.url ? { url: form.url } : {}), letter: list.letter, items: list.items.map((i) => ({ ...i, ...(i.draft === "answers" ? { answered: answered.has(i.question.label) } : {}) })) } : null,
+    formAsks: FORM_ASKS,
+    pay: await formPay(store, w, s.role.roleId),
+    drafts,
+    writeCost,
+    sent: await readSent(s.dir),
+  };
+}
+
+const SHOW = ["dateOfBirth", "nationality", "maritalStatus", "fullAddress", "graduationYears"] as const;
+
+/** Their choices, each held to what it can be. */
+function choicesFrom(raw: Record<string, unknown>, was: Partial<Choices>): Partial<Choices> {
+  const next: Partial<Choices> = { ...was };
+  const pick = <T,>(key: string, allowed: readonly T[]): T | undefined => {
+    if (raw[key] === undefined) return undefined;
+    if (!allowed.includes(raw[key] as T)) throw new HttpError(400, `That isn't one of the choices for ${key}.`);
+    return raw[key] as T;
+  };
+  if (raw.lang !== undefined) {
+    if (typeof raw.lang !== "string" || !/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(raw.lang)) throw new HttpError(400, "Give the language as a short code: en-GB, de, fr.");
+    next.lang = raw.lang;
+  }
+  next.paper = pick("paper", ["a4", "letter"] as const) ?? next.paper;
+  next.pages = pick("pages", [1, 2] as const) ?? next.pages;
+  next.font = pick("font", ["sans", "serif"] as const) ?? next.font;
+  next.accent = pick("accent", ["navy", "black"] as const) ?? next.accent;
+  next.headline = pick("headline", ["job", "profile", "off"] as const) ?? next.headline;
+  if (raw.show !== undefined) {
+    const on = raw.show;
+    if (!Array.isArray(on) || on.some((k) => !(SHOW as readonly unknown[]).includes(k))) throw new HttpError(400, "That isn't one of the details to show.");
+    next.show = Object.fromEntries(SHOW.map((k) => [k, on.includes(k)]));
+  }
+  return Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined)) as Partial<Choices>;
+}
+
+/** Up to two writing samples, for the voice. One that can't be read is left out. */
+async function samplesFor(w: SearchWho, s: ApplicationSetup): Promise<string[]> {
+  const dir = writingSamplesDir(w.env, w.person);
+  const read = await Promise.all(s.pack.writingSamples.slice(0, 2).map((f) => extractText(join(dir, f)).then((r) => r.text.slice(0, 3000), () => "")));
+  return read.filter(Boolean);
+}
+
+const fileName = (s: string) => s.normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+const FILE_WORD: Record<Kind, string> = { cv: "CV", letter: "Cover-letter", answers: "Form-answers" };
+
+export const applicationRoutes: Routes = async (req, url, { env, store }) => {
+  const path = url.pathname;
+  if (path !== "/api/applications" && !path.startsWith("/api/applications/")) return undefined;
+
+  if (path === "/api/applications" && req.method === "GET") {
+    const w = searchWho(whoFromQuery(env, url));
+    const apps = await applications(whoFromQuery(env, url).personDir, w.search);
+    const views = await searchViews(store, w);
+    const started = new Set(apps.map((a) => a.roleId));
+    return Response.json({
+      applications: apps.map((a) => {
+        const role = roleWithAds(store, a.roleId);
+        const parts = SENT_KINDS.flatMap((k) => {
+          const v = a.versions.filter((x) => x.kind === k).at(-1);
+          return v ? [{ kind: k, ready: v.ready }] : [];
+        });
+        const sent = a.sent.at(-1);
+        return { roleId: a.roleId, title: role?.title ?? a.folder, company: role?.company ?? "", closed: !!role?.ads.length && role.ads.every((x) => x.closedAt), parts, ...(sent ? { sent: { at: sent.at, how: sent.how } } : {}) };
+      }),
+      toStart: [...views.values()].filter((v) => v.state.state === "saved" && v.open && !started.has(v.roleId)).map((v) => ({ roleId: v.roleId, title: v.title, company: v.company, ...(v.closesAt ? { closesAt: v.closesAt } : {}) })),
+    });
+  }
+
+  const m = path.match(/^\/api\/applications\/(\d+)(?:\/([a-z/]+))?$/);
+  if (!m) return undefined;
+  const id = Number(m[1]);
+  const action = m[2];
+
+  if (req.method === "GET") {
+    const w = searchWho(whoFromQuery(env, url));
+    const s = await setupFor(store, w, id);
+    if (!action) return Response.json(await applicationView(store, w, s));
+    if (action === "file") {
+      const kind = kindOf(url.searchParams.get("kind"));
+      const ext = url.searchParams.get("format") ?? "";
+      if (!(ext in FORMATS) || (kind === "answers" && ext !== "txt")) throw new HttpError(400, "That isn't a format it comes in.");
+      const n = Number(url.searchParams.get("version"));
+      const v = (await versions(s.dir)).find((x) => x.kind === kind && x.version === n);
+      if (!v) throw new HttpError(404, "There's no such version.");
+      if (!isReady(v)) throw new HttpError(422, "It isn't ready yet: every line has to pass its checks first.");
+      const made = await renderVersion(s.dir, s.pack, v, [ext as FileFormat]);
+      if (!made.files.length) throw new HttpError(422, made.notes.join(" ") || "The file couldn't be made.");
+      if (made.parse && !made.parse.ok) throw new HttpError(422, `The PDF didn't read back as it should, so it isn't safe to send: ${made.parse.problems.join("; ")}. Use the Word file.`);
+      const name = [fileName(s.pack.facts.name ?? ""), FILE_WORD[kind], fileName(s.role.company)].filter(Boolean).join("-");
+      return new Response(new Uint8Array(await readFile(join(s.dir, versionFile(kind, v.version, ext)))), {
+        headers: { "content-type": FORMATS[ext]!, "content-disposition": `attachment; filename="${name}.${ext}"`, ...(made.parse ? { "x-pages": String(made.parse.pages) } : {}) },
+      });
+    }
+    return undefined;
+  }
+  if (req.method !== "POST") return undefined;
+
+  // A printout of the form: the only request here that isn't JSON.
+  if (action === "form/upload") {
+    const w = searchWho(whoFromQuery(env, url));
+    const s = await setupFor(store, w, id);
+    if (Number(req.headers.get("content-length") ?? 0) > MAX_PDF + 64 * 1024) throw new HttpError(413, "That file is too big (10 MB at most).");
+    const data = await req.formData().catch(() => {
+      throw new HttpError(400, "Send the file as a form upload.");
+    });
+    const file = data.get("file") as unknown;
+    if (!(file instanceof File)) throw new HttpError(400, "Choose the PDF.");
+    if (file.size > MAX_PDF) throw new HttpError(413, "That file is too big (10 MB at most).");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (new TextDecoder("latin1").decode(bytes.slice(0, 5)) !== "%PDF-") throw new HttpError(422, "That isn't a PDF. Print the form and choose Save as PDF, or paste its questions instead.");
+    const dir = await mkdtemp(join(tmpdir(), "ojs-form-"));
+    let text: string;
+    try {
+      await writeFile(join(dir, "form.pdf"), bytes);
+      text = (await extractText(join(dir, "form.pdf"))).text;
+    } catch {
+      throw new HttpError(422, "There are no words to read in that PDF (it may be pictures). Paste the form's questions instead.");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+    return readText(store, w, s, text, "print");
+  }
+
+  const body = await jsonBody(req);
+  const w = searchWho(who(env, body.person, body.search));
+  const s = await setupFor(store, w, id);
+  const at = `${s.role.title} at ${s.role.company}`;
+  const task = (kind: string, title: string, run: (t: TaskContext) => Promise<unknown>) => Response.json({ task: startTask(store, { person: w.person, search: w.search, kind, title }, run).id }, { status: 202 });
+  const provider = async () => resolveProvider(await loadConfig(configPath(env)), undefined, w.env);
+
+  if (action === "form/find")
+    return task("apply-form", `Looking at the form for ${at}`, async (t) => {
+      t.step("Looking for the application form");
+      const r = await lookForForm(s, w.env);
+      return { found: !!r.form, whole: r.form?.whole ?? false, why: r.tried.flatMap((x) => (x.why ? [x.why] : [])) };
+    });
+
+  if (action === "form/paste") {
+    const text = words(body.text, MAX_FORM_TEXT);
+    if (!text) throw new HttpError(400, "Paste the form's questions first.");
+    return readText(store, w, s, text, "pasted");
+  }
+
+  if (action === "choices") {
+    await saveChoices(s.dir, choicesFrom(body, await readChoices(s.dir)));
+    return Response.json(await applicationView(store, w, await setupFor(store, w, id)));
+  }
+
+  if (action === "write") {
+    const kind = kindOf(body.kind);
+    const was = await latest(s.dir, kind);
+    if (was) await versionOn(s, kind, body.base);
+    const raw = (body.letter ?? {}) as Record<string, unknown>;
+    const [why, bring, own] = [words(raw.why), words(raw.bring), words(raw.own, 1000)];
+    const letter = { ...(why ? { why } : {}), ...(bring ? { bring } : {}), ...(own ? { own } : {}) };
+    const form = kind === "answers" ? await readForm(s.dir) : undefined;
+    const notes = (body.notes ?? {}) as Record<string, unknown>;
+    // Only questions with no answer yet: one they've written or been through isn't written over.
+    const have = new Set(kind === "answers" ? was?.draft.lines.map((l) => l.section) : []);
+    const questions = form
+      ? formChecklist(form, s.profile)
+          .items.filter((i) => i.draft === "answers" && !have.has(i.question.label))
+          .map(({ question: q }) => {
+            const said = words(notes[q.id]);
+            return { id: q.id, label: q.label, ...(q.limit ? { limit: q.limit } : {}), ...(q.help ? { help: q.help } : {}), ...(said ? { notes: said } : {}) };
+          })
+      : [];
+    if (kind === "answers" && !questions.length) throw new HttpError(422, "There's no question waiting for an answer.");
+    const ai = await provider();
+    const samples = kind === "cv" ? [] : await samplesFor(w, s);
+    return task(TASKS[kind], `Writing the ${kind === "cv" ? "CV" : kind === "letter" ? "cover letter" : "form answers"} for ${at}`, async (t) => {
+      t.step(`${ai.id} is writing from ${s.pack.entries.length} lines in your profile`);
+      const r = await writeDraft(ai, { kind, pack: s.pack, adText: s.adText, samples, letter, questions, call: { signal: t.signal, onEvent: usageOnly(t) }, onStep: (x) => t.step(x) });
+      if (!r.draft) return { needs: r.needs };
+      const draft: Draft = kind === "answers" && was ? { ...was.draft, lines: [...was.draft.lines, ...r.draft.lines] } : r.draft;
+      const v = await keep(s, draft, ai.id, kind === "answers" ? was : undefined);
+      return { version: v.version, needs: r.needs };
+    });
+  }
+
+  if (action === "line") {
+    const kind = kindOf(body.kind);
+    const v = await versionOn(s, kind, body.base);
+    const i = body.line as number;
+    const line = Number.isInteger(i) ? v.draft.lines[i] : undefined;
+    if (!line) throw new HttpError(400, "Say which line.");
+    let lines: Line[];
+    if (body.drop === true) lines = v.draft.lines.filter((_, k) => k !== i);
+    else {
+      const text = words(body.text);
+      if (!text) throw new HttpError(400, "Write the line, or drop it.");
+      lines = v.draft.lines.map((l, k) => (k === i ? { ...l, text } : l));
+    }
+    if (!lines.length) throw new HttpError(422, "That's the last line. Write it again instead.");
+    const droppedOwn = body.drop === true && line.own && kind === "letter" && !lines.some((l) => l.own);
+    return Response.json(versionView(store, s, await keep(s, { ...v.draft, lines, ...(droppedOwn ? { ownSentence: "declined" as const } : {}) }, "person", v)));
+  }
+
+  // An answer only they can give, or the sentence of their own a letter is waiting for: kept as they wrote it.
+  if (action === "own") {
+    const kind = kindOf(body.kind);
+    const text = words(body.text);
+    if (!text) throw new HttpError(400, "Write it first.");
+    const was = await latest(s.dir, kind);
+    if (was) await versionOn(s, kind, body.base);
+    if (kind === "letter" && was) {
+      const rest = was.draft.lines.filter((l) => !l.own);
+      const after = rest.map((l) => l.section).lastIndexOf("Opening") + 1;
+      const { ownSentence: _, ...d } = was.draft;
+      return Response.json(versionView(store, s, await keep(s, { ...d, lines: [...rest.slice(0, after), { section: "Opening", text, from: [], own: true }, ...rest.slice(after)] }, "person", was)));
+    }
+    if (kind !== "answers") throw new HttpError(422, "That's for letters and form answers.");
+    const q = (await readForm(s.dir))?.questions.find((x) => x.id === body.question);
+    if (!q) throw new HttpError(400, "Say which question.");
+    const line: Line = { section: q.label, text, from: [], own: true, ...(q.limit ? { limit: q.limit } : {}) };
+    const lines = [...(was?.draft.lines ?? []).filter((l) => l.section !== q.label), line];
+    return Response.json(versionView(store, s, await keep(s, { kind, lines }, "person", was)));
+  }
+
+  if (action === "rewrite") {
+    const kind = kindOf(body.kind);
+    const v = await versionOn(s, kind, body.base);
+    const ask = words(body.ask, 500);
+    if (!ask) throw new HttpError(400, "Say how you'd like it changed.");
+    if (!Number.isInteger(body.line) || !v.draft.lines[body.line as number] || v.draft.lines[body.line as number]!.own) throw new HttpError(400, "Say which line.");
+    const ai = await provider();
+    return task("apply-rewrite", `Rewriting a line for ${at}`, async (t) => {
+      t.step(`${ai.id} is rewriting it`);
+      const draft = await rewriteLine(ai, { draft: v.draft, line: body.line as number, ask, pack: s.pack, adText: s.adText, call: { signal: t.signal, onEvent: usageOnly(t) } });
+      return { version: (await keep(s, draft, ai.id, await versionOn(s, kind, v.version))).version };
+    });
+  }
+
+  if (action === "check") {
+    const kind = kindOf(body.kind);
+    const v = await versionOn(s, kind, body.base);
+    if (v.findings.some((f) => f.level === "block")) throw new HttpError(422, "Fix or drop the lines with problems first.");
+    const n = uncheckedLines(v).length;
+    if (!n) throw new HttpError(422, "Every line has been checked already.");
+    const ai = await provider();
+    return task("apply-check", `Checking the ${kind === "cv" ? "CV" : kind === "letter" ? "letter" : "answers"} for ${at}`, async (t) => {
+      let done = 0;
+      t.step(`Checking ${n} ${n === 1 ? "line" : "lines"} against your profile`);
+      const r = await judgeVersion(ai, s.dir, v, s.pack, { call: { signal: t.signal, onEvent: usageOnly(t) }, onLine: () => t.step(`${++done} of ${n} checked`) });
+      return { lines: n, problems: (r.claims ?? []).filter((c) => c.verdict !== "supported").length };
+    });
+  }
+
+  if (action === "sent") {
+    const how = words(body.how, 300);
+    if (!how) throw new HttpError(400, "Say how you sent it.");
+    const sent = await sendApplication(s.dir, how).catch((e) => {
+      throw e instanceof SourceError ? new HttpError(422, "Nothing here is ready to have been sent yet.") : e;
+    });
+    return Response.json({ sent });
+  }
+
+  return undefined;
+
+  /** Reads a form's questions from its words, as a task, and adds them to those kept. */
+  async function readText(st: Store, sw: SearchWho, app: ApplicationSetup, text: string, from: "print" | "pasted"): Promise<Response> {
+    if (text.length > MAX_FORM_TEXT) throw new HttpError(422, "That's too long to be one form. Send only the form's own pages.");
+    const ai = resolveProvider(await loadConfig(configPath(env)), undefined, sw.env);
+    const { id: taskId } = startTask(st, { person: sw.person, search: sw.search, kind: "apply-form", title: `Reading the form for ${app.role.title} at ${app.role.company}` }, async (t) => {
+      t.step(`${ai.id} is listing the form's questions`);
+      const given = await readFormText(ai, text, from, { call: { signal: t.signal, onEvent: usageOnly(t) } });
+      const was: ApplicationForm | undefined = await readForm(app.dir);
+      await saveForm(app.dir, was ? addToForm(was, given.form) : given.form);
+      return { found: true, whole: true, why: [], dropped: given.dropped };
+    });
+    return Response.json({ task: taskId }, { status: 202 });
+  }
+};
