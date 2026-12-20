@@ -54,7 +54,7 @@ export const GROUPS: SectionGroup[] = [
       { route: "/follow-ups", label: "Follow-ups", icon: "bell", built: true, step: "step 8", about: "What's due after you apply: a check-in, a thank-you after an interview, an offer's deadline. You send each one yourself.", ask: "what's due?" },
       { route: "/interviews", label: "Interviews", icon: "chat", built: true, step: "step 8", about: "Your stories, ready to tell; a brief before each stage; practice interviews; and what you remember after.", ask: "help me prepare for my interview" },
       { route: "/offers", label: "Offers", icon: "offer", built: true, step: "step 8", about: "Every term of an offer, what it's worth against your own numbers, and offers side by side.", ask: "I got an offer" },
-      { route: "/progress", label: "How it's going", icon: "chart", built: false, step: "step 8", about: "How this search's applications went: replies, interviews and offers, and what seems to work.", ask: "how are my applications going?" },
+      { route: "/progress", label: "How it's going", icon: "chart", built: true, step: "step 8", about: "How this search's applications went: answers, interviews and offers, side by side.", ask: "how are my applications going?" },
     ],
   },
 ];

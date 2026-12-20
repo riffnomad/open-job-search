@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   answerOutcomeNudge,
+  chanceOfGap,
   checkAdPlan,
   markSent,
   openStore,
@@ -73,7 +74,7 @@ describe("the counts", () => {
     expect(s.by.band).toMatchObject({ strong: { sent: 2, heard: 2 }, maybe: { sent: 2, heard: 1 }, "not judged": { sent: 1, heard: 0 } });
     expect(s.by.letter.letter.sent).toBe(1);
     const text = statsText(s).join("\n");
-    expect(text).toContain("3 of 5 got a reply");
+    expect(text).toContain("3 of 5 heard back (a no counts)");
     expect(text).not.toContain("%");
     expect(text).toContain("1 more is too new to tell");
     expect(text).toContain("unknown, not a no");
@@ -86,13 +87,15 @@ describe("the counts", () => {
 });
 
 describe("suggestions", () => {
-  test("a group of five that heard nothing while others did is asked about once, then again only after three more", async () => {
-    const apps: Application[] = [];
-    for (let i = 0; i < 5; i++) apps.push(await app({ sent: "2026-10-01", band: "maybe" }));
-    for (let i = 0; i < 3; i++) apps.push(await app({ sent: "2026-10-01", band: "strong", warm: true, letter: true, then: reply("2026-10-08") }));
+  const many = async (n: number, o: Parameters<typeof app>[0]) => Promise.all(Array.from({ length: n }, () => app({ sent: "2026-10-01", ...o })));
+  const no = (d: string) => recordEvent(d, { kind: "end", outcome: "rejected", at: "2026-10-08" }, at("2026-10-08"));
+  const offer = (d: string) => recordEvent(d, { kind: "offer", at: "2026-10-20" }, at("2026-10-20"));
+
+  test("a gap chance would rarely leave is asked about once, then again only after three more", async () => {
+    const apps = [...(await many(12, { band: "maybe" })), ...(await many(6, { band: "strong", warm: true, letter: true, then: offer })), ...(await many(6, { band: "good", warm: true, letter: true }))];
     const all = outcomeSuggestions(outcomeStats(apps, NOW));
     const band = all.find((x) => x.id === "band-maybe")!;
-    expect(band.says).toBe("none of 5 maybe jobs got a reply, and 3 of 3 strong or good ones did");
+    expect(band.says).toBe("none of 12 maybe jobs moved forward, and 6 of 12 strong or good ones did");
     expect(all.map((x) => x.id).sort()).toEqual(["band-maybe", "letter", "way-in"]);
 
     const store = openStore(join(await dir(), "jobs.db"));
@@ -104,6 +107,29 @@ describe("suggestions", () => {
     } finally {
       store.close();
     }
+  });
+
+  test("a gap chance could easily leave isn't asked about", async () => {
+    const apps = [...(await many(5, { band: "maybe" })), ...(await many(3, { band: "strong", then: offer })), ...(await many(7, { band: "strong" }))];
+    expect(outcomeSuggestions(outcomeStats(apps, NOW))).toEqual([]);
+  });
+
+  test("a no isn't moving forward: replies that were all rejections don't make a group look better", async () => {
+    const s = outcomeStats([...(await many(12, { band: "maybe" })), ...(await many(12, { band: "strong", then: no }))], NOW);
+    expect(s.by.band.strong).toMatchObject({ heard: 12, forward: 0 });
+    expect(outcomeSuggestions(s)).toEqual([]);
+    expect(statsText(s).join("\n")).toContain("strong: 0 of 12 moved forward, 12 heard back");
+  });
+
+  test("the chance of a gap, against worked values", () => {
+    const gap = (a: number, x: number, b: number, y: number) => chanceOfGap({ sent: a, forward: x }, { sent: b, forward: y });
+    expect(gap(5, 0, 5, 1)).toBeCloseTo(0.5, 6);
+    expect(gap(5, 0, 5, 3)).toBeCloseTo(1 / 12, 6);
+    expect(gap(10, 0, 10, 5)).toBeCloseTo(252 / 15504, 6);
+    expect(gap(10, 5, 10, 0)).toBeCloseTo(1, 6);
+    expect(gap(7, 0, 9, 0)).toBe(1);
+    expect(gap(2000, 1000, 2000, 1000)).toBeGreaterThan(0.5);
+    expect(gap(400, 2, 400, 40)).toBeLessThan(1e-6);
   });
 
   test("ten with no reply at all: one gentle question, nothing about groups", async () => {

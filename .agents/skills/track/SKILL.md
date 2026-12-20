@@ -35,9 +35,9 @@ Code works out what's due in working days, from what's recorded. The defaults co
 
 ## How it's going
 
-When they ask "how's my search going?", or after a run of answers, `track stats --json` counts how this search's applications went: replies, stages, offers, by band, where the job was found, whether they had a way in, and whether a letter went.
-- **Say the counts as they are**: "3 of 7 got a reply". Below 20 there are no percentages, and never say one thing caused another. Applications sent in the last two weeks or so with no answer aren't counted; silence after that is unknown, not a no.
-- **Suggestions are questions**: `suggestions` has any worth asking ("none of 6 maybe jobs got a reply, and 3 of 5 strong ones did: keep applying to maybe jobs?"). Ask one at a time, gently. On their answer, `track nudge <id> --changed` or `--kept`; it's asked again only after 3 more applications. Nothing changes unless they say so, and a change to preferences still goes through `prefs set`.
+When they ask "how's my search going?", or after a run of answers, `track stats --json` counts how this search's applications went: answers, stages, offers, by band, where the job was found, whether they had a way in, and whether a letter went.
+- **Say the counts as they are**: "3 of 7 heard back". Hearing back includes a no; `forward` is a stage or an offer, and is what groups are compared on. Below 20 there are no percentages, and never say one thing caused another. Applications sent in the last two weeks or so with no answer aren't counted; silence after that is unknown, not a no.
+- **Suggestions are questions**: `suggestions` has any worth asking ("none of 12 maybe jobs moved forward, and 6 of 12 strong or good ones did: keep applying to maybe jobs?"). They come only when chance alone would rarely leave a gap that wide, so usually none before a few dozen applications: if they ask sooner, say it's too early to tell, and don't read a pattern into the counts yourself. Ask one at a time, gently. On their answer, `track nudge <id> --changed` or `--kept`; it's asked again only after 3 more applications. Nothing changes unless they say so, and a change to preferences still goes through `prefs set`.
 - With no replies at all after ten or more, be kind: silence is common, and it may be chance. Offer to look at the CV and the jobs chosen together, never to blame them.
 
 ## After a no

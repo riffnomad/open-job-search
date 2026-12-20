@@ -17,6 +17,7 @@ import { Offer, Offers } from "./pages/offers.tsx";
 import { Practice } from "./pages/practice.tsx";
 import { JobPage, Jobs, JobsWhere } from "./pages/jobs.tsx";
 import { Entry, History, Profile } from "./pages/profile.tsx";
+import { HowItsGoing } from "./pages/progress.tsx";
 import { Contacts, WayIn, WaysIn } from "./pages/waysin.tsx";
 import { AboutSearch, Dig, DigPick, NewSearch, SearchTalk, Wants, WantsTalk } from "./pages/search.tsx";
 import { FOOT, GROUPS, Icon, NEW_SEARCH, sectionOf, Soon, type Section } from "./sections.tsx";
@@ -165,6 +166,7 @@ function App() {
   }
   else if (route === "/offers") page = <Offers who={current} />;
   else if (/^\/offers\/\d+$/.test(route)) page = <Offer key={route} who={current} id={route.slice("/offers/".length)} />;
+  else if (route === "/progress") page = <HowItsGoing who={current} />;
   else if (route === "/history") page = <History who={current} />;
   else if (route === "/settings") page = <Settings look={look} />;
   else if (sectionOf(route) && !sectionOf(route)!.built) page = <Soon section={sectionOf(route)!} />;
