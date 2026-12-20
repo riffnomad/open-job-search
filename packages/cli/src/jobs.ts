@@ -4,6 +4,11 @@ import { PLAN_HELP, planCommand, pruneCommand } from "./plan.ts";
 import {
   activePerson,
   activeSearch,
+  fitSetup as coreFitSetup,
+  type FitSetup,
+  judgeBatch,
+  judgingTodo,
+  searchViews as coreSearchViews,
   BOARD_SOURCES,
   boardSource,
   type BoardResult,
@@ -647,17 +652,9 @@ export function parseSince(s: string, now = new Date()): string {
   return new Date(t).toISOString();
 }
 
-/** What a search's jobs are judged from: its preferences and the profile brief (empty before there's a profile). */
-async function judgingContext(who: { person: string; search: string }): Promise<{ preferences: Preferences; brief: string }> {
-  const view = await preferencesFor(personDir(undefined, who.person), searchDir(undefined, who.person));
-  const profile = await loadProfile();
-  return { preferences: view.preferences, brief: profile.exists || profile.roles.length ? profileBrief(profile) : "" };
-}
-
 /** How every role in the search stands now, from what's saved. */
 async function searchViews(store: Store, who: { person: string; search: string }, roleIds?: number[]): Promise<Map<number, RoleView>> {
-  const c = await judgingContext(who);
-  return roleViews(store, { ...who, ...c, isOwnBoard, ...(roleIds ? { roleIds } : {}) });
+  return coreSearchViews(store, { env: process.env, ...who }, roleIds);
 }
 
 async function listCommand(f: Flags, out: Out): Promise<void> {
@@ -854,58 +851,42 @@ function showTriage(r: Read, t: Triage, groups: Shown[], st: { person: string; s
   });
 }
 
-/** Title order for the to-do list: jobs like theirs first. */
-const TODO_ORDER: Record<Tag, number> = { core: 0, related: 1, open: 2, unjudged: 3, different: 9, excluded: 9 };
-
+/** jobs todo: what's still to read or judge, jobs like theirs by title first; --judge has the AI do them. */
 async function todoCommand(f: Flags, out: Out): Promise<void> {
   const who = activeWho();
   if (!who) throw new SourceError("which search? Jobs are read and judged for a search: `ojs search use <name>`, or --search");
   const limit = parseLimit(f) ?? LIST_LIMIT;
+  const w = { env: process.env, ...who };
   const store = openStore(storePath());
-  let views: Map<number, RoleView>;
   try {
-    views = await searchViews(store, who);
+    const all = await judgingTodo(store, w);
+    const items = all.slice(0, limit);
+    const head = `${who.person}'s "${who.search}" search: ${all.length} job${all.length === 1 ? "" : "s"} to read or judge${all.length > items.length ? ` (the first ${items.length}: jobs like theirs by title, newest first)` : ""}`;
+
+    if (!f.judge) {
+      const lines = items.map((x) => `  job ${String(x.roleId).padEnd(5)} ${x.title} at ${x.company}: ${x.why}  (${x.run})`);
+      return out(
+        [head, ...(items.length ? ["", ...lines, "", "Each command shows the question and the ad; --judge has your AI do them one at a time."] : ["", "Nothing to do: every open job has a band that holds."])].join("\n"),
+        { search: who, total: all.length, todo: items },
+      );
+    }
+
+    // The provider path: each job's facts (if needed) and fit, one at a time, as `jobs fit <id> --judge` does.
+    const config = await loadConfig();
+    const models = () => ({ light: resolveProvider(config, f.provider, process.env, { light: true }), strong: resolveProvider(config, f.provider, process.env) });
+    const done = await judgeBatch(store, w, items, {
+      models,
+      detailsFor: f["no-fetch"] ? () => undefined : (s) => adDetailsFor(s, config.jobBoardsOn),
+      onItem: (i, x) => {
+        if (!f.json) process.stderr.write(`  ${i + 1}/${items.length} ${x.title} at ${x.company}…\n`);
+      },
+    });
+    const lines = done.map((d) => `  job ${String(d.roleId).padEnd(5)} ${d.title} at ${d.company}: ${d.error ? `not judged: ${d.error}` : d.status === "ruled-out" ? "ruled out" : d.status === "cant-apply" ? "can't apply" : d.band}`);
+    const left = all.length - done.filter((d) => !d.error).length;
+    out([head, "", ...lines, ...(left ? ["", `${left} still to do: run it again, or --limit <n>.`] : []), "", "ojs jobs list shows them by band."].join("\n"), { search: who, total: all.length, judged: done, left });
   } finally {
     store.close();
   }
-  const st = await searchTitles();
-  const calls = "titles" in st ? (await knownCalls([...views.values()].map((v) => v.title), st.titles, searchDir())).calls : undefined;
-  const tagOf = (v: RoleView): Tag => (calls ? (calls.get(v.title)?.verdict ?? "unjudged") : "unjudged");
-  const all = [...views.values()]
-    .filter((v) => TODO_ORDER[tagOf(v)] < 9)
-    .map((v) => ({ v, todo: todoFor(v) }))
-    .filter((x): x is { v: RoleView; todo: TodoItem } => !!x.todo)
-    .sort((a, b) => TODO_ORDER[tagOf(a.v)] - TODO_ORDER[tagOf(b.v)] || b.v.firstSeen.localeCompare(a.v.firstSeen));
-  const items = all.slice(0, limit);
-  const head = `${who.person}'s "${who.search}" search: ${all.length} job${all.length === 1 ? "" : "s"} to read or judge${all.length > items.length ? ` (the first ${items.length}: jobs like theirs by title, newest first)` : ""}`;
-
-  if (!f.judge) {
-    const lines = items.map((x) => `  job ${String(x.todo.roleId).padEnd(5)} ${x.todo.title} at ${x.todo.company}: ${x.todo.why}  (${x.todo.run})`);
-    return out(
-      [head, ...(items.length ? ["", ...lines, "", "Each command shows the question and the ad; --judge has your AI do them one at a time."] : ["", "Nothing to do: every open job has a band that holds."])].join("\n"),
-      { search: who, total: all.length, todo: items.map((x) => ({ ...x.todo, title: x.todo.title, tag: tagOf(x.v) })) },
-    );
-  }
-
-  // The provider path: each job's facts (if needed) and fit, one at a time, as `jobs fit <id> --judge` does.
-  const done: { roleId: number; title: string; company: string; band?: string; status?: string; error?: string }[] = [];
-  for (const [i, x] of items.entries()) {
-    if (!f.json) process.stderr.write(`  ${i + 1}/${items.length} ${x.todo.title} at ${x.todo.company}…\n`);
-    let data: { band?: string; status?: string } | undefined;
-    try {
-      await fitCommand([String(x.todo.roleId)], { ...f, judge: true, json: true, again: false }, (_h, d) => { data = d as typeof data; });
-      done.push({ roleId: x.todo.roleId, title: x.todo.title, company: x.todo.company, ...(data?.band ? { band: data.band } : {}), ...(data?.status ? { status: data.status } : {}) });
-    } catch (e) {
-      const error = (e as Error).message;
-      const again = done.at(-1)?.error === error;
-      done.push({ roleId: x.todo.roleId, title: x.todo.title, company: x.todo.company, error });
-      // The same failure twice running (a provider that isn't set up, a key that's wrong): the rest would fail too.
-      if (again) break;
-    }
-  }
-  const lines = done.map((d) => `  job ${String(d.roleId).padEnd(5)} ${d.title} at ${d.company}: ${d.error ? `not judged: ${d.error}` : (d.status === "ruled-out" ? "ruled out" : d.status === "cant-apply" ? "can't apply" : d.band)}`);
-  const left = all.length - done.filter((d) => !d.error).length;
-  out([head, "", ...lines, ...(left ? ["", `${left} still to do: run it again, or --limit <n>.`] : []), "", "ojs jobs list shows them by band."].join("\n"), { search: who, total: all.length, judged: done, left });
 }
 
 async function stateCommand(state: "saved" | "dismissed" | "seen", args: string[], f: Flags, out: Out): Promise<void> {
@@ -1248,48 +1229,19 @@ function sayEvaluation(e: Evaluation, fit: SearchFit): string[] {
   return lines;
 }
 
-interface FitSetup {
-  person: string;
-  search: string;
-  role: { roleId: number; title: string; company: string };
-  full: boolean;
-  facts: SavedFacts;
-  ctx: FitContext;
-  hashes: FitHashes;
-}
-
-/** Everything a fit is judged from: the search, its preferences, the brief, the ad and its current facts. */
+/** Everything a fit is judged from, for the active search; reads the facts first when asked to. */
 async function fitSetup(store: Store, id: number, f: Flags, readFactsIfNeeded: boolean): Promise<FitSetup> {
   const who = activeWho();
   if (!who) throw new SourceError("no search chosen: a fit is judged for one search (`ojs search use <name>`, or --search)");
-  const view = await preferencesFor(personDir(undefined, who.person), searchDir(undefined, who.person));
-  const profile = await loadProfile();
-  if (!profile.exists && !profile.roles.length) throw new SourceError(`${who.person} has no profile yet (step 1: import a CV)`);
-  const brief = profileBrief(profile);
   const config = await loadConfig();
-  const fetch = readFactsIfNeeded && !f["no-fetch"];
-  const r = await readFullAd(store, id, { detailsFor: fetch ? (s) => adDetailsFor(s, config.jobBoardsOn) : () => undefined, isOwnBoard, env: process.env });
-  if (!r) throw new SourceError(`no job ${id} in the store. jobs list --json gives each job's roleId`);
-  const text = r.ad?.job.description?.trim() ?? "";
-  if (!r.ad || !text) throw new SourceError(`job ${r.role.roleId} has no ad text to judge it from: open its link (jobs show ${r.role.roleId}).`);
-  let facts = savedFacts(store, r.role.roleId);
-  if (!factsAreCurrent(facts, text)) {
-    if (!readFactsIfNeeded) throw new SourceError(`job ${r.role.roleId}'s facts ${facts ? "are from an older ad" : "haven't been read yet"}: read them first (ojs jobs facts ${r.role.roleId}).`);
-    const light = resolveProvider(config, f.provider, process.env, { light: true });
-    const strong = resolveProvider(config, f.provider, process.env);
-    if (!f.json) process.stderr.write(`Reading the ad's facts with ${light.id}…\n`);
-    const read = await readFacts({ light, strong }, { title: r.role.title, company: r.role.company, text });
-    facts = saveFacts(store, { roleId: r.role.roleId, adId: r.ad.job.id, text, check: read.check, by: "ai", model: read.model });
-  }
-  const ctx: FitContext = { title: r.role.title, company: r.role.company, facts: facts!.facts, adText: text, brief, preferences: view.preferences };
-  return {
-    ...who,
-    role: { roleId: r.role.roleId, title: r.role.title, company: r.role.company },
-    full: r.full,
-    facts: facts!,
-    ctx,
-    hashes: { facts: factsHash(facts!), profile: briefHash(brief), prefs: prefsHash(view.preferences) },
-  };
+  const models = () => ({ light: resolveProvider(config, f.provider, process.env, { light: true }), strong: resolveProvider(config, f.provider, process.env) });
+  return coreFitSetup(store, { env: process.env, ...who }, id, {
+    ...(readFactsIfNeeded ? { readFacts: { models } } : {}),
+    ...(readFactsIfNeeded && !f["no-fetch"] ? { detailsFor: (s: string) => adDetailsFor(s, config.jobBoardsOn) } : {}),
+    onStep: (text) => {
+      if (!f.json) process.stderr.write(`${text}…\n`);
+    },
+  });
 }
 
 async function fitCommand(args: string[], f: Flags, out: Out): Promise<void> {

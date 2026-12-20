@@ -1,0 +1,245 @@
+/**
+ * Reading and judging a search's jobs, shared by `ojs jobs` and the web app:
+ * what a search's jobs are judged against, how each stands, what's still to
+ * read or judge, and judging one job (its facts if needed, then the fit).
+ * Every call names the person and search; nothing reads active.json.
+ */
+import { join } from "node:path";
+import { combine, type Evaluation } from "./jobs/combine.ts";
+import { readFullAd } from "./jobs/adtext.ts";
+import { type AdDetails, isOwnBoard } from "./jobs/index.ts";
+import { knownCalls, type TitleCall } from "./jobs/judge.ts";
+import { factsAreCurrent, readFacts, type SavedFacts, saveFacts, savedFacts } from "./jobs/rolefacts.ts";
+import { type FitContext, type FitHashes, factsHash, fitNow, fitState, mergePriorities, prefsHash, readFit, saveFit, savedFit } from "./jobs/searchfit.ts";
+import type { SearchFit } from "./jobs/fit.ts";
+import { SourceError } from "./jobs/source.ts";
+import type { Store } from "./jobs/store.ts";
+import { type RoleView, roleViews, type TodoItem, todoFor } from "./jobs/triage.ts";
+import type { GenerateRequest, LLMProvider } from "./llm/types.ts";
+import { personDir, profileDir, searchesDir } from "./paths.ts";
+import { preferencesFor } from "./people.ts";
+import type { Preferences } from "./preferences.ts";
+import { briefHash, profileBrief } from "./profile/brief.ts";
+import { loadProfile } from "./profile/load.ts";
+import { loadSearch } from "./search.ts";
+import { titlesEmpty } from "./titles.ts";
+
+type Env = Record<string, string | undefined>;
+
+/** Whose search: named outright, with the env that says where the workspace is. */
+export interface SearchWho {
+  env: Env;
+  person: string;
+  search: string;
+}
+
+/** What a search's jobs are judged from: its preferences and the profile brief (empty before there's a profile). */
+export async function judgingContext(w: SearchWho): Promise<{ preferences: Preferences; brief: string; hasProfile: boolean }> {
+  const view = await preferencesFor(personDir(w.env, w.person), join(searchesDir(w.env, w.person), w.search));
+  const profile = await loadProfile(profileDir(w.env, w.person));
+  const hasProfile = profile.exists || profile.roles.length > 0;
+  return { preferences: view.preferences, brief: hasProfile ? profileBrief(profile) : "", hasProfile };
+}
+
+/** How every role in the search stands now, from what's saved: no fetching, no AI. */
+export async function searchViews(store: Store, w: SearchWho, roleIds?: number[]): Promise<Map<number, RoleView>> {
+  const c = await judgingContext(w);
+  return roleViews(store, { person: w.person, search: w.search, preferences: c.preferences, brief: c.brief, isOwnBoard, ...(roleIds ? { roleIds } : {}) });
+}
+
+/** How an ad's title relates to the search's titles, from rules and saved verdicts only (no AI). */
+export type TitleTag = TitleCall["verdict"] | "unjudged";
+
+/** A title's tag, for each of these titles. Every one "unjudged" when the search has no titles yet. */
+export async function titleTags(w: SearchWho, adTitles: string[]): Promise<(title: string) => TitleTag> {
+  const dir = join(searchesDir(w.env, w.person), w.search);
+  const titles = (await loadSearch(dir)).titles;
+  if (!titles || titlesEmpty(titles)) return () => "unjudged";
+  const { calls } = await knownCalls(adTitles, titles, dir);
+  return (t) => calls.get(t)?.verdict ?? "unjudged";
+}
+
+/** The order jobs are read and judged in: the ones like theirs by title first. 9: not worth judging. */
+export const TODO_ORDER: Record<TitleTag, number> = { core: 0, related: 1, open: 2, unjudged: 3, different: 9, excluded: 9 };
+
+export interface TodoEntry extends TodoItem {
+  tag: TitleTag;
+}
+
+/** Every job still to read or judge, the ones like theirs by title first, then newest first. */
+export async function judgingTodo(store: Store, w: SearchWho, views?: Map<number, RoleView>): Promise<TodoEntry[]> {
+  const all = views ?? (await searchViews(store, w));
+  const tagOf = await titleTags(w, [...all.values()].map((v) => v.title));
+  return [...all.values()]
+    .map((v) => ({ v, tag: tagOf(v.title), todo: todoFor(v) }))
+    .filter((x): x is { v: RoleView; tag: TitleTag; todo: TodoItem } => !!x.todo && TODO_ORDER[x.tag] < 9)
+    .sort((a, b) => TODO_ORDER[a.tag] - TODO_ORDER[b.tag] || b.v.firstSeen.localeCompare(a.v.firstSeen))
+    .map((x) => ({ ...x.todo, tag: x.tag }));
+}
+
+/** The models a job is judged with: the light one reads the ad, the strong one judges the fit. */
+export interface JudgeModels {
+  light: LLMProvider;
+  strong: LLMProvider;
+}
+
+/** The models, worked out only when an AI call is needed (so a fit already judged needs no provider set up). */
+export type ModelsFor = () => JudgeModels;
+
+export type ProviderCall = Pick<GenerateRequest, "signal" | "onEvent">;
+
+export interface FitSetup {
+  person: string;
+  search: string;
+  role: { roleId: number; title: string; company: string };
+  full: boolean;
+  facts: SavedFacts;
+  /** True when the facts were read just now. */
+  readFacts: boolean;
+  ctx: FitContext;
+  hashes: FitHashes;
+}
+
+export interface SetupOptions {
+  /** Reads the ad's facts first when they aren't current; without it, that's an error. */
+  readFacts?: { models: ModelsFor; call?: ProviderCall };
+  /** The details call for a source, to read an ad in full (only used with readFacts). */
+  detailsFor?: (source: string) => AdDetails | undefined;
+  /** Before reading the facts: a line saying so. */
+  onStep?: (text: string) => void;
+}
+
+/** Everything a fit is judged from: the search, its preferences, the brief, the ad and its current facts. */
+export async function fitSetup(store: Store, w: SearchWho, roleId: number, o: SetupOptions = {}): Promise<FitSetup> {
+  const c = await judgingContext(w);
+  if (!c.hasProfile) throw new SourceError(`${w.person} has no profile yet (step 1: import a CV)`);
+  const fetch = !!o.readFacts && !!o.detailsFor;
+  const r = await readFullAd(store, roleId, { detailsFor: fetch ? o.detailsFor! : () => undefined, isOwnBoard, env: w.env });
+  if (!r) throw new SourceError(`no job ${roleId} in the store. jobs list --json gives each job's roleId`);
+  const text = r.ad?.job.description?.trim() ?? "";
+  if (!r.ad || !text) throw new SourceError(`job ${r.role.roleId} has no ad text to judge it from: open its link (jobs show ${r.role.roleId}).`);
+  let facts = savedFacts(store, r.role.roleId);
+  let read = false;
+  if (!factsAreCurrent(facts, text)) {
+    if (!o.readFacts) throw new SourceError(`job ${r.role.roleId}'s facts ${facts ? "are from an older ad" : "haven't been read yet"}: read them first (ojs jobs facts ${r.role.roleId}).`);
+    const models = o.readFacts.models();
+    o.onStep?.(`Reading the ad's facts with ${models.light.id}`);
+    const got = await readFacts(models, { title: r.role.title, company: r.role.company, text }, o.readFacts.call);
+    facts = saveFacts(store, { roleId: r.role.roleId, adId: r.ad.job.id, text, check: got.check, by: "ai", model: got.model });
+    read = true;
+  }
+  const ctx: FitContext = { title: r.role.title, company: r.role.company, facts: facts!.facts, adText: text, brief: c.brief, preferences: c.preferences };
+  return {
+    person: w.person,
+    search: w.search,
+    role: { roleId: r.role.roleId, title: r.role.title, company: r.role.company },
+    full: r.full,
+    facts: facts!,
+    readFacts: read,
+    ctx,
+    hashes: { facts: factsHash(facts!), profile: briefHash(c.brief), prefs: prefsHash(c.preferences) },
+  };
+}
+
+export interface JudgeResult {
+  roleId: number;
+  title: string;
+  company: string;
+  /** False when the fit was current already and nothing was asked. */
+  judged: boolean;
+  readFacts: boolean;
+  band: Evaluation["band"];
+  status: Evaluation["status"];
+  evaluation: Evaluation;
+  fit: SearchFit;
+  model?: string;
+  runs?: number;
+  /** The priorities judged and merged into the saved fit, when only those were asked. */
+  merged?: string[];
+  check?: { dropped: { what: string; quote: string; why: string }[]; lowered: { id: string; text: string; why: string }[]; unmatched: string[]; quotes: { checked: number; failed: number } };
+  /** When the fit was current: the day it was judged. */
+  judgedAt?: string;
+}
+
+export interface RoleJudgeOptions extends Omit<SetupOptions, "readFacts"> {
+  models: ModelsFor;
+  /** Judge again even when the saved fit is current. */
+  again?: boolean;
+  call?: ProviderCall;
+}
+
+/**
+ * Judges one job for a search with the configured AI: reads its facts first
+ * if needed, then the fit (only new priorities when that's all that's
+ * missing), and saves both. A fit that's current is returned as it is.
+ */
+export async function judgeRole(store: Store, w: SearchWho, roleId: number, o: RoleJudgeOptions): Promise<JudgeResult> {
+  const s = await fitSetup(store, w, roleId, { ...o, readFacts: { models: o.models, ...(o.call ? { call: o.call } : {}) } });
+  const { role, ctx } = s;
+  const before = savedFit(store, s.person, s.search, role.roleId);
+  const state = fitState(before, s.hashes, ctx.preferences);
+  const evaluate = (fit: SearchFit) => combine({ facts: ctx.facts, fit, preferences: ctx.preferences, fullText: s.full });
+  const base = { roleId: role.roleId, title: role.title, company: role.company, readFacts: s.readFacts };
+
+  if (state.state === "current" && !o.again) {
+    const fit = fitNow(before!.fit, ctx.facts, ctx.preferences);
+    const evaluation = evaluate(fit);
+    return { ...base, judged: false, band: evaluation.band, status: evaluation.status, evaluation, fit, judgedAt: before!.at };
+  }
+  const only = state.state === "partial" && !o.again ? state.newPriorities : undefined;
+  const strong = o.models().strong;
+  o.onStep?.(`Judging ${only ? only.join(", ") : "the fit"} with ${strong.id}`);
+  const read = await readFit(strong, ctx, { fullText: s.full, ...(only ? { only } : {}), ...(o.call ? { call: o.call } : {}) });
+  const fit = only ? fitNow(mergePriorities(before!.fit, read.fit, only), ctx.facts, ctx.preferences) : read.fit;
+  const evaluation = evaluate(fit);
+  saveFit(store, { person: s.person, search: s.search, roleId: role.roleId, hashes: s.hashes, fit, evaluation, by: "ai", model: read.model, quotes: read.quotes });
+  return {
+    ...base,
+    judged: true,
+    band: evaluation.band,
+    status: evaluation.status,
+    evaluation,
+    fit,
+    model: read.model,
+    runs: read.runs,
+    ...(only ? { merged: only } : {}),
+    check: { dropped: read.check.dropped, lowered: read.check.lowered, unmatched: read.check.unmatched, quotes: read.quotes },
+  };
+}
+
+export interface BatchItem {
+  roleId: number;
+  title: string;
+  company: string;
+  band?: Evaluation["band"];
+  status?: Evaluation["status"];
+  error?: string;
+}
+
+/**
+ * Judges jobs one at a time. One failing never stops the rest, unless the
+ * same failure comes twice running (a provider that isn't set up): the
+ * rest would fail too. A stop (the signal) ends it at once.
+ */
+export async function judgeBatch(
+  store: Store,
+  w: SearchWho,
+  items: { roleId: number; title: string; company: string }[],
+  o: RoleJudgeOptions & { onItem?: (i: number, item: { title: string; company: string }) => void; isStop?: (e: unknown) => boolean },
+): Promise<BatchItem[]> {
+  const done: BatchItem[] = [];
+  for (const [i, x] of items.entries()) {
+    o.onItem?.(i, x);
+    try {
+      const r = await judgeRole(store, w, x.roleId, { ...o, again: false });
+      done.push({ roleId: x.roleId, title: x.title, company: x.company, band: r.band, status: r.status });
+    } catch (e) {
+      if (o.call?.signal?.aborted || o.isStop?.(e)) throw e;
+      const error = (e as Error).message;
+      const again = done.at(-1)?.error === error;
+      done.push({ roleId: x.roleId, title: x.title, company: x.company, error });
+      if (again) break;
+    }
+  }
+  return done;
+}
