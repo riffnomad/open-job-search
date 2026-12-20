@@ -2,9 +2,9 @@
 
 **Find roles early. Find your way in. Apply well.**
 
-An open-source AI job search assistant for everyone, whatever your role or background. Clone the repo, open the AI agent you already use (Claude Code, Codex, Antigravity, opencode…) inside it, and talk to it. A local web app is coming for people who'd rather not use a terminal.
+An open-source AI job search assistant for everyone, whatever your role or background. Clone the repo, open the AI agent you already use (Claude Code, Codex, Antigravity, opencode…) inside it, and talk to it. Or use the local web app, which runs in your browser on your own computer.
 
-> **Status: early development.** Every step works inside your agent, from building your profile to interviews and offers. The local web app is being built (`ojs web`). See the [roadmap](#roadmap).
+> **Status: early development.** Every step works inside your agent and in the local web app, from building your profile to interviews and offers. See the [roadmap](#roadmap).
 
 ## What makes it different
 
@@ -32,6 +32,15 @@ Open your agent in the repo and ask it to set you up. It asks your name, makes y
 claude        # or codex, agy, hermes, opencode
 > Set me up and import my CV
 ```
+
+Prefer a browser? Set up the AI once, then open the web app:
+
+```bash
+bun run ojs init      # find the agent CLIs you have and pick one
+bun run ojs web       # opens in your browser; only this computer can reach it
+```
+
+Both work on the same files, so you can switch between them whenever you like.
 
 It works step by step, and you decide when each step is done:
 
@@ -71,7 +80,7 @@ bun run ojs profile                 # overview of your profile
 bun run ojs profile import          # import new files in your documents folder (shows changes, asks first)
 bun run ojs profile gaps            # what's missing in each role
 bun run ojs profile edit [role]     # open in your editor, checked when you save
-bun run ojs web                     # the local web app (early: steps 1 to 5 so far)
+bun run ojs web                     # the local web app, in your browser
 bun run ojs help                    # everything else
 ```
 
@@ -106,6 +115,7 @@ bun run ojs providers add anthropic --type anthropic --model claude-opus-5-5 --a
 6. **Applications**: a CV fitted to each job, a cover letter when one helps, and form answers, every line citing the profile entries it comes from, checked by code and then by AI against those entries, to catch anything invented or overstated; an accessible PDF (Typst, PDF/UA-1) that any hiring system can read, in a clean one-column design (sans or serif, navy or black), Word and plain text; identity details left off unless you choose them; you review and send ✅
 7. **Tracking and follow-ups**: where each application stands, with each company's own interview stages, given all at once when you know them, one at a time, or read from the job ad with its words checked; what's due, in working days, and notes to send; how your applications went, in counts, and questions worth asking ✅
 8. **Interviews and offers**: a story bank built from your profile and checked against it like a CV, which of a job's requirements your stories answer, a one-page brief before each stage (each likely question says where it came from) and a debrief after, practice interviews in the chat with feedback that quotes your own words and never scores you, and offers: every term weighed against your own numbers, UK rules kept as data with their sources and dates, offers compared as trade-offs, and notes for negotiating that never mention an offer you don't have ✅
+9. **Local web app**: every step above in your browser, on the same files as your agent, plus your applications as a list or a board, a CV to hand out that isn't tied to one job, a company's message pasted in and read into the right form for you to check, and calendar files for interviews and deadlines. It never connects to your email or calendar ✅
 
 ## Contributing
 
