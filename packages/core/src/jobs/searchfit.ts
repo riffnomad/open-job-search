@@ -19,7 +19,7 @@ import { createHash } from "node:crypto";
 import { parse as parseYaml, stringify as toYaml } from "yaml";
 import { z } from "zod";
 import { generateObject } from "../llm/structured.ts";
-import type { LLMProvider } from "../llm/types.ts";
+import { type GenerateRequest, type LLMProvider, ProviderAbortError } from "../llm/types.ts";
 import { exactPriorityWeights, hardRules, type Preferences, priorityKey } from "../preferences.ts";
 import { bandOf, combine, type Evaluation } from "./combine.ts";
 import type { RoleFacts } from "./facts.ts";
@@ -324,9 +324,9 @@ export interface FitRead {
  * borderline, the runs' disagreements marked. `only` asks just those
  * priorities (to merge into a saved fit).
  */
-export async function readFit(provider: LLMProvider, c: FitContext, o: { fullText: boolean; only?: string[]; repeats?: number }): Promise<FitRead> {
+export async function readFit(provider: LLMProvider, c: FitContext, o: { fullText: boolean; only?: string[]; repeats?: number; call?: Pick<GenerateRequest, "signal" | "onEvent"> }): Promise<FitRead> {
   const ask = async (): Promise<RoleFitCheck> => {
-    const raw = await generateObject(provider, { system: FIT_QUESTION, prompt: fitPrompt(c, o.only), schema: FitAnswer, name: "search_fit", maxTokens: 8000 });
+    const raw = await generateObject(provider, { ...o.call, system: FIT_QUESTION, prompt: fitPrompt(c, o.only), schema: FitAnswer, name: "search_fit", maxTokens: 8000 });
     const parsed = RoleFitInput.safeParse(tidy(raw));
     if (!parsed.success) throw new SourceError(`[${provider.id}] the answer didn't hold together: ${problems(parsed.error)}`);
     return checkFit(parsed.data, { facts: c.facts, adText: c.adText, brief: c.brief, preferences: c.preferences });
@@ -337,6 +337,7 @@ export async function readFit(provider: LLMProvider, c: FitContext, o: { fullTex
   const evaluation = combine({ facts: c.facts, fit: first.fit, preferences: c.preferences, fullText: o.fullText });
   if (!isBorderline(evaluation) || o.repeats === 0) return { fit: first.fit, check: first, model: provider.id, runs: 1, quotes };
   const more = (await Promise.allSettled(Array.from({ length: o.repeats ?? 2 }, ask))).flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  if (o.call?.signal?.aborted) throw new ProviderAbortError(provider.id);
   for (const m of more) {
     quotes.checked += m.quotes.checked;
     quotes.failed += m.quotes.failed;

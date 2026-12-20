@@ -98,3 +98,11 @@
 .prefs > div:first-child { border-top: 0; padding-top: 0; }
 .prefs dt { font-weight: 650; font-size: 0.85rem; }
 .prefs dd { margin: 0.15rem 0 0; }
+
+/* Jobs */
+.adtext { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--sunken); padding: 0.9rem 1rem; border-radius: var(--radius-sm); max-height: 32rem; overflow: auto; }
+details { margin: 0.75rem 0; }
+details > summary { cursor: pointer; font-weight: 600; min-height: 24px; }
+details > .cards { margin-top: 0.75rem; }
+.card h3 + .small { margin-top: 0.15rem; }
+legend h2 { margin: 0; }

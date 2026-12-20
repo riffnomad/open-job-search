@@ -21,6 +21,7 @@ import {
   FormError,
   ProfileLoadError,
   ProviderError,
+  SourceError,
   recentTasks,
   StaleEditError,
   type Store,
@@ -35,12 +36,13 @@ import { clientBundle, styleBundle } from "./client.ts";
 import { HttpError, type Env, type Routes } from "./context.ts";
 import { guard, withSecurityHeaders } from "./guard.ts";
 import { importRoutes } from "./routes/imports.ts";
+import { jobRoutes } from "./routes/jobs.ts";
 import { peopleRoutes } from "./routes/people.ts";
 import { profileRoutes } from "./routes/profile.ts";
 import { talkRoutes } from "./routes/talk.ts";
 import { DEFAULT_THEME, listThemes, themeCss } from "./themes.ts";
 
-const ROUTES: Routes[] = [peopleRoutes, profileRoutes, importRoutes, talkRoutes];
+const ROUTES: Routes[] = [peopleRoutes, profileRoutes, importRoutes, talkRoutes, jobRoutes];
 
 /** How an error is answered: problems the person can fix say so plainly; anything else is a 500. */
 function errorResponse(e: unknown): Response {
@@ -48,7 +50,7 @@ function errorResponse(e: unknown): Response {
   if (e instanceof FormError) return Response.json({ error: e.message, errors: e.errors }, { status: 422 });
   if (e instanceof StaleEditError) return Response.json({ error: e.message, stale: true, current: e.current, hash: textHash(e.current) }, { status: 409 });
   if (e instanceof PersonError) return Response.json({ error: e.message }, { status: 404 });
-  const fixable = [ProfileError, ProfileFileError, ProfileLoadError, FlowError, ExtractError, ConfigError, ProviderError, UndoError];
+  const fixable = [ProfileError, ProfileFileError, ProfileLoadError, FlowError, ExtractError, ConfigError, ProviderError, UndoError, SourceError];
   if (fixable.some((k) => e instanceof k)) return Response.json({ error: (e as Error).message }, { status: 422 });
   return Response.json({ error: `Something went wrong: ${(e as Error)?.message ?? String(e)}` }, { status: 500 });
 }

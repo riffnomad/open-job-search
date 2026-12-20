@@ -12,7 +12,7 @@
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { generateObject } from "../llm/structured.ts";
-import type { LLMProvider } from "../llm/types.ts";
+import { type GenerateRequest, type LLMProvider, ProviderAbortError } from "../llm/types.ts";
 import { adTextHash, checkFacts, FACTS_VERSION, type FactsCheck, FactsInput, IMPORTANCE, MAX_REQUIREMENTS, REQUIREMENT_KINDS, type RoleFacts } from "./facts.ts";
 import { SourceError } from "./source.ts";
 import type { Store } from "./store.ts";
@@ -116,17 +116,23 @@ const tooManyFailed = (c: FactsCheck) => c.quotes.failed >= 2 && c.quotes.failed
  * when the light one's answer doesn't parse or too many of its quotes aren't
  * in the ad. Keeps whichever answer's quotes checked best.
  */
-export async function readFacts(models: { light: LLMProvider; strong?: LLMProvider }, ad: { title: string; company: string; text: string }): Promise<FactsRead> {
+export async function readFacts(
+  models: { light: LLMProvider; strong?: LLMProvider },
+  ad: { title: string; company: string; text: string },
+  call: Pick<GenerateRequest, "signal" | "onEvent"> = {},
+): Promise<FactsRead> {
   const tried: FactsRead["tried"] = [];
   const ask = async (p: LLMProvider): Promise<FactsCheck | undefined> => {
     try {
-      const raw = await generateObject(p, { system: FACTS_QUESTION, prompt: factsPrompt(ad), schema: FactsAnswer, name: "role_facts", maxTokens: 6000 });
+      const raw = await generateObject(p, { ...call, system: FACTS_QUESTION, prompt: factsPrompt(ad), schema: FactsAnswer, name: "role_facts", maxTokens: 6000 });
       const parsed = FactsInput.safeParse(dropNulls(raw));
       if (!parsed.success) throw new Error(`the answer didn't hold together: ${problems(parsed.error)}`);
       const check = checkFacts(parsed.data, ad);
       tried.push({ model: p.id, ...check.quotes });
       return check;
     } catch (e) {
+      // Stopped: nothing to try next.
+      if (e instanceof ProviderAbortError) throw e;
       tried.push({ model: p.id, error: (e as Error).message });
       return undefined;
     }

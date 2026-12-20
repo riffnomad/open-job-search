@@ -106,11 +106,17 @@ function StepAction({ step, hasSearch }: { step: FlowStep; hasSearch: boolean })
         </a>
       </>
     );
+  if (step.id === "jobs")
+    return (
+      <a className="btn" href="#/jobs">
+        {hasSearch ? "See the jobs" : "Start a search first"}
+      </a>
+    );
   return null;
 }
 
 /** Steps done on these pages; the rest still say to use the agent. */
-const ON_THE_PAGE = new Set(["experience", "past-lives", "targets", "preferences"]);
+const ON_THE_PAGE = new Set(["experience", "past-lives", "targets", "preferences", "jobs"]);
 
 const STATE_TAG = {
   done: <Tag kind="good">Done</Tag>,
