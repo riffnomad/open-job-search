@@ -17,7 +17,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import type { Finding } from "./checks.ts";
-import type { ClaimResult } from "./claims.ts";
+import { needsClaimCheck, type ClaimResult } from "./claims.ts";
 import { DRAFT_KINDS, type Draft, type DraftKind } from "./draft.ts";
 import type { Choices } from "./entries.ts";
 
@@ -53,9 +53,34 @@ export interface Version {
   claimsBy?: string;
 }
 
+/** Lines whose claims need checking and have no verdict yet (a line they changed, or a check that was stopped part way). */
+export function uncheckedLines(v: Pick<Version, "draft" | "claims">): number[] {
+  const done = new Set((v.claims ?? []).map((c) => c.line));
+  return v.draft.lines.flatMap((l, i) => (needsClaimCheck(v.draft, l) && !done.has(i) ? [i] : []));
+}
+
 /** Nothing blocks: code checks pass and every claim was checked and holds. */
 export function isReady(v: Version): boolean {
-  return !v.findings.some((f) => f.level === "block") && v.claims !== undefined && v.claims.every((c) => c.verdict === "supported");
+  return !v.findings.some((f) => f.level === "block") && v.claims !== undefined && v.claims.every((c) => c.verdict === "supported") && !uncheckedLines(v).length;
+}
+
+/** Where a version stands, in a few words. */
+export function versionStatus(v: Version): string {
+  const blocks = v.findings.filter((f) => f.level === "block").length + (v.claims ?? []).filter((c) => c.verdict !== "supported").length;
+  if (blocks) return `${blocks} to fix`;
+  if (isReady(v)) return "ready";
+  return v.claims?.length ? "code checks pass; some claims not checked yet" : "code checks pass; claims not checked yet";
+}
+
+/** The verdicts that still hold in a changed draft: a line with the same words and the same entries keeps its own. */
+export function carryClaims(from: Pick<Version, "draft" | "claims">, to: Draft): ClaimResult[] | undefined {
+  if (!from.claims) return undefined;
+  const key = (l: Draft["lines"][number]) => JSON.stringify([l.text, [...l.from].sort()]);
+  const was = new Map(from.draft.lines.map((l, i) => [key(l), i]));
+  return to.lines.flatMap((l, i) => {
+    const before = l.own ? undefined : was.get(key(l));
+    return before === undefined ? [] : from.claims!.filter((c) => c.line === before).map((c) => ({ ...c, line: i }));
+  });
 }
 
 const VERSION_FILE = new RegExp(`^(${DRAFT_KINDS.join("|")})\\.v(\\d+)\\.yaml$`);

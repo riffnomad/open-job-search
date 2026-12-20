@@ -133,8 +133,20 @@ const LADDER: [number, RegExp][] = [
 ];
 const LADDER_WORDS = ["", "assisted", "helped", "built", "led", "founded"];
 
+/**
+ * "Assisted in migrating", "helped the team design and build": helping is what
+ * they did, so the verbs it helped with don't count ("helped the team, and led
+ * the rest" still does).
+ */
+const DOING =
+  "(?:build|develop|design|implement|create|write|deliver|ship|rebuild|launch|run|automate|introduce|migrate|lead|head|direct|manage|own|drive|oversee|found|establish|building|developing|designing|implementing|creating|writing|delivering|shipping|rebuilding|launching|running|automating|introducing|migrating|leading|heading|directing|managing|owning|driving|overseeing|founding|establishing)";
+const HELPED_WITH = new RegExp(
+  `\\b((?:(?:assist|support|help)(?:ed|ing|s)?|(?:contribut|participat|collaborat)(?:ed|ing|es|e)|took part)(?: (?!(?:and|then|while|by|after|before)\\b)[\\p{L}\\p{N}'’-]+){0,4}?) ${DOING}(?:(?:,| and|, and) ${DOING})*(?![\\p{L}\\p{N}])`,
+  "gu",
+);
+
 export function verbRank(text: string): number {
-  const t = tidy(text);
+  const t = tidy(text).replace(HELPED_WITH, "$1");
   let rank = 0;
   for (const [r, re] of LADDER) if (re.test(t)) rank = Math.max(rank, r);
   return rank;
@@ -143,8 +155,12 @@ export function verbRank(text: string): number {
 /** When the sources have no ladder verb, a line may claim up to this ("built"), no more. */
 const UNSTATED_RANK = 3;
 
-const TEAM = /\b(we|our|us|the team|my team|team of|with the team|together)\b/;
-const SOLO = /\b(i|me|my own|single-?handedly|solely|alone|on my own|personally|sole)\b/;
+/** The team did it: not a team that's only mentioned ("the guide the team still uses", "led a team of 4"). */
+const TEAM_DID = /\b(we|our|us|my team|with the team|together)\b|(^|[.;:,]\s)the team\b/;
+/** A line that gives the team its part, so "I" beside it is only about the rest. */
+const TEAM = /\b(we|our|us|the team|my team|with the team|together)\b/;
+const ALONE = /\b(my own|single-?handedly|solely|alone|personally|sole)\b/;
+const SOLO = /\b(i|me)\b/;
 
 // ---------------------------------------------------------------------------
 // Names
@@ -287,17 +303,21 @@ export function checkDraft(draft: Draft, ctx: CheckContext): CheckResult {
         if (ys.length) for (let y = Math.min(...ys); y <= Math.max(...ys); y++) years.add(y);
       }
     }
+    // A letter or an answer may name the job and company it's for; a CV has no reason to.
+    const jobText = draft.kind === "cv" ? "" : tidy(`${pack.job.company} \n ${pack.job.title}`);
     const sourceNumbers = cited.flatMap((e) => numbersIn([e.subheading, e.text].filter(Boolean).join(" ")));
 
     // Numbers
     for (const n of numbersIn(line.text)) {
+      // "Paid twice" is a fair way to put "a double payment".
+      if (n.raw === "twice" && /\b(double|doubled|duplicated?)\b/.test(sourceText)) continue;
       if (!numberIsBacked(n, sourceNumbers, years)) at("numbers", "block", `"${n.raw}" isn't in ${cited.map((e) => e.id).join(", ")}`);
     }
 
     // Names
     const isSkills = line.section.toLowerCase() === "skills";
     if (!isSkills) {
-      const missing = [...new Set(namesIn(line.text))].filter((w) => !containsWord(sourceText, w) && !containsWord(roleText, w) && !profileSkills.some((s) => containsWord(s, w)));
+      const missing = [...new Set(namesIn(line.text))].filter((w) => !containsWord(sourceText, w) && !containsWord(roleText, w) && !containsWord(jobText, w) && !profileSkills.some((s) => containsWord(s, w)));
       if (missing.length) at("names", "block", `${missing.map((w) => `"${w}"`).join(", ")} ${missing.length === 1 ? "isn't" : "aren't"} in its entries or the profile`);
     } else {
       const listed = line.text.split(/[,;·•|\n]|\band\b/).map((s) => s.trim().replace(/\.$/, "")).filter(Boolean);
@@ -317,7 +337,8 @@ export function checkDraft(draft: Draft, ctx: CheckContext): CheckResult {
 
     // The team's work, not theirs alone
     const line_ = tidy(line.text);
-    if (SOLO.test(line_) && TEAM.test(sourceText) && !SOLO.test(sourceText)) at("solo", "block", "its entries say the team did it; the line says they did it alone");
+    const solo = ALONE.test(line_) || (SOLO.test(line_) && !TEAM.test(line_));
+    if (solo && cited.map((e) => tidy(e.text)).some((s) => TEAM_DID.test(s) && !SOLO.test(s) && !ALONE.test(s))) at("solo", "block", "its entries say the team did it; the line says they did it alone");
 
     // Gaps, and the ad's words
     if (!isSkills) {

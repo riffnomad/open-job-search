@@ -39,7 +39,7 @@ Save it: `bun run ojs apply draft <id> --yaml '…' --json` (or `--file` with a 
 
 **Code checks run at once.** Every block is a line that says more than its entries: an invented number or name, a stronger verb than the entry's ("led" for "helped"), the team's work as theirs alone, a gap. Fix them in a new draft. If the person says a blocked line is true, it isn't in their profile yet: add it there first, in their words (`profile add-bullets <role> --source you --text "…"`), then pack and draft again. Never make a line pass by changing the profile without them.
 
-**Then every claim is checked against its entries alone.** If they have an AI set up, `apply check <id> --judge` is best: each claim goes to a separate call that sees only its entries. Otherwise the draft's output lists each line with its entries: judge each claim by those entries only, as if you'd never seen the draft or the ad, and hand back the verdicts (`apply check <id> --file …`). Be strict: a bigger number, a stronger verb, a wider scope or a dropped "about" is overstated.
+**Then every claim is checked against its entries alone.** If they have an AI set up, `apply check <id> --judge` is best: the lines go to a separate call that sees only them and their entries. Otherwise the draft's output lists each line with its entries: judge each claim by those entries only, as if you'd never seen the draft or the ad, and hand back the verdicts (`apply check <id> --file …`). Be strict: a bigger number, a stronger verb, a wider scope or a dropped "about" is overstated.
 
 ## 4. Going through it with them
 

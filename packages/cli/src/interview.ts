@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   ADJUSTMENTS_RULES,
+  aiPolicy,
   askedBefore,
   BEHAVIOURAL_MARKS,
   checkSession,
@@ -57,7 +58,7 @@ import {
   TOLD_OFTEN,
   trackText,
 } from "@ojs/core";
-import { aiPolicy, applyCommand } from "./apply.ts";
+import { applyCommand } from "./apply.ts";
 import { adText, appFor, type App, who } from "./track.ts";
 
 type Out = (human: string, data: unknown) => void;

@@ -3,6 +3,7 @@ import {
   checkClaimAnswers,
   checkDraft,
   claimFindings,
+  claimCalls,
   claimTasks,
   type Draft,
   entryId,
@@ -190,6 +191,11 @@ describe("verbs", () => {
     expect(verbRank("Led the migration")).toBe(4);
     expect(verbRank("Founded a studio")).toBe(5);
     expect(verbRank("Cut costs")).toBe(0);
+    // Helping with it is helping, whatever it was.
+    expect(verbRank("Assisted in migrating the team to separate pipelines")).toBe(1);
+    expect(verbRank("Helped the data team design and build the planner")).toBe(2);
+    expect(verbRank("Helped the team, and led the migration")).toBe(4);
+    expect(verbRank("Helped cut errors by building a checker")).toBe(3);
   });
 });
 
@@ -216,6 +222,15 @@ describe("code checks", () => {
     expect(lineBlocks({ section: "Experience", role: "northwind-2019", text: "Cut cloud costs for 30 teams.", from: [CLOUD] }).map((f) => f.check)).toEqual(["numbers"]);
   });
 
+  test("\"twice\" is a fair way to put something double, and nothing else", () => {
+    const twice = (entry: string) => {
+      const p = pack();
+      p.entries = p.entries.map((e) => (e.id === CLOUD ? { ...e, text: entry } : e));
+      return checkDraft(cv([{ section: "Experience", role: "northwind-2019", text: "Fixed the fault that paid people twice.", from: [CLOUD] }]), { pack: p }).findings.filter((f) => f.check === "numbers").length;
+    };
+    expect([twice("Fixed the double-payment fault."), twice("Fixed the payment fault.")]).toEqual([0, 1]);
+  });
+
   test("a year inside the role's dates is fine; one outside isn't", () => {
     expect(lineBlocks({ section: "Experience", role: "northwind-2019", text: "Rebuilt route planning in 2022.", from: [REBUILT] })).toEqual([]);
     expect(lineBlocks({ section: "Experience", role: "northwind-2019", text: "Rebuilt route planning in 2015.", from: [REBUILT] }).map((f) => f.check)).toEqual(["numbers"]);
@@ -237,6 +252,10 @@ describe("code checks", () => {
 
   test("the team's work can't become theirs alone", () => {
     expect(lineBlocks({ section: "Experience", role: "northwind-2019", text: "Single-handedly cut cloud costs by 30%.", from: [CLOUD] }).map((f) => f.check)).toEqual(["solo"]);
+    const letter = (text: string) => checkDraft({ kind: "letter", ownSentence: "declined", lines: [{ section: "Body", text, from: [CLOUD, REBUILT] }] }, { pack: pack() }).findings.filter((f) => f.check === "solo").length;
+    expect(letter("I cut cloud costs by 30%.")).toBe(1);
+    // "I" beside the team's part is only about the rest.
+    expect(letter("I rebuilt route planning in TypeScript, and we cut cloud costs by 30%.")).toBe(0);
   });
 
   test("a gap is never claimed", () => {
@@ -306,10 +325,10 @@ describe("claim checks", () => {
     { section: "Summary", text: "Someone who cares.", own: true, from: [] },
   ]);
 
-  test("tasks carry each line with only its cited entries; the person's own words aren't checked", () => {
+  test("tasks carry each line with only its cited entries and those jobs' plain facts; the person's own words aren't checked", () => {
     const tasks = claimTasks(draft, pack());
     expect(tasks.map((t) => t.line)).toEqual([0, 1]);
-    expect(tasks[1]!.sources).toEqual([{ id: HELPED, text: "Route planner: Helped the data team move reporting to PostgreSQL." }]);
+    expect(tasks[1]!.sources).toEqual([{ id: HELPED, text: "Route planner: Helped the data team move reporting to PostgreSQL." }, { id: "northwind-2019", text: "Their job: Northwind Freight; Senior Software Engineer (2021-03 to now); Software Engineer (2019-06 to 2021-02)" }]);
   });
 
   test("a verdict's quote must be in the entries", () => {
@@ -329,29 +348,55 @@ describe("claim checks", () => {
     expect(() => checkClaimAnswers(`- {line: 3, claim: "x", verdict: supported, quote: "y"}`, tasks)).toThrow("no entries");
   });
 
-  test("the configured AI splits each line, then checks each claim seeing only its entries", async () => {
+  const checker = (answers: { line: number; claim: string; verdict: string; quote: string | null; why: string | null }[][], asked: string[] = []): LLMProvider => ({
+    id: "fake",
+    kind: "api",
+    async generateText() {
+      throw new Error("unused");
+    },
+    async generateObjectNative<T>(req: { prompt: string }): Promise<T> {
+      asked.push(req.prompt);
+      return { claims: answers.shift() ?? [] } as T;
+    },
+  });
+  const ok = { line: 1, claim: "Mentored 2 junior engineers", verdict: "supported", quote: "Mentored 2 junior engineers", why: null };
+  const led = { line: 2, claim: "Led the move of reporting", verdict: "overstated", quote: "Helped the data team", why: "helped" };
+
+  test("the configured AI checks the lines together, each with its own entries under it, and its quotes are checked", async () => {
     const asked: string[] = [];
-    const provider: LLMProvider = {
-      id: "fake",
-      kind: "api",
-      async generateText() {
-        throw new Error("unused");
-      },
-      async generateObjectNative<T>(req: { prompt: string; name?: string }): Promise<T> {
-        asked.push(req.prompt);
-        if (req.name === "claims") return { claims: req.prompt.includes("Led") ? ["Led the move of reporting", "Reporting moved to PostgreSQL"] : ["Mentored 2 junior engineers"] } as T;
-        if (req.prompt.includes("Led the move")) return { verdict: "overstated", quote: "Helped the data team", why: "helped" } as T;
-        if (req.prompt.includes("Reporting moved")) return { verdict: "supported", quote: "move reporting to PostgreSQL" } as T;
-        return { verdict: "supported", quote: "Mentored 2 junior engineers" } as T;
-      },
-    };
     const tasks = claimTasks(draft, pack());
-    const results = await verifyClaims(provider, tasks);
-    expect(results.map((r) => [r.line, r.verdict])).toEqual([[0, "supported"], [1, "overstated"], [1, "supported"]]);
-    // A check call sees the claim and its entries, never the draft's other lines.
-    const check = asked.find((p) => p.includes("<claim>\nLed the move"))!;
-    expect(check).toContain(HELPED);
-    expect(check).not.toContain("Mentored");
-    expect(claimFindings(results, tasks).map((f) => f.line)).toEqual([1]);
+    const results = await verifyClaims(checker([[led, { ...led, claim: "Moved to PostgreSQL", verdict: "supported", quote: "moved everything" }, ok, { ...ok, line: 9 }]], asked), tasks);
+    expect(results.map((r) => [r.line, r.verdict, r.quoteFailed ?? false])).toEqual([[0, "supported", false], [1, "overstated", false], [1, "unsupported", true]]);
+    expect(asked).toHaveLength(1);
+    const second = asked[0]!.split('<line number="2">')[1]!;
+    expect(second).toContain(HELPED);
+    expect(second).not.toContain("Mentored");
+    expect(claimFindings(results, tasks).map((f) => f.line)).toEqual([1, 1]);
+  });
+
+  test("a line the answer skips is asked about once more, and never passes unchecked", async () => {
+    const asked: string[] = [];
+    const tasks = claimTasks(draft, pack());
+    expect((await verifyClaims(checker([[ok], [led]], asked), tasks)).map((r) => [r.line, r.verdict])).toEqual([[0, "supported"], [1, "overstated"]]);
+    expect(asked[1]).not.toContain("Mentored");
+    expect((await verifyClaims(checker([[ok], []]), tasks)).map((r) => [r.line, r.verdict])).toEqual([[0, "supported"], [1, "unsupported"]]);
+  });
+
+  test("a long document takes a few calls of at most ten lines, every line in one of them", async () => {
+    const asked: string[] = [];
+    const t = claimTasks(draft, pack())[0]!;
+    const many = Array.from({ length: 23 }, (_, line) => ({ ...t, line }));
+    const seen: number[] = [];
+    const provider = checker([], asked);
+    provider.generateObjectNative = async <T>(req: { prompt: string }) => {
+      const lines = [...req.prompt.matchAll(/<line number="(\d+)">/g)].map((m) => Number(m[1]));
+      asked.push(req.prompt);
+      expect(lines.length).toBeLessThanOrEqual(10);
+      return { claims: lines.map((line) => ({ ...ok, line })) } as T;
+    };
+    const r = await verifyClaims(provider, many, { onLine: (_, x) => seen.push(x.line) });
+    expect([asked.length, claimCalls(23), claimCalls(0)]).toEqual([3, 3, 0]);
+    expect(r.map((x) => x.line)).toEqual(many.map((x) => x.line));
+    expect(seen.sort((a, b) => a - b)).toEqual(many.map((x) => x.line));
   });
 });

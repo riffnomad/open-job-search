@@ -580,7 +580,10 @@ const GARBLED = /[�-ﬀ-ﬆ]/;
 export async function checkPdfText(pdf: Uint8Array, doc: CvDoc | LetterDoc): Promise<ParseCheck> {
   const { extractText, getDocumentProxy } = await import("unpdf");
   const proxy = await getDocumentProxy(new Uint8Array(pdf), { verbosity: 0 });
-  const { totalPages, text } = await extractText(proxy, { mergePages: true });
+  const read = await extractText(proxy, { mergePages: true });
+  const { totalPages } = read;
+  // Our words are never split to fit a line, so a hyphen at a line's end is one the writer put there ("late-delivery").
+  const text = read.text.replace(/(?<=\p{L})-\n(?=\p{L})/gu, "-");
   const flat = normaliseForQuote(text);
   const problems: string[] = [];
   if (GARBLED.test(text)) problems.push("some characters didn't come through as text");
