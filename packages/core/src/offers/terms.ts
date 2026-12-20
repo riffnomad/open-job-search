@@ -61,6 +61,8 @@ export const OfferTerms = z
     /** Months after leaving they couldn't work for a competitor. */
     nonCompete: term({ months: z.number().min(0).max(60) }).optional(),
     visa: term({ sponsored: z.boolean() }).optional(),
+    /** Whether the offer depends on something (references, checks), and on what. */
+    conditions: term({ conditional: z.boolean(), on: z.string().optional() }).optional(),
     deadline: z.string().optional(),
     /** Anything else, in their words: "private health cover", "£1,000 learning budget". */
     other: z.array(z.string().min(1)).default([]),
@@ -69,7 +71,7 @@ export const OfferTerms = z
 export type OfferTerms = z.infer<typeof OfferTerms>;
 
 /** The terms that are a thing offered (not the currency, period or deadline). */
-export const TERM_KEYS = ["base", "bonus", "pension", "salarySacrifice", "holiday", "notice", "probation", "officeDays", "start", "signOn", "relocation", "equity", "nonCompete", "visa"] as const;
+export const TERM_KEYS = ["base", "bonus", "pension", "salarySacrifice", "holiday", "notice", "probation", "officeDays", "start", "signOn", "relocation", "equity", "nonCompete", "visa", "conditions"] as const;
 export type TermKey = (typeof TERM_KEYS)[number];
 
 export const TERM_NAMES: Record<TermKey, string> = {
@@ -87,6 +89,7 @@ export const TERM_NAMES: Record<TermKey, string> = {
   equity: "equity",
   nonCompete: "non-compete",
   visa: "visa sponsorship",
+  conditions: "conditions",
 };
 
 export const OFFER_YAML_EXAMPLE = `currency: GBP
@@ -100,6 +103,7 @@ probation: {months: 6}
 notice: {months: 1}
 nonCompete: {months: 6}
 equity: {type: options, units: 4000, companyValue: 20000, vestingYears: 4, cliffMonths: 12}
+conditions: {conditional: true, on: references}
 other: ["private health cover"]`;
 
 const problems = (e: z.ZodError) => e.issues.map((i) => `${i.path.join(".") || "offer"}: ${i.message}`).join("; ");
@@ -117,12 +121,56 @@ export function parseOfferYaml(text: string): OfferTerms {
   return r.data;
 }
 
-/** A revised offer changes some terms: the latest of each wins, the rest stay. */
-export function mergeTerms(before: OfferTerms | undefined, after: OfferTerms): { terms: OfferTerms; changed: TermKey[] } {
+/** What can be taken off an offer: a term that was dropped or put in by mistake, the other things, the deadline. */
+export const GONE_KEYS = [...TERM_KEYS, "other", "deadline"] as const;
+export type GoneKey = (typeof GONE_KEYS)[number];
+
+/** Terms as `parseOfferYaml` reads them, where `null` takes one off: "nonCompete: null". */
+export function parseOfferChange(text: string): { terms: OfferTerms; gone: GoneKey[] } {
+  let raw: unknown;
+  try {
+    raw = parseYaml(text);
+  } catch {
+    return { terms: parseOfferYaml(text), gone: [] };
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { terms: parseOfferYaml(text), gone: [] };
+  const gone = GONE_KEYS.filter((k) => (raw as Record<string, unknown>)[k] === null);
+  const rest = Object.fromEntries(Object.entries(raw).filter(([k]) => !(gone as string[]).includes(k)));
+  return { terms: parseOfferYaml(JSON.stringify(rest)), gone };
+}
+
+/**
+ * A revised offer changes some terms: the latest of each wins, the rest stay,
+ * and those in `gone` are taken off. Each term keeps how they have it: new
+ * pay in writing doesn't put the old pension in writing, and a changed term
+ * counts as told unless it says otherwise.
+ */
+export function mergeTerms(before: OfferTerms | undefined, after: OfferTerms, gone: readonly GoneKey[] = []): { terms: OfferTerms; changed: TermKey[] } {
   if (!before) return { terms: after, changed: TERM_KEYS.filter((k) => after[k] !== undefined) };
-  const terms = { ...before, ...Object.fromEntries(Object.entries(after).filter(([, v]) => v !== undefined)), other: [...new Set([...before.other, ...after.other])] } as OfferTerms;
-  const changed = TERM_KEYS.filter((k) => after[k] !== undefined && JSON.stringify(after[k]) !== JSON.stringify(before[k]));
-  return { terms, changed };
+  const { how: _, ...kept } = before;
+  const terms: Record<string, unknown> = {
+    ...kept,
+    ...(after.currency ? { currency: after.currency } : {}),
+    ...(after.period ? { period: after.period } : {}),
+    ...(after.deadline ? { deadline: after.deadline } : {}),
+    other: [...new Set([...(gone.includes("other") ? [] : before.other), ...after.other])],
+  };
+  if (gone.includes("deadline") && !after.deadline) delete terms.deadline;
+  const value = (t: object | undefined) => JSON.stringify({ ...t, how: undefined });
+  const changed: TermKey[] = [];
+  for (const k of TERM_KEYS) {
+    const [was, now] = [before[k], after[k]];
+    if (now !== undefined) {
+      const same = was !== undefined && value(was) === value(now);
+      const how = now.how ?? after.how ?? (same ? howOf(before, k) : "told");
+      terms[k] = { ...now, how };
+      if (!same || how !== howOf(before, k)) changed.push(k);
+    } else if (was !== undefined && gone.includes(k)) {
+      delete terms[k];
+      changed.push(k);
+    } else if (was !== undefined) terms[k] = { ...was, how: howOf(before, k) };
+  }
+  return { terms: terms as OfferTerms, changed };
 }
 
 /** How they have a term: its own how, the offer's, or told. */
@@ -187,10 +235,10 @@ export function offerValue(t: OfferTerms, o: { currency?: string } = {}): OfferV
     const e = t.equity;
     const missing = [
       e.units === undefined ? "how many options or shares" : "",
-      !e.listed && e.type !== "rsu" && e.strike === undefined ? "the strike price (what they'd pay per share)" : "",
+      !e.listed && e.type !== "rsu" && e.strike === undefined ? "the strike price (the price to buy each share)" : "",
       e.vestingYears === undefined ? "the vesting schedule" : "",
       e.cliffMonths === undefined ? "the cliff (time before any vests)" : "",
-      !e.onLeaving ? "what happens to it if they leave" : "",
+      !e.onLeaving ? "what happens to it on leaving" : "",
       !e.listed ? "the latest valuation, and whether investors' shares are paid out first" : "",
     ].filter(Boolean);
     v.equity = { low: 0, ...(e.cautiousValue !== undefined ? { cautious: e.cautiousValue } : {}), ...(e.companyValue !== undefined ? { companyValue: e.companyValue } : {}), missing };
@@ -272,7 +320,9 @@ export function worthRaising(t: OfferTerms, o: { at: string; deadline?: string; 
   if (t.nonCompete && t.nonCompete.months > 0) out.push({ term: "nonCompete", level: "raise", text: `a ${t.nonCompete.months}-month non-compete: ask to shorten or remove it, and what it covers`, ...(uk ? { rule: ruleRef(R.nonCompete) } : {}) });
   if (t.visa?.sponsored && uk && v.period === "year" && v.base !== undefined && v.base < R.skilledWorker.salary) out.push({ term: "visa", level: "raise", text: `sponsored at ${money(v.base)}: under the Skilled Worker threshold of ${money(R.skilledWorker.salary)} (some jobs can be paid less): check with them`, rule: ruleRef(R.skilledWorker) });
   if (t.salarySacrifice?.offered && uk) out.push({ term: "salarySacrifice", level: "know", text: `salary sacrifice saves National Insurance; from April 2029 the saving is capped at ${money(R.salarySacrifice.cap)} a year`, rule: ruleRef(R.salarySacrifice) });
-  if (t.signOn?.clawbackMonths) out.push({ term: "signOn", level: "know", text: `the sign-on bonus is paid back if they leave within ${t.signOn.clawbackMonths} months` });
+  if (t.signOn?.clawbackMonths) out.push({ term: "signOn", level: "know", text: `the sign-on bonus is paid back on leaving within ${t.signOn.clawbackMonths} months` });
+  if (uk && !t.conditions) out.push({ term: "conditions", level: "raise", text: "ask whether the offer is conditional (on references or checks, say), and wait for it to be unconditional before handing in notice", rule: ruleRef(R.conditionalOffer) });
+  else if (t.conditions?.conditional) out.push({ term: "conditions", level: "know", text: `the offer is conditional${t.conditions.on ? ` (${t.conditions.on})` : ""}: it could still fall through, so wait for it to be unconditional before handing in notice`, ...(uk ? { rule: ruleRef(R.conditionalOffer) } : {}) });
   if (v.equity?.missing.length) out.push({ term: "equity", level: "raise", text: `equity: still to find out ${v.equity.missing.join("; ")}` });
   if (t.bonus && !t.bonus.guaranteed) out.push({ term: "bonus", level: "know", text: "the bonus is a target, not guaranteed: it isn't counted. Ask how much was paid out last year" });
   if (o.deadline && o.at && days(o.at.slice(0, 10), o.deadline) <= 3) out.push({ term: "offer", level: "raise", text: `${days(o.at.slice(0, 10), o.deadline)} days to decide is short: asking for a few more days is normal (draft: extend)` });
@@ -296,11 +346,12 @@ export function termsText(t: OfferTerms): string[] {
   if (t.probation) lines.push(`Probation: ${t.probation.months} months${w("probation")}`);
   if (t.notice) lines.push(`Notice: ${t.notice.months !== undefined ? `${t.notice.months} month${t.notice.months === 1 ? "" : "s"}` : `${t.notice.weeks} weeks`}${w("notice")}`);
   if (t.start) lines.push(`Start: ${t.start.on}${w("start")}`);
-  if (t.signOn) lines.push(`Sign-on: ${money(t.signOn.amount, c)}${t.signOn.clawbackMonths ? `, paid back if they leave within ${t.signOn.clawbackMonths} months` : ""}${w("signOn")}`);
+  if (t.signOn) lines.push(`Sign-on: ${money(t.signOn.amount, c)}${t.signOn.clawbackMonths ? `, paid back on leaving within ${t.signOn.clawbackMonths} months` : ""}${w("signOn")}`);
   if (t.relocation) lines.push(`Relocation: ${t.relocation.amount !== undefined ? money(t.relocation.amount, c) : ""}${t.relocation.note ? ` ${t.relocation.note}` : ""}${w("relocation")}`.replace(": ", ": ").trim());
   if (t.equity) lines.push(`Equity: ${t.equity.units !== undefined ? `${t.equity.units.toLocaleString("en-GB")} ` : ""}${t.equity.type}${t.equity.vestingYears ? `, vesting over ${t.equity.vestingYears} years` : ""}${t.equity.cliffMonths ? `, ${t.equity.cliffMonths}-month cliff` : ""}${t.equity.companyValue !== undefined ? `; the company says ${money(t.equity.companyValue, c)}` : ""}${w("equity")}`);
   if (t.nonCompete) lines.push(`Non-compete: ${t.nonCompete.months} months${w("nonCompete")}`);
   if (t.visa) lines.push(`Visa: ${t.visa.sponsored ? "sponsored" : "not sponsored"}${w("visa")}`);
+  if (t.conditions) lines.push(`Conditional: ${t.conditions.conditional ? `yes${t.conditions.on ? `, on ${t.conditions.on}` : ""}` : "no"}${w("conditions")}`);
   for (const o of t.other) lines.push(`Also: ${o}`);
   return lines;
 }

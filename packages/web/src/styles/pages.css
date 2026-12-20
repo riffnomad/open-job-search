@@ -135,3 +135,10 @@ legend h2 { margin: 0; }
 .record { margin: 1.25rem 0; }
 .record legend { margin-bottom: 0.5rem; }
 @media (max-width: 700px) { .stage { flex-direction: column; gap: 0.4rem; } }
+
+/* An offer's form: one group for each term */
+.offer-term { border-top: 1px solid var(--border); padding: 0.9rem 0 0.2rem; margin: 0.9rem 0 0; }
+.offer-term legend { float: left; width: 100%; margin: 0; font-size: 0.95rem; }
+.offer-term legend + * { clear: both; }
+.offer-term .inline-check { margin-top: 0.6rem; }
+.offer-term input[type="number"] { width: 100%; }

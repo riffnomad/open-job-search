@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { findQuote } from "../jobs/quotes.ts";
 import { SourceError } from "../jobs/source.ts";
-import { mergeTerms, OfferTerms, TERM_NAMES, type TermKey } from "../offers/terms.ts";
+import { GONE_KEYS, type GoneKey, mergeTerms, OfferTerms, TERM_NAMES, type TermKey } from "../offers/terms.ts";
 import { NOTE_KINDS, type NoteKind } from "./draft.ts";
 import { readSent, type Sent } from "./store.ts";
 import { writeAtomic } from "../files.ts";
@@ -78,8 +78,8 @@ export type TrackEvent = Base &
     | ({ kind: "stage"; id: string; status: StageStatus; on?: string; heardBy?: string } & StageDetails)
     | ({ kind: "stage-edit"; id: string; name?: string; type?: StageType } & StageDetails)
     | { kind: "stage-move"; id: string; after: string | null }
-    /** An offer, or a revised one: terms given replace those terms, the rest stay. */
-    | { kind: "offer"; deadline?: string; note?: string; terms?: OfferTerms }
+    /** An offer, or a revised one: terms given replace those terms, those gone are taken off, the rest stay. */
+    | { kind: "offer"; deadline?: string; note?: string; terms?: OfferTerms; gone?: GoneKey[] }
     | { kind: "end"; outcome: Outcome; reason?: string }
     | { kind: "reopen"; note?: string }
     | { kind: "note"; text: string }
@@ -356,9 +356,9 @@ export function trackState(events: TrackEvent[], sent: Sent[]): Tracked {
       }
       case "offer": {
         // A later offer event revises the one there: the deadline and terms given win, the rest stay.
-        const m = e.terms ? mergeTerms(offer?.terms, e.terms) : undefined;
+        const m = e.terms || e.gone?.length ? mergeTerms(offer?.terms, e.terms ?? { other: [] }, e.gone) : undefined;
         const revisions = offer ? [...offer.revisions, ...(m?.changed.length ? [{ at: e.at, changed: m.changed }] : [])] : [];
-        const deadline = e.deadline ?? e.terms?.deadline ?? offer?.deadline;
+        const deadline = e.deadline ?? e.terms?.deadline ?? (e.gone?.includes("deadline") ? undefined : offer?.deadline);
         const note = e.note ?? offer?.note;
         const terms = m?.terms ?? offer?.terms;
         offer = { at: offer?.at ?? e.at, ...(deadline ? { deadline } : {}), ...(note ? { note } : {}), ...(terms ? { terms } : {}), revisions };
@@ -542,9 +542,14 @@ export async function recordEvent(dir: string, e: NewEvent, o: { now?: Date } = 
           delete event.terms.deadline;
         }
       }
+      if (event.gone) {
+        const odd = event.gone.filter((k) => !(GONE_KEYS as readonly string[]).includes(k));
+        if (odd.length) throw new SourceError(`these aren't terms that can be taken off: ${odd.join(", ")}`);
+        if (!before.offer || !event.gone.length) delete event.gone;
+      }
       if (event.deadline) event.deadline = parseDay(event.deadline, { what: "--deadline", now });
       if (before.offer) {
-        const m = event.terms ? mergeTerms(before.offer.terms, event.terms) : undefined;
+        const m = event.terms || event.gone ? mergeTerms(before.offer.terms, event.terms ?? { other: [] }, event.gone) : undefined;
         hints.push(m?.changed.length ? `the offer changed: ${m.changed.map((k) => TERM_NAMES[k]).join(", ")} (the rest stay as they were)` : "an offer was already recorded: this updates it");
       }
       if (event.deadline && event.deadline < event.at.slice(0, 10)) hints.push(`the deadline ${event.deadline} has passed: check it with them`);

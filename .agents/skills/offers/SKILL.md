@@ -18,8 +18,8 @@ Ask **one question per message**, in plain words. This runs alongside step 8 of 
 
 ## Recording the offer
 
-1. Ask for every term they were given, one at a time: base pay; bonus (an amount or a percent, guaranteed or a target); the employer's pension (what percent, and **of what**: the whole salary or a band); salary sacrifice; holiday (and are bank holidays on top or included?); office days; probation; notice; start date; any sign-on bonus (and whether it's paid back if they leave); relocation; equity (type, how many, strike price, vesting, cliff, what happens if they leave); a non-compete; visa sponsorship; the deadline. For each: were they **told**, or do they have it **in writing**?
-2. `offer <id> --yaml '…' [--deadline <date>] --json`. Only what they say: a term they don't know stays out (it shows as still to ask). A revised offer later: record only what changed; the rest stays.
+1. Ask for every term they were given, one at a time: base pay; bonus (an amount or a percent, guaranteed or a target); the employer's pension (what percent, and **of what**: the whole salary or a band); salary sacrifice; holiday (and are bank holidays on top or included?); office days; probation; notice; start date; any sign-on bonus (and whether it's paid back if they leave); relocation; equity (type, how many, strike price, vesting, cliff, what happens if they leave); a non-compete; visa sponsorship; whether the offer is conditional, and on what (references, checks); the deadline. For each: were they **told**, or do they have it **in writing**?
+2. `offer <id> --yaml '…' [--deadline <date>] --json`. Only what they say: a term they don't know stays out (it shows as still to ask). A revised offer later: record only what changed, with `how` when it's in writing; the rest stays. A term that's gone, or was a mistake: `null` (`nonCompete: null`).
 3. `offer <id> --json` shows the terms, guaranteed pay against their minimum, target and ask, the pension worked out properly, days off with bank holidays, equity as a range from nothing, and `raise`: what's worth asking about, each with the rule and its source.
 
 ## Weighing it
@@ -28,6 +28,7 @@ Ask **one question per message**, in plain words. This runs alongside step 8 of 
 - **Several offers**: `offer compare --json` sets them side by side across every search: each against their numbers, then `tradeOffs`, in the order of their priorities ("Alpha has 2 fewer office days a week; Beta pays £2,000 more"). **No score and no winner.** Ask which differences matter most to them, and why; don't add them up for them.
 - **Equity**: a range from nothing, through a cautious figure if they have one, to the company's own story, with what's still to find out. Never treat it as salary.
 - **Rules change.** Each rule has a source and the day it was checked (`offer rules`); one older than six months says so: check the source before relying on it. They're UK rules, for offers in pounds; elsewhere, say the local rules may differ.
+- **Conditional offers can fall through**: they should wait until it's unconditional before handing in their notice. Say so whenever an offer is conditional, or nobody has said.
 - Contract wording: point out what to ask about, never give a legal verdict. For anything serious (a wide non-compete, clawbacks, a long probation), suggest they ask the employer to explain, or get advice (Acas in the UK is free).
 
 ## Notes about the offer

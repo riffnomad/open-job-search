@@ -4,13 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   applicationDir,
+  checkLetter,
   checkNote,
   compareOffers,
   evidencePack,
+  howOf,
   offerOut,
   offerValue,
   openOffers,
   parseDraftYaml,
+  parseOfferChange,
   parseOfferYaml,
   parseProfileFile,
   Preferences,
@@ -90,13 +93,62 @@ visa: {sponsored: true}`);
     expect(text).toMatch(/6-month non-compete/);
     expect(text).toMatch(/Skilled Worker threshold of £41,700/);
     expect(text).toMatch(/2 days to decide is short/);
-    expect(r.find((x) => x.term === "probation")!.rule).toMatchObject({ id: "unfair-dismissal", asOf: "2026-12-05" });
+    expect(r.find((x) => x.term === "probation")!.rule).toMatchObject({ id: "unfair-dismissal", asOf: "2026-12-20" });
   });
 
   test("every rule has a source and a date, and says so once it's six months old", () => {
     for (const r of RULES) expect(r.source).toMatch(/^https:\/\/www\.gov\.uk\//);
     expect(staleRules("2027-01-01")).toEqual([]);
-    expect(staleRules("2027-06-10").length).toBe(RULES.length);
+    expect(staleRules("2027-07-01").length).toBe(RULES.length);
+  });
+});
+
+describe("an offer letter", () => {
+  const LETTER = `Dear Sam,
+We are pleased to offer you the role at a salary of £48,500 per annum, starting on 11 January 2027.
+We contribute 5% to your pension. You'll have 25 days' holiday plus bank holidays.
+Your probation is six months. After it, either side gives three months' notice.
+A discretionary bonus of up to 10% may be paid. Options vest over four years with a one-year cliff.
+You also get private health cover. This offer is subject to satisfactory references.`;
+  const read = (terms: [string, string, Record<string, string>][], other: { text: string; quote: string }[] = []) =>
+    checkLetter(LETTER, { currency: "USD", period: "year", terms: terms.map(([term, quote, f]) => ({ term: term as never, quote, fields: Object.entries(f).map(([name, value]) => ({ name, value })) })), other });
+
+  test("terms the letter's words hold up, in writing, with what it leaves open left open", () => {
+    const r = read(
+      [
+        ["base", "a salary of £48,500 per annum", { amount: "48500" }],
+        ["pension", "We contribute 5% to your pension", { percent: "5", on: "band" }],
+        ["holiday", "25 days' holiday plus bank holidays", { days: "25", bankHolidays: "plus" }],
+        ["probation", "Your probation is six months", { months: "6" }],
+        ["bonus", "A discretionary bonus of up to 10% may be paid", { percent: "10", guaranteed: "true" }],
+        ["equity", "Options vest over four years with a one-year cliff", { type: "options", vestingYears: "4", cliffMonths: "12" }],
+        ["start", "starting on 11 January 2027", { on: "2027-01-11" }],
+        ["conditions", "This offer is subject to satisfactory references", { conditional: "true", on: "satisfactory references" }],
+      ],
+      [{ text: "Private health cover", quote: "private health cover" }],
+    );
+    expect(r.dropped).toEqual([]);
+    expect(r.terms).toEqual({
+      how: "written", currency: "GBP", period: "year", base: { amount: 48500 }, pension: { percent: 5, on: "unknown" }, holiday: { days: 25, bankHolidays: "plus" }, probation: { months: 6 },
+      bonus: { percent: 10, guaranteed: false }, equity: { type: "options", vestingYears: 4, cliffMonths: 12 }, start: { on: "2027-01-11" }, conditions: { conditional: true, on: "satisfactory references" }, other: ["Private health cover"],
+    });
+    expect(r.quotes.base).toBe("a salary of £48,500 per annum");
+  });
+
+  test("made-up words, a number or a day they don't say, and pay by the month are left out", () => {
+    const r = read(
+      [
+        ["nonCompete", "You may not work for a competitor for 6 months", { months: "6" }],
+        ["notice", "either side gives three months' notice", { months: "1" }],
+        ["start", "starting on 11 January 2027", { on: "2027-01-18" }],
+        ["deadline", "starting on 11 January 2027", { on: "2026-01-11" }],
+      ],
+      [{ text: "£2,000 for training", quote: "private health cover" }],
+    );
+    expect(r.terms).toEqual({ how: "written", other: [] });
+    expect(r.dropped.map((d) => d.term)).toEqual(["nonCompete", "notice", "start", "deadline", "other"]);
+    const monthly = checkLetter("You will be paid £3,000 per month.", { currency: "GBP", period: "year", terms: [{ term: "base", quote: "£3,000 per month", fields: [{ name: "amount", value: "3000" }] }], other: [] });
+    expect([monthly.terms.base, monthly.dropped[0]!.why]).toEqual([undefined, expect.stringMatching(/by the month/)]);
   });
 });
 
@@ -128,6 +180,27 @@ describe("recording offers", () => {
     expect(r.hints).toEqual(["the offer changed: base pay (the rest stay as they were)"]);
     expect(r.tracked.offer).toMatchObject({ at: "2026-12-01", deadline: "2026-12-10", terms: { base: { amount: 64000, how: "written" }, holiday: { days: 25 } }, revisions: [{ at: "2026-12-04", changed: ["base"] }] });
     expect(r.tracked.state).toBe("offer");
+  });
+
+  test("new pay in writing doesn't put the other terms in writing; a changed term with no word on it is told", async () => {
+    const d = await mkdtemp(join(tmpdir(), "ojs-offer-"));
+    await recordEvent(d, { kind: "offer", terms: parseOfferYaml("how: told\nbase: {amount: 60000}\npension: {percent: 5, on: band}") }, at("2026-12-01"));
+    const r = await recordEvent(d, { kind: "offer", terms: parseOfferYaml("how: written\nbase: {amount: 62000}") }, at("2026-12-04"));
+    const terms = r.tracked.offer!.terms!;
+    expect([howOf(terms, "base"), howOf(terms, "pension")]).toEqual(["written", "told"]);
+    expect(worthRaising(terms, { at: "2026-12-04" })[0]!.text).toMatch(/only told so far, not written: pension\./);
+    const again = await recordEvent(d, { kind: "offer", terms: parseOfferYaml("base: {amount: 63000}") }, at("2026-12-05"));
+    expect(howOf(again.tracked.offer!.terms!, "base")).toBe("told");
+  });
+
+  test("a term, the other things and the deadline can be taken off", async () => {
+    const d = await mkdtemp(join(tmpdir(), "ojs-offer-"));
+    await recordEvent(d, { kind: "offer", deadline: "2026-12-10", terms: parseOfferYaml("base: {amount: 60000}\nnonCompete: {months: 6}\nother: [health cover]") }, at("2026-12-01"));
+    const { terms, gone } = parseOfferChange("nonCompete: null\nother: null\ndeadline: null");
+    expect(gone).toEqual(["nonCompete", "other", "deadline"]);
+    const r = await recordEvent(d, { kind: "offer", terms, gone }, at("2026-12-04"));
+    expect(r.tracked.offer).toEqual({ at: "2026-12-01", terms: { base: { amount: 60000, how: "told" }, other: [] }, revisions: [{ at: "2026-12-04", changed: ["nonCompete"] }] });
+    await expect(recordEvent(d, { kind: "offer", gone: ["pay" as never] }, at("2026-12-05"))).rejects.toThrow(/taken off/);
   });
 
   test("open offers across every search; an ended one isn't open", async () => {

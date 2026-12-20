@@ -13,6 +13,7 @@ import { ImportStart, ImportTask } from "./pages/import.tsx";
 import { ApplicationPage, Applications } from "./pages/applications.tsx";
 import { FollowUps } from "./pages/tracking.tsx";
 import { Interview, Interviews, Stories } from "./pages/interviews.tsx";
+import { Offer, Offers } from "./pages/offers.tsx";
 import { Practice } from "./pages/practice.tsx";
 import { JobPage, Jobs, JobsWhere } from "./pages/jobs.tsx";
 import { Entry, History, Profile } from "./pages/profile.tsx";
@@ -162,6 +163,8 @@ function App() {
     const [, id, stage, practice] = INTERVIEW_ROUTE.exec(route)!;
     page = practice ? <Practice key={route} who={current} id={id!} stage={stage!} /> : <Interview who={current} id={id!} stage={stage!} />;
   }
+  else if (route === "/offers") page = <Offers who={current} />;
+  else if (/^\/offers\/\d+$/.test(route)) page = <Offer key={route} who={current} id={route.slice("/offers/".length)} />;
   else if (route === "/history") page = <History who={current} />;
   else if (route === "/settings") page = <Settings look={look} />;
   else if (sectionOf(route) && !sectionOf(route)!.built) page = <Soon section={sectionOf(route)!} />;

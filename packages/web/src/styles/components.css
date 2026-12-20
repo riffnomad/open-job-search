@@ -96,7 +96,7 @@ legend { font-weight: 650; font-size: 1.05rem; margin-bottom: 0.5rem; }
 .hero .notice a { color: var(--accent); }
 
 /* Forms for the profile: fields in a grid, lists of rows, problems beside the field. */
-input[type="email"], input[type="tel"], input[type="url"], input[type="date"], input[type="time"] {
+input[type="email"], input[type="tel"], input[type="url"], input[type="number"], input[type="date"], input[type="time"] {
   font: inherit; color: inherit; background: var(--surface); width: 100%;
   border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 0.4rem 0.65rem; min-height: 2.25rem;
 }
