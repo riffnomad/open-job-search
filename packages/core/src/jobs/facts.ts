@@ -37,7 +37,8 @@ export const MAX_REQUIREMENTS = 12;
 
 /** "unknown", null or left out all mean the ad doesn't say. */
 const unknown = (v: unknown) => (v === null || (typeof v === "string" && v.trim().toLowerCase() === "unknown") ? undefined : v);
-const quoted = <T extends z.ZodType>(value: T) => z.preprocess(unknown, z.object({ value, quote: z.string().min(1) }).optional());
+/** An empty quote is let in here: checkFacts drops that one fact and counts it, rather than losing the whole answer. */
+const quoted = <T extends z.ZodType>(value: T) => z.preprocess(unknown, z.object({ value, quote: z.string() }).optional());
 
 export const AdPay = z
   .object({

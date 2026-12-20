@@ -20,16 +20,16 @@ import type { Store } from "./store.ts";
 /** The question, for any AI: what to read from an ad, and how to quote it. */
 export const FACTS_QUESTION = `You read one job ad and say what it states, for someone deciding whether to apply. You haven't seen who will apply: judge the ad alone.
 
-Every fact needs a quote: the ad's own words, copied exactly. A short phrase is enough; join parts far apart with "…". Code checks every quote against the ad and throws away a fact whose quote isn't there. When the ad doesn't say, leave the fact out: never guess one.
+Every fact needs a quote: the ad's own words, copied exactly. A short phrase is enough; join parts far apart with "…". Code checks every quote against the ad and throws away a fact whose quote isn't there. Go through every fact below, and every part of pay and level, before you answer. When the ad doesn't say, answer null for that fact: never guess one.
 
 Facts:
 - workMode: remote, hybrid or onsite. officeDays: days a week in the office.
 - places: where the job is, as the ad names them.
 - contract: permanent, contract, freelance, temporary or internship. hours: as the ad says ("full time", "4 days a week").
 - start: when it starts, as the ad says.
-- pay: min and/or max, currency (3 letters: GBP, USD, EUR), period (year, month, day or hour), and covers ("base", "OTE", "base plus bonus") when the ad says. Only pay the ad states, never an estimate.
+- pay: min and/or max, currency (3 letters: GBP, USD, EUR), period (year, month, day or hour), and covers ("base", "OTE", "base plus bonus") when the ad says. Only figures the ad states, never an estimate. When it gives a figure without its period, still answer, with the period the figure plainly means ("£60,000" is a year, "£450" for a contractor is a day).
 - level: years (the fewest years of experience asked for), scope (what they'd own), leads (how many people they'd manage), reportsTo, mixed (when the ad contradicts itself on level, like a "graduate" title asking for staff-level work).
-- visa: yes when the ad says it sponsors visas, no when it says it doesn't. Silent: leave it out.
+- visa: yes when the ad says it sponsors visas, no when it says it doesn't. Silent: null.
 - languages: the languages the job needs.
 - requirements: up to ${MAX_REQUIREMENTS}, the ones that matter for getting the job, not every line of the ad. Each has:
   - text: a few words ("5+ years of Go", "UK right to work").
@@ -58,9 +58,29 @@ export function factsPrompt(ad: { title: string; company: string; text: string }
   return `<ad>\nTitle: ${ad.title}\nCompany: ${ad.company}\n\n${ad.text.trim()}\n</ad>`;
 }
 
+/**
+ * What models hand in when the ad doesn't say: null, "", [], "unknown", or a
+ * value like that with a quote (or none) beside it. Pay without a figure too.
+ */
+function blank(v: unknown): boolean {
+  if (v === null || v === undefined) return true;
+  if (typeof v === "string") return ["", "unknown"].includes(v.trim().toLowerCase());
+  if (Array.isArray(v)) return v.every(blank);
+  if (typeof v !== "object") return false;
+  if ("value" in v) return blank(v.value);
+  if ("currency" in v || "period" in v) return blank((v as { min?: unknown }).min) && blank((v as { max?: unknown }).max);
+  return false;
+}
+
 // What a provider is asked for: the facts' shape, without the checks and
-// conversions JSON Schema can't carry (FactsInput applies those after).
-const q = <T extends z.ZodType>(value: T) => z.object({ value, quote: z.string() }).optional();
+// conversions JSON Schema can't carry (FactsInput applies those after). Its
+// JSON Schema requires every fact, null when the ad doesn't say: models skip
+// optional fields even when the ad states them. One left out anyway is read as
+// null, never refused. Anthropic's structured outputs allow 16 fields that can
+// be null; this has 14.
+const q = <T extends z.ZodType>(value: T) => z.preprocess((v) => (blank(v) ? null : v), z.object({ value, quote: z.preprocess((x) => x ?? "", z.string()) }).nullable());
+/** Optional inside a fact; null means left out. */
+const part = <T extends z.ZodType>(value: T) => z.preprocess((v) => v ?? undefined, value.optional());
 const FactsAnswer = z.object({
   workMode: q(z.enum(["remote", "hybrid", "onsite"])),
   officeDays: q(z.number()),
@@ -68,17 +88,17 @@ const FactsAnswer = z.object({
   contract: q(z.enum(["permanent", "contract", "freelance", "temporary", "internship"])),
   hours: q(z.string()),
   start: q(z.string()),
-  pay: q(z.object({ min: z.number().optional(), max: z.number().optional(), currency: z.string(), period: z.enum(["year", "month", "day", "hour"]), covers: z.string().optional() })),
-  level: z.object({ years: q(z.number()), scope: q(z.string()), leads: q(z.number()), reportsTo: q(z.string()), mixed: q(z.string()) }).optional(),
+  pay: q(z.object({ min: part(z.number()), max: part(z.number()), currency: z.string(), period: z.enum(["year", "month", "day", "hour"]), covers: part(z.string()) })),
+  level: z.preprocess((v) => (blank(v) ? {} : v), z.object({ years: q(z.number()), scope: q(z.string()), leads: q(z.number()), reportsTo: q(z.string()), mixed: q(z.string()) })),
   visa: q(z.enum(["yes", "no"])),
   languages: q(z.array(z.string())),
   requirements: z.array(
-    z.object({ text: z.string(), kind: z.enum(REQUIREMENT_KINDS), importance: z.enum(IMPORTANCE), quote: z.string().optional(), inferred: z.boolean().optional() }),
+    z.object({ text: z.string(), kind: z.enum(REQUIREMENT_KINDS), importance: z.enum(IMPORTANCE), quote: z.preprocess((v) => (blank(v) ? undefined : v), z.string().optional()), inferred: part(z.boolean()) }),
   ),
-  notes: z.array(z.string()),
+  notes: z.preprocess((v) => v ?? [], z.array(z.string())),
 });
 
-/** Nulls (some models' way of leaving a field out) taken out, so FactsInput sees them as unknown. */
+/** Nulls (the ad doesn't say) taken out, so FactsInput sees them as unknown. */
 function dropNulls(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(dropNulls);
   if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null).map(([k, x]) => [k, dropNulls(x)]));
