@@ -18,6 +18,11 @@ let id: number;
 const FAKE = `
 const p = await Bun.stdin.text();
 await Bun.write(import.meta.dir + "/prompt.txt", p);
+if (p.includes("<application>") || p.includes("<situation>")) {
+  const say = p.includes("£48,000") ? "I'd like to ask for a base of £48,000, as similar jobs pay that." : "Thank you for the offer. I'd like to accept.";
+  console.log(JSON.stringify({ lines: ["Hi,", say, "Best wishes"].map((text) => ({ text, from: [] })), unanswered: [] }));
+  process.exit(0);
+}
 const f = (o) => Object.entries(o).map(([name, value]) => ({ name, value }));
 console.log(JSON.stringify({ currency: "GBP", period: "year", terms: [
   { term: "base", quote: "a salary of £41,000 a year", fields: f({ amount: "41000" }) },
@@ -128,6 +133,31 @@ describe("offers in the web app", () => {
     expect((await track())!.deadline).toBeUndefined();
   });
 
+  test("a note takes their figure and reason, hides every name and their own numbers, and is kept to that figure", async () => {
+    const note = (b: object) => call(`/api/offers/${id}/note`, { person: "sam", search: "ops", ...b });
+    const why = async (b: object) => (await json(note(b))).error;
+    expect(await why({ kind: "thanks" })).toBe("Say which note.");
+    expect(await why({ kind: "counter", reason: "market", told: "similar jobs pay that" })).toBe("First, say what pay you'll ask for.");
+    expect(await why({ kind: "counter", number: 44000, reason: "market", told: "x" })).toContain("above the base pay");
+    expect(await why({ kind: "counter", number: 48000, reason: "competing" })).toContain("record the other offer");
+    expect(await why({ kind: "time" })).toContain("which day");
+    await done(note({ kind: "counter", number: 48000, reason: "market", told: "similar jobs pay that", to: "Ilsabet Crane" }));
+    const prompt = readFileSync(join(root, "prompt.txt"), "utf8");
+    expect(prompt).not.toMatch(/Ilsabet|Crane|\bSam\b|45,?000|40,?000/);
+    const v = await view();
+    expect(v.notes).toMatchObject([{ kind: "counter", number: 48000, reason: "market", ready: true }]);
+    const edit = (line: number, text: string, base: number) => json(call(`/api/applications/${id}/line`, { person: "sam", search: "ops", kind: "counter", base, line, text }));
+    const worse = await edit(1, "I'd like to ask for a base of £50,000.", v.notes[0].version);
+    expect([worse.ready, worse.problems]).toEqual([false, ["it doesn't ask for the £48,000 you chose. To ask for a different figure, start it again"]]);
+    await edit(1, "I'd like to ask for a base of £48,000.", worse.version);
+    await json(save({ base: { amount: 44500, how: "written" }, pension: PAY.pension }));
+    const after = await view();
+    expect(after.notes[0]).toMatchObject({ ready: true, outOfDate: true });
+    const sent = await call(`/api/applications/${id}/track`, { person: "sam", search: "ops", seen: after.seen, event: { kind: "note-sent", note: "counter", version: after.notes[0].version } });
+    expect(sent.status).toBe(200);
+    expect(await view()).toMatchObject({ notes: [], sent: [{ kind: "counter" }] });
+  });
+
   test("offers from every search side by side, in the order of their priorities; none once it's ended", async () => {
     const other = applicationDir(join(root, "data", "sam"), "other", 999, "Elsewhere Ltd");
     await recordEvent(other, { kind: "offer", terms: { base: { amount: 40000 }, officeDays: { days: 2 }, other: [] } });
@@ -136,7 +166,15 @@ describe("offers in the web app", () => {
     expect(l.offers.map((o: any) => o.otherSearch)).toEqual([undefined, "other"]);
     expect(l.differences.map((d: any) => [d.what, d.priority])).toEqual([["office days", "flexibility"], ["guaranteed pay", "pay"]]);
     expect(l.waiting).toEqual([]);
+    const stay = { person: "sam", search: "ops", kind: "counter-offer", staying: false };
+    await recordEvent(appDir, { kind: "end", outcome: "accepted" });
+    expect((await call(`/api/offers/${id}/note`, { ...stay, kind: "accept" })).status).toBe(422);
+    await done(call(`/api/offers/${id}/note`, stay));
+    expect(readFileSync(join(root, "prompt.txt"), "utf8")).not.toMatch(/Northgate|44,?000/);
+    expect((await view()).notes.map((n: any) => n.kind)).toEqual(["counter-offer"]);
+    await recordEvent(appDir, { kind: "reopen" });
     await recordEvent(appDir, { kind: "end", outcome: "declined" });
+    expect((await call(`/api/offers/${id}/note`, stay)).status).toBe(422);
     expect((await save(PAY)).status).toBe(422);
     expect((await view()).offer).toBeNull();
     expect((await list()).offers).toHaveLength(1);

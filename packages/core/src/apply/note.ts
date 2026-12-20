@@ -21,7 +21,7 @@ import { today, type Tracked } from "./track.ts";
 
 type Call = Pick<GenerateRequest, "signal" | "onEvent">;
 
-/** The notes the AI can draft here. Notes about an offer need their own conversation. */
+/** The notes the AI can draft here. Notes about an offer have their own writer (offers/write.ts). */
 export const WRITTEN_NOTES = ["checkin", "thanks", "reply", "withdraw"] as const satisfies readonly NoteKind[];
 export type WrittenNote = (typeof WRITTEN_NOTES)[number];
 
@@ -38,7 +38,8 @@ export interface NoteInput {
   onStep?: (text: string) => void;
 }
 
-const RULES = `Rules:
+/** What every short note is held to. */
+export const NOTE_RULES = `Rules:
 - There are two kinds of line, never mixed in one. A line about the process (the job, the stage, a date, who they met, what was discussed) has an empty from, and uses only names, dates and facts given here. A line about the person's experience cites the ids of the entries it comes from, in from, and says no more than they do: the same numbers, a verb no stronger, the team's work kept the team's. Most notes need no line about experience.
 - Never invent anything: no detail of a conversation, no reason, no date, no name, no other offer, no enthusiasm they didn't express. When something isn't given, leave it out. No placeholders.
 - Never mention what they earn, their health, family, age, religion or nationality.
@@ -57,10 +58,10 @@ const ABOUT: Record<WrittenNote, string> = {
 
 const REWRITE = `You rewrite one line of a short note a person will send to a company they've applied to, the way they ask. Give back only that line, and the entries it cites: none when it's about the process.
 
-${RULES}`;
+${NOTE_RULES}`;
 
 /** unanswered: what the company asked that the person said nothing about. Empty when there's nothing. */
-const NoteAnswer = z.object({ lines: z.array(z.object({ text: z.string(), from: z.array(z.string()) })), unanswered: z.array(z.string()) });
+export const NoteAnswer = z.object({ lines: z.array(z.object({ text: z.string(), from: z.array(z.string()) })), unanswered: z.array(z.string()) });
 export const LineAnswer = z.object({ text: z.string(), from: z.array(z.string()) });
 
 const block = (tag: string, text: string) => `<${tag}>\n${text}\n</${tag}>`;
@@ -147,7 +148,7 @@ export async function writeNote(provider: LLMProvider, i: NoteInput): Promise<Wr
   const { hide, fill } = hideFor(i.pack, i.tracked, [i.given.to]);
   const prompt = [hide(noteContext(i)), ...entries(i), ...(i.samples?.length ? [block("how_they_write", hide(i.samples.join("\n\n---\n\n")))] : []), `Write in this language: ${i.pack.choices.lang}.`].join("\n\n");
   const ask = async (again = ""): Promise<{ draft: Draft; unanswered: string[] }> => {
-    const a = await generateObject(provider, { ...i.call, system: `You write a short note for a person to send themselves to a company they've applied to.\n\n${ABOUT[i.kind]}\n\n${RULES}`, prompt: `${prompt}${again}`, schema: NoteAnswer, name: "note", maxTokens: 2000 });
+    const a = await generateObject(provider, { ...i.call, system: `You write a short note for a person to send themselves to a company they've applied to.\n\n${ABOUT[i.kind]}\n\n${NOTE_RULES}`, prompt: `${prompt}${again}`, schema: NoteAnswer, name: "note", maxTokens: 2000 });
     const lines = a.lines.filter((l) => l.text.trim()).map((l): Line => ({ section: "Body", text: tidy(fill(l.text)), from: l.from }));
     if (!lines.length) throw new SourceError("the AI wrote nothing: try again");
     return { draft: { kind: i.kind, lines, given: i.given }, unanswered: i.given.message ? a.unanswered.map((u) => tidy(fill(u))).filter(Boolean) : [] };

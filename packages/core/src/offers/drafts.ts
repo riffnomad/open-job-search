@@ -11,6 +11,7 @@
  * Code only, no AI.
  */
 import { checkDraft, type CheckContext, type CheckResult, type Finding, numbersIn } from "../apply/checks.ts";
+import { spoken } from "../apply/note.ts";
 import { type Draft, isOfferNoteKind, type OfferNoteKind } from "../apply/draft.ts";
 import type { Salary } from "../preferences.ts";
 import { howOf, money, type OfferTerms, TERM_KEYS, termNumbers } from "./terms.ts";
@@ -47,7 +48,8 @@ export function offerFindings(draft: Draft, ctx: OfferDraftContext): Finding[] {
       if (CURRENT_PAY.test(l.text)) at("current-pay", "block", "mentions their current pay: leave it out unless they choose to share it (currentPay: shared)", i);
       const cur = ctx.salary?.current;
       const known = [cur?.base, cur?.total].filter((n): n is number => !!n);
-      const hit = amountsIn(l.text).filter((n) => known.includes(n));
+      // The figure they chose to ask for says nothing about what they earn, even when it's the same.
+      const hit = amountsIn(l.text).filter((n) => known.includes(n) && n !== draft.given?.number);
       if (hit.length && !CURRENT_PAY.test(l.text)) at("current-pay", "block", `${hit.map((n) => money(n, ctx.salary?.currency)).join(", ")} is their current pay: leave it out unless they choose to share it (currentPay: shared)`, i);
     }
     if (isOfferNoteKind(draft.kind) && ULTIMATUM.test(l.text) && !own(i)) at("counter", "warn", "reads as an ultimatum: a warm, plain ask keeps the offer safe", i);
@@ -57,8 +59,13 @@ export function offerFindings(draft: Draft, ctx: OfferDraftContext): Finding[] {
     // Numbers already in the offer, and their current pay (blocked above), aren't what they're asking for.
     const cur = ctx.salary?.current;
     const offered = new Set([...(ctx.terms ? termNumbers(ctx.terms) : []), ...[cur?.base, cur?.total].filter((n): n is number => !!n)]);
-    const asked = [...new Set(draft.lines.flatMap((l) => amountsIn(l.text)).filter((n) => !offered.has(n)))];
-    if (!asked.length) at("counter", "block", "a counter names the number they're asking for: one number");
+    const chosen = draft.given?.number;
+    const amounts = [...new Set(draft.lines.flatMap((l) => amountsIn(l.text)))];
+    // With the figure they chose to hand, amounts in their own reason ("similar jobs pay £50,000") aren't a second ask.
+    const theirs = chosen === undefined ? [] : amountsIn(draft.given?.told ?? "");
+    const asked = chosen !== undefined && amounts.includes(chosen) ? [chosen, ...amounts.filter((n) => n !== chosen && !offered.has(n) && !theirs.includes(n))] : amounts.filter((n) => !offered.has(n));
+    if (chosen !== undefined && !amounts.includes(chosen)) at("counter", "block", `it doesn't ask for the ${money(chosen, ctx.terms?.currency ?? ctx.salary?.currency)} they chose`);
+    else if (!asked.length) at("counter", "block", "a counter names the number they're asking for: one number");
     else if (asked.length > 1) at("counter", "block", `${asked.map((n) => money(n, ctx.salary?.currency)).join(", ")}: one number, not a range or several (the bottom of a range is what they'd be offered)`);
     else {
       const s = ctx.salary;
@@ -68,6 +75,9 @@ export function offerFindings(draft: Draft, ctx: OfferDraftContext): Finding[] {
     if (!draft.reason) at("counter", "block", "a counter rests on a reason: reason: market (pay data or the ad's range), scope (the role's size), competing (an offer recorded), or relational (why it matters to them and the team)");
     if (draft.reason === "competing" && !ctx.competing.length) at("other-offer", "block", "reason: competing, and no other offer is recorded");
   }
+  const day = draft.given?.on;
+  if ((draft.kind === "time" || draft.kind === "extend") && day && !draft.lines.some((l) => numbersIn(l.text).some((n) => n.value === Number(day.slice(8)))))
+    at("known", "warn", `it doesn't give the day they'll answer by (${spoken(day)})`);
   const terms = ctx.terms;
   if (draft.kind === "accept" && terms && TERM_KEYS.some((k) => terms[k] !== undefined && howOf(terms, k) === "told"))
     at("counter", "warn", "some terms are only told so far: ask for the offer in writing before accepting (draft: written)");

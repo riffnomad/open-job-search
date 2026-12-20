@@ -50,6 +50,7 @@ The checks hold every note to this:
 - **Another offer is mentioned only when one is recorded** in the tracker (any search, or `track add` for one from elsewhere). Never invent one or hint at one: it's a lie, and it can cost the offer.
 - **Their current pay is never mentioned** unless they choose to share it (`currentPay: shared`). In the UK an employer may ask; they don't have to answer. "I'm looking for £X based on the role" is enough.
 - **A counter has one number and a reason.** Warm, short, keen on the role; no ultimatum, no apology.
+- **The number is theirs.** Never suggest one; put the one they choose in `given: {number: …}` and the check holds the note to it.
 - A number not in the offer, their ask or target, or the ad's range is flagged: check it with them.
 
 ## How to be

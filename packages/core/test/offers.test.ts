@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { addDays, type EvidencePack, type GenerateRequest, type LLMProvider, type OfferDraftContext, offerKnown, type OfferNoteKind, offerNoteNeeds, today, type Tracked, writeOfferNote } from "../src/index.ts";
 import {
   applicationDir,
   checkLetter,
@@ -240,5 +241,46 @@ describe("notes about an offer", () => {
     expect(blocks(`kind: time\nlines: [{text: "My current salary is £52,000."}]`, o)).toEqual(["current-pay"]);
     expect(blocks(`kind: time\nlines: [{text: "I'm on £52,000 now."}]`, o)).toEqual(["current-pay"]);
     expect(blocks(`kind: time\ncurrentPay: shared\nlines: [{text: "My current salary is £52,000."}]`, o)).toEqual([]);
+  });
+});
+
+describe("the AI as the writer of a note about an offer", () => {
+  const pack = { job: { title: "Shift Lead", company: "Northgate" }, facts: { name: "Robin Vale", roles: [], skills: [] }, entries: [], requirements: [], gaps: [], choices: { lang: "en", show: {} }, writingSamples: [] } as unknown as EvidencePack;
+  const t = { stages: [], debriefs: [], replies: [], contacts: ["Priya Shah"], notesSent: [], sent: [], events: [], skipped: [], offer: { at: "2026-12-01", deadline: addDays(today(), 3), revisions: [] } } as unknown as Tracked;
+  const offer: OfferDraftContext = { competing: [], terms: parseOfferYaml("base: {amount: 45000, how: written}\npension: {percent: 5}\nstart: {on: 2027-02-01}"), salary: { min: 40000, target: 52000, ask: 55000, currency: "GBP", period: "year", current: { base: 39000 } } as never };
+  const run = async (kind: OfferNoteKind, given: object, text: string, more: object = {}) => {
+    const prompts: string[] = [];
+    const ai = { id: "fake", generateText: async (r: GenerateRequest) => (prompts.push(`${r.system}\n${r.prompt}`), JSON.stringify({ lines: [{ text, from: ["made#up"] }], unanswered: [] })) } as unknown as LLMProvider;
+    const r = await writeOfferNote(ai, { kind, pack, tracked: t, offer, given, ...more, check: async (d) => checkNote(d, { pack, known: [...offerKnown(offer), ...Object.values(d.given ?? {}).map(String)], offer }) });
+    return { ...r, prompts };
+  };
+
+  test("it never sees their own numbers, what they earn, or anyone's name", async () => {
+    const r = await run("counter", { number: 50000, told: "similar jobs pay £49,500", to: "Priya Shah" }, "Similar jobs pay £49,500, so I'd like to ask for £50,000.", { reason: "market" });
+    expect(r.prompts).toHaveLength(1);
+    expect(r.prompts[0]).toContain("£50,000 a year");
+    expect(r.prompts[0]).not.toMatch(/40,?000|52,?000|55,?000|39,?000|Robin|Vale|Priya|Shah/);
+    expect([r.check.blocked, r.draft.reason, r.draft.lines[0]!.from]).toEqual([false, "market", []]);
+  });
+
+  test("a figure they didn't choose, or a day left out, goes back once and is shown if it stays", async () => {
+    const other = await run("counter", { number: 50000, told: "the job is bigger than the ad" }, "I'd like to ask for £50,000, or at least £48,000.", { reason: "scope" });
+    expect([other.redone, other.prompts.length, other.check.blocked]).toEqual([true, 2, true]);
+    const none = await run("counter", { number: 50000, told: "the job is bigger than the ad" }, "I'd like to ask for £53,000.", { reason: "scope" });
+    expect(none.check.findings.map((f) => f.message).join()).toContain("doesn't ask for the £50,000");
+    const on = addDays(today(), 9);
+    expect((await run("extend", { on }, "Could I have a little longer?")).check.findings.map((f) => f.message).join()).toContain("doesn't give the day");
+  });
+
+  test("what's missing is said; their own employer isn't told about the new job", async () => {
+    const needs = (kind: OfferNoteKind, given: object, reason?: "competing") => offerNoteNeeds({ kind, given, offer, tracked: t, ...(reason ? { reason } : {}) });
+    expect(needs("extend", { on: addDays(today(), 2) })).toContain("after the one they gave");
+    expect(needs("time", { on: addDays(today(), -1) })).toContain("hasn't passed");
+    expect(needs("counter", { number: 50000 }, "competing")).toContain("record the other offer");
+    expect(needs("terms", {})).toContain("what you want to ask about");
+    expect([needs("accept", {}), needs("decline", {}), needs("written", {})]).toEqual([undefined, undefined, undefined]);
+    const r = await run("counter-offer", { staying: false }, "Thank you, but I've decided to leave.");
+    expect(r.prompts[0]).toContain("to leave");
+    expect(r.prompts[0]).not.toMatch(/Northgate|Shift Lead|45,?000/);
   });
 });
