@@ -153,7 +153,7 @@ const inSearch = (w: Who) => {
 
 export const searchApps = async (w: Who): Promise<Application[]> => (await searchApplications(w.personDir, w.search!, { store: storePath(w.env) })).applications;
 
-async function appDir(store: Store, w: Who, id: number): Promise<{ roleId: number; dir: string }> {
+export async function appDir(store: Store, w: Who, id: number): Promise<{ roleId: number; dir: string }> {
   const s = inSearch(w);
   const role = roleWithAds(store, id);
   if (!role || !(await searchViews(store, s, [role.roleId])).has(role.roleId)) throw new HttpError(404, "This search hasn't found that job.");

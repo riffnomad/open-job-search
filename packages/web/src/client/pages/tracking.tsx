@@ -5,9 +5,9 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
-import { get, post, type DueItem } from "../api.ts";
+import { get, post, query, type DueItem } from "../api.ts";
 import type { Who } from "../main.tsx";
-import type { NoteKind } from "./draft.tsx";
+import { costLine, type NoteKind, useTask } from "./draft.tsx";
 import { ErrorBox, isStale, Loading, Notice, plural, Tag, type TagKind, Title, useAction, useLoad } from "../ui.tsx";
 import { day, dueSays, eventSays, OUTCOME, STATUS, type Outcome, type StageStatus, type TrackEvent } from "../words.ts";
 import { MessagesDue } from "./messages.tsx";
@@ -208,9 +208,10 @@ function DueNote({ d }: { d: Due }) {
 
 // ---- Recording ----
 
-type Adding = "reply" | "stage" | "stages" | "offer" | "end" | "contact" | "note";
+type Adding = "message" | "reply" | "stage" | "stages" | "offer" | "end" | "contact" | "note";
 
 const ADD: [Adding, string][] = [
+  ["message", "Paste their message"],
   ["reply", "They replied"],
   ["stage", "An interview or other stage"],
   ["stages", "All the stages at once"],
@@ -220,14 +221,26 @@ const ADD: [Adding, string][] = [
   ["note", "A note"],
 ];
 
-function Record({ what, save, busy, error, close, offer }: { what: Adding; save: Save; busy: boolean; error: unknown; close: () => void; offer: boolean }) {
-  const [at, setAt] = useState(todayIs());
-  const [a, setA] = useState("");
+/** What a form starts with, when a message they pasted says it. */
+interface Start {
+  at?: string;
+  name?: string;
+  type?: string;
+  on?: string;
+  time?: string;
+  format?: string;
+  with?: string;
+}
+
+function Record({ what, save, busy, error, close, offer, start = {} }: { what: Exclude<Adding, "message">; save: Save; busy: boolean; error: unknown; close: () => void; offer: boolean; start?: Start }) {
+  const [at, setAt] = useState(start.at ?? todayIs());
+  const [a, setA] = useState(start.name ?? "");
   const [note, setNote] = useState("");
-  const [type, setType] = useState("");
-  const [on, setOn] = useState("");
-  const [time, setTime] = useState("");
-  const [format, setFormat] = useState("");
+  const [type, setType] = useState(start.type ?? "");
+  const [on, setOn] = useState(start.on ?? "");
+  const [time, setTime] = useState(start.time ?? "");
+  const [format, setFormat] = useState(start.format ?? "");
+  const [withWho, setWithWho] = useState(start.with ?? "");
   const form = (title: string, event: () => Record<string, unknown>, children: ReactNode) => (
     <Form title={title} busy={busy} error={error} cancel={close} save={() => void save({ at, ...event() }).then((ok) => ok && close())}>
       {children}
@@ -248,7 +261,7 @@ function Record({ what, save, busy, error, close, offer }: { what: Adding; save:
     case "stage":
       return form(
         "An interview or other stage",
-        () => ({ kind: "stage-add", name: a, ...(type ? { type } : {}), ...(on ? { on: time ? `${on}T${time}` : on } : {}), format, note }),
+        () => ({ kind: "stage-add", name: a, ...(type ? { type } : {}), ...(on ? { on: time ? `${on}T${time}` : on } : {}), format, with: withWho, note }),
         <>
           <div className="fields">
             <Words id="rec-name" label="What do they call it?" value={a} set={setA} max={120} required />
@@ -266,6 +279,7 @@ function Record({ what, save, busy, error, close, offer }: { what: Adding; save:
             <Day id="rec-on" label="When is it? (if it's booked)" value={on} set={setOn} />
             <Time id="rec-time" value={time} set={setTime} />
             <Words id="rec-format" label="Phone, video, on site? (optional)" value={format} set={setFormat} max={100} />
+            <Words id="rec-with" label="Who's it with? (optional)" value={withWho} set={setWithWho} />
             {noteField}
           </div>
           <When id="rec-at" label="Which day did you hear about it?" value={at} set={setAt} />
@@ -328,8 +342,112 @@ function Record({ what, save, busy, error, close, offer }: { what: Adding; save:
   }
 }
 
+type News = "reply" | "invited" | "booked" | "through" | "cancelled" | "offer" | "rejected" | "job-closed";
+interface MessageRead {
+  about: "news" | "receipt" | "other" | "unclear";
+  items: { what: News; quote: string; stage?: { id: string; name: string }; name?: string; type?: string; day?: string; time?: string; format?: string; with?: string; left: string[] }[];
+}
+
+const NOTHING: Record<Exclude<MessageRead["about"], "news">, string> = {
+  receipt: "That only says your application arrived, so there's nothing to record.",
+  other: "That doesn't seem to be about this application, so nothing was filled in.",
+  unclear: "Your AI couldn't tell what that means for this application. If you can, record it yourself.",
+};
+
+/**
+ * A message they paste, read by their AI into the form they'd have filled in
+ * themselves, one thing at a time, beside the message's own words. Nothing is
+ * recorded until they press Save.
+ */
+function FromMessage({ who, job, t, save, busy, error, clear, close }: { who: Who; job: number; t: TrackView; save: Save; busy: boolean; error: unknown; clear: () => void; close: () => void }) {
+  const { data } = useLoad(() => get<{ max: number; cost?: number }>(`/api/applications/${job}/message`, { person: who.person, search: who.search }), [job]);
+  const [text, setText] = useState("");
+  const [got, setGot] = useState(todayIs());
+  const [read, setRead] = useState<MessageRead>();
+  const [n, setN] = useState(0);
+  const top = useRef<HTMLDivElement>(null);
+  const task = useTask((x) => {
+    if (x.status !== "done") return;
+    setRead(x.result as MessageRead);
+    setN(0);
+  }, "Keep this open while it reads.");
+  useEffect(() => {
+    if (read) top.current?.focus();
+  }, [read, n]);
+  const item = read?.items[n];
+  const next = () => {
+    clear();
+    if (read && n + 1 < read.items.length) setN(n + 1);
+    else close();
+  };
+  if (!read)
+    return (
+      <form
+        className="card"
+        onSubmit={(e) => {
+          e.preventDefault();
+          task.start(() => post<{ task: string }>(`/api/applications/${job}/message`, { person: who.person, search: who.search, text, got }));
+        }}
+      >
+        <h3>Paste their message</h3>
+        <p className="small">
+          Your AI reads it and fills in the form, for you to check. The message goes to your AI provider as it is, so take out anything you'd rather not send. It isn't kept here, only the words quoted from it. {costLine(data?.cost)}
+        </p>
+        <label htmlFor="msg-text">What they wrote</label>
+        <textarea id="msg-text" rows={7} value={text} maxLength={data?.max} required disabled={task.busy} onChange={(e) => setText(e.target.value)} />
+        <When id="msg-got" label="Which day did you get it?" value={got} set={setGot} hint="So that “Thursday” is the right one." />
+        <ErrorBox error={task.error} />
+        {task.view}
+        <div className="actions">
+          <button type="submit" disabled={task.busy || !text.trim()}>
+            Read it
+          </button>
+          <button type="button" className="secondary" onClick={close}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    );
+  const start: Start = item ? { at: got, name: item.name, type: item.type, on: item.day, time: item.time, format: item.format, with: item.with } : {};
+  const stage = item?.stage && t.stages.find((s) => s.id === item.stage!.id);
+  const changes = item && { booked: "booked", through: "passed", cancelled: "cancelled" }[item.what as string];
+  const ends = item && { rejected: "rejected", "job-closed": "job-closed" }[item.what as string];
+  return (
+    <div>
+      <div ref={top} tabIndex={-1} className="notice info">
+        {item ? (
+          <>
+            <p>
+              <b>{read.items.length > 1 ? `${n + 1} of ${read.items.length}. ` : ""}Check this, then press Save.</b> The message says: “{item.quote}”{n + 1 < read.items.length ? " Cancel skips to the next one." : ""}
+            </p>
+            {item.left.map((l) => (
+              <p key={l}>{l}</p>
+            ))}
+          </>
+        ) : (
+          <p>{NOTHING[read.about as keyof typeof NOTHING] ?? NOTHING.unclear}</p>
+        )}
+      </div>
+      {!item ? (
+        <div className="actions">
+          <button type="button" className="secondary" onClick={() => setRead(undefined)}>
+            Back to the message
+          </button>
+          <button type="button" className="secondary" onClick={close}>
+            Close
+          </button>
+        </div>
+      ) : changes ? (
+        stage && <ChangeStage key={n} s={stage} save={save} busy={busy} error={error} close={next} start={{ ...start, what: changes as StageStatus }} />
+      ) : (
+        <Record key={n} what={ends ? "end" : item.what === "invited" ? "stage" : item.what === "offer" ? "offer" : "reply"} save={save} busy={busy} error={error} close={next} offer={!!t.offer} start={ends ? { at: got, type: ends } : item.what === "reply" ? { at: got } : start} />
+      )}
+    </div>
+  );
+}
+
 /** What can be recorded without opening the application; the rest needs its stages in view. */
-const QUICK: Adding[] = ["reply", "stage", "offer", "end"];
+const QUICK: Adding[] = ["message", "reply", "stage", "offer", "end"];
 
 /**
  * "What happened?" on a card in the list or the board: the same forms as the
@@ -338,6 +456,10 @@ const QUICK: Adding[] = ["reply", "stage", "offer", "end"];
 export function Happened({ who, app, onDone, onStale }: { who: Who; app: { roleId: number; title: string; company: string; seen: number; offer: boolean }; onDone: (said: string) => void; onStale: () => void }) {
   const [open, setOpen] = useState(false);
   const [what, setWhat] = useState<Adding>();
+  /** Where it stands now: needed for a message, and after something has been saved. */
+  const [view, setView] = useState<TrackView>();
+  /** Told to the page only on closing: its reload may move the card, and this dialog with it. */
+  const said = useRef<string[]>([]);
   const form = useRef<HTMLDivElement>(null);
   const a = useAction();
   useEffect(() => {
@@ -346,11 +468,25 @@ export function Happened({ who, app, onDone, onStale }: { who: Who; app: { roleI
   const close = () => {
     setOpen(false);
     setWhat(undefined);
+    setView(undefined);
     a.clear();
+    if (said.current.length) onDone(`Saved. ${app.company}: ${said.current.join(". ")}.`);
+    said.current = [];
+  };
+  const pick = (k: Adding) => {
+    if (k !== "message") return setWhat(k);
+    void a.run(() => get<TrackView>(`/api/applications/${app.roleId}/track`, { person: who.person, search: who.search })).then((v) => {
+      if (!v) return;
+      setView(v);
+      setWhat(k);
+    });
   };
   const save: Save = async (event) => {
-    const r = await a.run(() => post<TrackView>(`/api/applications/${app.roleId}/track`, { person: who.person, search: who.search, seen: app.seen, event }));
-    if (r) onDone(`Saved. ${app.company}: ${eventSays(r.events.at(-1)!, r.stages)}.`);
+    const r = await a.run(() => post<TrackView>(`/api/applications/${app.roleId}/track`, { person: who.person, search: who.search, seen: view?.seen ?? app.seen, event }));
+    if (r) {
+      setView(r);
+      said.current.push(eventSays(r.events.at(-1)!, r.stages));
+    }
     return !!r;
   };
   return (
@@ -368,7 +504,11 @@ export function Happened({ who, app, onDone, onStale }: { who: Who; app: { roleI
             </p>
             {what ? (
               <div ref={form}>
-                <Record key={what} what={what} save={save} busy={a.busy} error={a.error} close={close} offer={app.offer} />
+                {what === "message" ? (
+                  <FromMessage who={who} job={app.roleId} t={view!} save={save} busy={a.busy} error={a.error} clear={a.clear} close={close} />
+                ) : (
+                  <Record key={what} what={what} save={save} busy={a.busy} error={a.error} close={close} offer={app.offer} />
+                )}
                 {isStale(a.error) && (
                   <div className="actions">
                     <button
@@ -388,11 +528,12 @@ export function Happened({ who, app, onDone, onStale }: { who: Who; app: { roleI
               <>
                 <div className="choices">
                   {ADD.filter(([k]) => QUICK.includes(k)).map(([k, say]) => (
-                    <button type="button" className="secondary" key={k} onClick={() => setWhat(k)}>
+                    <button type="button" className="secondary" key={k} disabled={a.busy} onClick={() => pick(k)}>
                       {k === "offer" && app.offer ? "The offer changed" : say}
                     </button>
                   ))}
                 </div>
+                <ErrorBox error={a.error} />
                 <p className="small">
                   For how a stage went, a note, or to take something back, <a href={`#/applications/${app.roleId}`}>open the application</a>.
                 </p>
@@ -415,17 +556,17 @@ export function Happened({ who, app, onDone, onStale }: { who: Who; app: { roleI
 const KIND: Record<StageStatus, TagKind> = { planned: "neutral", booked: "info", done: "info", passed: "good", "not-passed": "caution", skipped: "neutral", cancelled: "neutral" };
 
 /** What changed about a stage: booked, done, how it went, or its name. */
-function ChangeStage({ s, save, busy, error, close }: { s: Stage; save: Save; busy: boolean; error: unknown; close: () => void }) {
+function ChangeStage({ s, save, busy, error, close, start = {} }: { s: Stage; save: Save; busy: boolean; error: unknown; close: () => void; start?: Start & { what?: StageStatus } }) {
   const asked = s.status === "booked" && s.on !== undefined && s.on.slice(0, 10) <= todayIs();
-  const [what, setWhat] = useState<StageStatus | "details">(asked ? "done" : s.status === "planned" ? "booked" : s.status === "done" ? "passed" : "booked");
-  const [at, setAt] = useState(asked ? s.on!.slice(0, 10) : todayIs());
-  const [on, setOn] = useState(s.on?.slice(0, 10) ?? "");
-  const [time, setTime] = useState(s.on?.slice(11) ?? "");
+  const [what, setWhat] = useState<StageStatus | "details">(start.what ?? (asked ? "done" : s.status === "planned" ? "booked" : s.status === "done" ? "passed" : "booked"));
+  const [at, setAt] = useState(start.at ?? (asked ? s.on!.slice(0, 10) : todayIs()));
+  const [on, setOn] = useState(start.on ?? s.on?.slice(0, 10) ?? "");
+  const [time, setTime] = useState(start.time ?? (start.on ? "" : (s.on?.slice(11) ?? "")));
   const [heardBy, setHeardBy] = useState("");
   const [name, setName] = useState(s.name);
   const [type, setType] = useState(s.type ?? "");
-  const [who, setWho] = useState(s.with ?? "");
-  const [format, setFormat] = useState(s.format ?? "");
+  const [who, setWho] = useState(start.with ?? s.with ?? "");
+  const [format, setFormat] = useState(start.format ?? s.format ?? "");
   const [note, setNote] = useState(s.note ?? "");
   const details = { ...(who.trim() !== (s.with ?? "") ? { with: who } : {}), ...(format.trim() !== (s.format ?? "") ? { format } : {}), ...(note.trim() !== (s.note ?? "") ? { note } : {}) };
   const event = (): Record<string, unknown> =>
@@ -489,7 +630,19 @@ function ChangeStage({ s, save, busy, error, close }: { s: Stage; save: Save; bu
   );
 }
 
-function Stages({ t, job, save, busy, error, clear }: { t: TrackView; job: number; save: Save; busy: boolean; error: unknown; clear: () => void }) {
+/** One booked day as a file their own calendar opens. */
+function AddToCalendar({ who, job, what, name }: { who: Who; job: number; what: string; name: string }) {
+  return (
+    <p className="small">
+      <a href={`/api/applications/${job}/calendar?${query({ person: who.person, search: who.search, what })}`} download>
+        Add to your calendar
+        <span className="visually-hidden">: {name}</span>
+      </a>
+    </p>
+  );
+}
+
+function Stages({ who, t, job, save, busy, error, clear }: { who: Who; t: TrackView; job: number; save: Save; busy: boolean; error: unknown; clear: () => void }) {
   const [changing, setChanging] = useState<string>();
   const ended = t.state === "ended";
   return (
@@ -506,6 +659,7 @@ function Stages({ t, job, save, busy, error, clear }: { t: TrackView; job: numbe
                 {(s.status === "booked" && s.on) || s.with || s.format ? <p className="small">{[s.status === "booked" && s.on ? day(s.on) : "", s.format, s.with && `with ${s.with}`].filter(Boolean).join(" · ")}</p> : null}
                 {s.status === "done" && <p className="small">{[s.doneAt && `It was on ${day(s.doneAt)}.`, s.heardBy && `They said you'd hear by ${day(s.heardBy)}.`].filter(Boolean).join(" ")}</p>}
                 {s.note && <p className="small">{s.note}</p>}
+                {!ended && s.status === "booked" && s.on && s.on.slice(0, 10) >= todayIs() && <AddToCalendar who={who} job={job} what={s.id} name={s.name} />}
                 {(s.doneAt || (!ended && (s.status === "booked" || s.status === "planned"))) && (
                   <p className="small">
                     <a href={`#/interviews/${job}/${s.id}`}>
@@ -588,6 +742,7 @@ export function Track({ who, id, write, onChange, notes }: { who: Who; id: numbe
           </a>
         </div>
       )}
+      {t.offer?.deadline && !ended && t.offer.deadline >= todayIs() && <AddToCalendar who={who} job={id} what="offer" name="the day to answer by" />}
       {t.ended?.reason && <p className="small">{t.ended.reason}</p>}
       {t.adClosed && !ended && <p className="small">The ad has closed since. That isn't a no: they may still be choosing.</p>}
       <p className="small" role="status">
@@ -625,8 +780,22 @@ export function Track({ who, id, write, onChange, notes }: { who: Who; id: numbe
       ))}
       {!adding && <ErrorBox error={a.error} />}
       {notes({ t, save, busy: a.busy, want, setWant })}
-      {t.stages.length > 0 && <Stages t={t} job={id} save={save} busy={a.busy} error={undefined} clear={a.clear} />}
-      {adding ? (
+      {t.stages.length > 0 && <Stages who={who} t={t} job={id} save={save} busy={a.busy} error={undefined} clear={a.clear} />}
+      {adding === "message" ? (
+        <FromMessage
+          who={who}
+          job={id}
+          t={t}
+          save={save}
+          busy={a.busy}
+          error={a.error}
+          clear={a.clear}
+          close={() => {
+            a.clear();
+            setAdding(undefined);
+          }}
+        />
+      ) : adding ? (
         <Record
           key={adding}
           what={adding}
