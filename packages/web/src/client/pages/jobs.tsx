@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { get, post, type Task } from "../api.ts";
+import { WayInLine } from "./waysin.tsx";
 import type { Who } from "../main.tsx";
 import { ErrorBox, Loading, Notice, plural, Tag, TaskView, Title, useAction, useLoad, usageLine, type TagKind } from "../ui.tsx";
 
@@ -151,7 +152,7 @@ interface JobView extends JobItem {
 
 // ---- Words ----
 
-const BAND: Record<Band, { say: string; tag: TagKind }> = {
+export const BAND: Record<Band, { say: string; tag: TagKind }> = {
   strong: { say: "Strong", tag: "good" },
   good: { say: "Good", tag: "good" },
   maybe: { say: "Maybe", tag: "info" },
@@ -828,6 +829,8 @@ export function JobPage({ who, id }: { who: Who; id: string }) {
         </Notice>
       )}
       {!job.handAdded && job.open && <JudgeOne who={who} job={job} onDone={reload} />}
+
+      {job.state !== "dismissed" && who.search && <WayInLine who={who} id={job.roleId} />}
 
       {facts && (
         <section className="section">

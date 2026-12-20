@@ -14,6 +14,7 @@ import { ApplicationPage, Applications } from "./pages/applications.tsx";
 import { FollowUps } from "./pages/tracking.tsx";
 import { JobPage, Jobs, JobsWhere } from "./pages/jobs.tsx";
 import { Entry, History, Profile } from "./pages/profile.tsx";
+import { Contacts, WayIn, WaysIn } from "./pages/waysin.tsx";
 import { AboutSearch, Dig, DigPick, NewSearch, SearchTalk, Wants, WantsTalk } from "./pages/search.tsx";
 import { FOOT, GROUPS, Icon, NEW_SEARCH, sectionOf, Soon, type Section } from "./sections.tsx";
 import { ErrorBox, Loading, Title, useLoad } from "./ui.tsx";
@@ -141,6 +142,9 @@ function App() {
   else if (route === "/jobs") page = <Jobs who={current} />;
   else if (route === "/jobs/where") page = <JobsWhere who={current} />;
   else if (/^\/jobs\/\d+$/.test(route)) page = <JobPage who={current} id={route.slice("/jobs/".length)} />;
+  else if (route === "/ways-in") page = <WaysIn who={current} />;
+  else if (/^\/ways-in\/\d+$/.test(route)) page = <WayIn who={current} id={route.slice("/ways-in/".length)} />;
+  else if (route === "/contacts") page = <Contacts who={current} />;
   else if (route === "/applications") page = <Applications who={current} />;
   else if (/^\/applications\/\d+$/.test(route)) page = <ApplicationPage who={current} id={route.slice("/applications/".length)} />;
   else if (NOTE_ROUTE.test(route)) {

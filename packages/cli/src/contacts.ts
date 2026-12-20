@@ -10,22 +10,14 @@ import {
   parseContactInputs,
   contactsPath,
   forgetContacts,
-  isOwnBoard,
   type JobWayIn,
   loadContacts,
-  loadProfile,
   MESSAGE_LIMITS,
   openStore,
   personDir,
-  preferencesFor,
-  profileBrief,
-  roleViews,
-  searchDir,
   SourceError,
   storePath,
-  wayInForJob,
-  wayInJobs,
-  workspaceMatcher,
+  waysIn,
   settleNames,
 } from "@ojs/core";
 
@@ -65,20 +57,10 @@ function who(): { person: string; search: string } {
 }
 
 /** The way in for this search's jobs: all of them worth one, or the ones asked for. */
-async function waysIn(w: { person: string; search: string }, opts: { roleIds?: number[]; all?: boolean }): Promise<{ ways: JobWayIn[]; contactsCount: number; missing: number[] }> {
-  const pdir = personDir(undefined, w.person);
-  const view = await preferencesFor(pdir, searchDir(undefined, w.person));
-  const profile = await loadProfile();
-  const contacts = await loadContacts(pdir);
-  const roles = profile.roles.map((r) => r.doc.frontMatter);
+async function findWays(w: { person: string; search: string }, opts: { roleIds?: number[]; all?: boolean }) {
   const store = openStore(storePath());
   try {
-    const views = roleViews(store, { ...w, preferences: view.preferences, brief: profile.roles.length ? profileBrief(profile) : "", isOwnBoard, ...(opts.roleIds ? { roleIds: opts.roleIds } : {}) });
-    const jobs = opts.roleIds ? opts.roleIds.map((id) => views.get(id)).filter((v) => v !== undefined) : wayInJobs(views.values(), { all: opts.all });
-    const missing = (opts.roleIds ?? []).filter((id) => !views.has(id));
-    const matcher = workspaceMatcher(store, { contacts, roles });
-    const ways = jobs.map((v) => wayInForJob(store, v, { contacts, roles, matcher }));
-    return { ways, contactsCount: contacts.length, missing };
+    return await waysIn(store, { ...w, env: process.env }, opts);
   } finally {
     store.close();
   }
@@ -91,9 +73,9 @@ export async function pathsCommand(args: string[], f: Flags, out: Out): Promise<
   const w = who();
   const ids = args.map((a) => Number.parseInt(a, 10));
   if (ids.some((n) => !(n > 0))) throw new SourceError("usage: ojs jobs paths [<id>…] [--all]: the job's roleId, from jobs list");
-  const r = await waysIn(w, { ...(ids.length ? { roleIds: ids } : {}), all: f.all });
+  const r = await findWays(w, { ...(ids.length ? { roleIds: ids } : {}), all: f.all });
   if (r.missing.length) throw new SourceError(`job ${r.missing.join(", ")} isn't one this search has found (jobs list --json gives each job's roleId)`);
-  const source = { contacts: r.contactsCount };
+  const source = { contacts: r.contacts.length };
   const findThem = "For each job, start with the link to the people they're connected to there: they open it in their own browser and say who they know and how well; save only the ones they choose with contacts add (from: linkedin). Ask one job at a time.";
   const unsure = r.ways.flatMap((x) => x.people).filter((p) => p.closeness === "unsure").length;
   const asks = [...new Set(r.ways.flatMap((x) => x.people.filter((p) => p.match === "ask").map((p) => `"${p.company}" / "${p.matches}"`)))];

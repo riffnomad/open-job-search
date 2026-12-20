@@ -13,7 +13,7 @@ Explain why in a sentence when starting: people they already know, people they'v
 
 ## 1. Who they know there, and how well
 
-`bun run ojs jobs paths --json` lists the jobs worth a way in, saved first. Take them one job at a time. For each, `bun run ojs jobs paths <id> --json`; its first link is LinkedIn's search for **the people they're connected to at that company**. Ask them to open it in their own browser and tell you who they know there. LinkedIn matches people to their current employer, so there's nothing to download. If they don't use LinkedIn, ask who they know there anyway.
+`bun run ojs jobs paths --json` lists the jobs worth a way in, saved first. Take them one job at a time. For each, `bun run ojs jobs paths <id> --json`; its first link is LinkedIn's search for **the people they're connected to at that company**. Ask them to open it in their own browser and tell you who they know there. It searches for the company's name, so it can also show people who used to work there: ask them to check. There's nothing to download. If they don't use LinkedIn, ask who they know there anyway.
 
 For each person they name, ask how well they know them, one at a time, in plain words:
 - `close`: would happily help (a friend, someone they've worked closely with);
@@ -42,7 +42,7 @@ Draft one message at a time, show it, change it until they're happy. Every draft
 - says how they know the person (or, for a stranger, why them: the same kind of work, a post they wrote that the person tells you about);
 - names the job, with the link, and gives one line of evidence from their profile;
 - asks for one small, specific thing, and makes "no" as easy to say as "yes";
-- is short. Check the length with `bun run ojs contacts check --text "…" --json`: a note with a connection request is 200 characters on a free account (300 with Premium).
+- is short. Check the length with `bun run ojs contacts check --text "…" --json`: a note with a connection request is 200 characters, and a free account can send 3 of those a month, so keep them for the jobs they want most. People they're already connected to get an ordinary message, which can be longer.
 
 By approach:
 - `ask` (close, know): ask directly for a referral. Offer a two-line summary they can forward.

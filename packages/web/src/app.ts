@@ -42,9 +42,10 @@ import { peopleRoutes } from "./routes/people.ts";
 import { profileRoutes } from "./routes/profile.ts";
 import { talkRoutes } from "./routes/talk.ts";
 import { trackingRoutes } from "./routes/tracking.ts";
+import { wayInRoutes } from "./routes/waysin.ts";
 import { DEFAULT_THEME, listThemes, themeCss } from "./themes.ts";
 
-const ROUTES: Routes[] = [peopleRoutes, profileRoutes, importRoutes, talkRoutes, jobRoutes, trackingRoutes, applicationRoutes];
+const ROUTES: Routes[] = [peopleRoutes, profileRoutes, importRoutes, talkRoutes, jobRoutes, trackingRoutes, applicationRoutes, wayInRoutes];
 
 /** How an error is answered: problems the person can fix say so plainly; anything else is a 500. */
 function errorResponse(e: unknown): Response {

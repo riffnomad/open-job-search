@@ -53,12 +53,18 @@ export function peopleLinks(job: { company: string; title: string; linkedinPage?
   return links;
 }
 
-/** LinkedIn's limits for a first message, in characters. */
+/**
+ * LinkedIn's limits for a first message, in characters. Its help page gives
+ * one length for an invitation's note, whatever the account (checked 2026-12-20:
+ * linkedin.com/help/linkedin/answer/a563153).
+ */
 export const MESSAGE_LIMITS = {
-  connectionNote: { chars: 200, says: "a note with a connection request (free account)" },
-  connectionNotePremium: { chars: 300, says: "a note with a connection request (Premium)" },
+  connectionNote: { chars: 200, says: "a note with a connection request" },
   inmail: { chars: 1900, says: "an InMail" },
 } as const;
+
+/** Connection requests with a note a free account can send each month (same page, same day). Premium has no limit. People already connected get an ordinary message instead. */
+export const FREE_NOTES_A_MONTH = 3;
 
 /** How long a draft is, and which limits it fits. Counts characters as LinkedIn does, one per symbol. */
 export function checkLength(text: string): { length: number; fits: Record<keyof typeof MESSAGE_LIMITS, boolean> } {
