@@ -12,10 +12,15 @@ import { type DraftKind, isNoteKind } from "./apply/draft.ts";
 import { type Choices, type EvidencePack, evidencePack, yearsWorked } from "./apply/entries.ts";
 import { findForm, type FormLookup, saveForm, workAuthText } from "./apply/form.ts";
 import { assembleCv, assembleLetter, checkPdfText, chooseTypst, cvText, INSTALL_TYPST, letterText, type ParseCheck, renderDocx, renderLetterDocx, renderLetterPdf, renderPdf } from "./apply/render.ts";
-import { applicationDir, isReady, latest, markSent, readChoices, recordClaims, type Sent, uncheckedLines, type Version, versionFile } from "./apply/store.ts";
+import { applicationDir, isReady, latest, markSent, readChoices, readSent, recordClaims, type Sent, uncheckedLines, type Version, versionFile } from "./apply/store.ts";
+import { parseDay, today } from "./apply/track.ts";
 import { roleWithAds, type RoleAd } from "./jobs/adtext.ts";
 import { savedFacts } from "./jobs/rolefacts.ts";
 import { savedFit } from "./jobs/searchfit.ts";
+import { sightingOf } from "./jobs/companies.ts";
+import type { Job } from "./jobs/job.ts";
+import { saveJobs } from "./jobs/saved.ts";
+import { setRoleState } from "./jobs/triage.ts";
 import { SourceError } from "./jobs/source.ts";
 import type { Store } from "./jobs/store.ts";
 import type { SearchWho } from "./judging.ts";
@@ -162,7 +167,7 @@ export async function renderVersion(dir: string, pack: EvidencePack, v: Version,
 export const SENT_KINDS = ["cv", "letter", "answers"] as const;
 
 /** Records that they sent it: the versions named, else the latest of each kind when it's ready. */
-export async function sendApplication(dir: string, how: string, named: Partial<Record<DraftKind, number>> = {}): Promise<Sent> {
+export async function sendApplication(dir: string, how: string, named: Partial<Record<DraftKind, number>> = {}, on?: string): Promise<Sent> {
   const chosen: Partial<Record<DraftKind, number>> = {};
   for (const k of SENT_KINDS) {
     const n = named[k];
@@ -173,5 +178,49 @@ export async function sendApplication(dir: string, how: string, named: Partial<R
     }
   }
   if (!Object.keys(chosen).length) throw new SourceError("no version is ready to have been sent: name it with --cv N, --letter N or --answers N");
-  return markSent(dir, { how, versions: chosen });
+  return markSent(dir, { how, versions: chosen, ...(on ? { at: sentDay(on) } : {}) });
+}
+
+/** The day they say it went: a real one, and not one still to come. */
+function sentDay(on: string): string {
+  const day = parseDay(on, { what: "the day it was sent" });
+  if (day > today()) throw new SourceError(`${day} hasn't happened yet`);
+  return day;
+}
+
+const slug = (s: string) =>
+  s
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+/** They sent it without anything written here: their own CV, or an email. Noted once. */
+export async function sentOnTheirOwn(dir: string, on: string, how?: string): Promise<Sent> {
+  const at = sentDay(on);
+  const before = (await readSent(dir))[0];
+  if (before) throw new SourceError(`this application is already noted as sent on ${before.at.slice(0, 10)}`);
+  return markSent(dir, { how: how?.trim() || "on their own", versions: {}, at });
+}
+
+/** An application made outside ojs: a job with a company and title, saved to this search, and sent when they say when. */
+export async function addApplication(store: Store, w: SearchWho, a: { company: string; title: string; link?: string; sent?: string; how?: string }): Promise<{ roleId: number; company: string; dir: string; sent?: Sent }> {
+  const company = a.company.trim();
+  const title = a.title.trim();
+  const key = [slug(company) || company, slug(title) || title];
+  if (!company || !title) throw new SourceError("an application needs the company and the job title");
+  if (a.link && !/^https?:\/\//i.test(a.link.trim())) throw new SourceError("the link should be the ad's web address (https://…)");
+  // Checked before anything is saved.
+  const on = a.sent ? sentDay(a.sent) : undefined;
+  const job: Job = { id: `self:${key[0]}:${key[1]}`, source: "self", board: "self", company, title, locations: [], url: a.link?.trim() ?? "", pay: [] };
+  const seenAt = new Date().toISOString();
+  const who = { person: w.person, search: w.search };
+  const saved = saveJobs(store, [job], { seenAt, sighting: (j) => sightingOf(j, new Set(), seenAt), search: who });
+  const { roleId } = saved.byJob.get(job.id)!;
+  // They applied: keep it in the list with the jobs they chose.
+  setRoleState(store, { ...who, roleId, state: "saved", why: "applied outside ojs", by: "person" });
+  const r = roleWithAds(store, roleId)!;
+  const dir = applicationDir(personDir(w.env, w.person), w.search, roleId, r.company);
+  return { roleId, company: r.company, dir, ...(on ? { sent: await sentOnTheirOwn(dir, on, a.how) } : {}) };
 }

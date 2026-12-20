@@ -47,6 +47,12 @@ export const OUTCOME_TEXT: Record<Outcome, string> = {
   "job-closed": "the job closed",
 };
 
+/** What's due that they can leave out: a note they'd rather not send, a reminder they've seen, or stopping waiting. */
+export const SKIPPABLE = ["checkin", "thanks", "prepare", "ask-no-reply"] as const;
+export type Skippable = (typeof SKIPPABLE)[number];
+
+const SKIP_TEXT: Record<Skippable, string> = { checkin: "no check-in this time", thanks: "no thank-you", prepare: "reminder seen", "ask-no-reply": "still waiting" };
+
 /** Stage details that can be set or changed. */
 export interface StageDetails {
   /** Who it's with, as the person says it: "the hiring manager", a name they give. */
@@ -79,6 +85,8 @@ export type TrackEvent = Base &
     | { kind: "note"; text: string }
     /** They sent a note themselves: a check-in, a thank-you, an answer, a withdrawal. */
     | { kind: "note-sent"; note: NoteKind; stage?: string; to?: string; version?: number }
+    /** "Not this time": something due they chose to leave. It isn't news about the application, only about its reminders. */
+    | { kind: "skip"; due: Skippable; stage?: string }
     /** Someone at the company they can write to, in their words: "Sam, the recruiter (sam@example.com)". */
     | { kind: "contact"; who: string }
     /** After a stage, in their words: what was asked, which stories they told, what they claimed and promised. */
@@ -159,6 +167,8 @@ export interface Tracked {
   notes: { at: string; text: string }[];
   /** Notes they've sent since applying. */
   notesSent: { at: string; note: NoteKind; stage?: string; to?: string; version?: number }[];
+  /** Reminders they chose to leave out. */
+  skipped: { at: string; due: Skippable; stage?: string }[];
   /** People at the company they can write to, as they gave them. */
   contacts: string[];
   /** Debriefs after stages, oldest first. */
@@ -276,6 +286,7 @@ export function trackState(events: TrackEvent[], sent: Sent[]): Tracked {
   const replies: Tracked["replies"] = [];
   const notes: Tracked["notes"] = [];
   const notesSent: Tracked["notesSent"] = [];
+  const skipped: Tracked["skipped"] = [];
   const contacts: string[] = [];
   const debriefs: Tracked["debriefs"] = [];
   let planGiven = false;
@@ -367,6 +378,9 @@ export function trackState(events: TrackEvent[], sent: Sent[]): Tracked {
       case "note-sent":
         notesSent.push({ at: e.at, note: e.note, ...(e.stage ? { stage: e.stage } : {}), ...(e.to ? { to: e.to } : {}), ...(e.version ? { version: e.version } : {}) });
         break;
+      case "skip":
+        skipped.push({ at: e.at, due: e.due, ...(e.stage ? { stage: e.stage } : {}) });
+        break;
       case "contact":
         if (!contacts.some((c) => sameName(c, e.who))) contacts.push(e.who);
         break;
@@ -383,7 +397,7 @@ export function trackState(events: TrackEvent[], sent: Sent[]): Tracked {
   const started = replies.length > 0 || stages.some((s) => !s.quote || s.on || s.doneAt || s.status !== "planned");
   const state: AppState = ended ? "ended" : offer ? "offer" : started ? "in-process" : sent.length ? "sent" : "drafting";
   const next = stages.find((s) => s.status === "booked") ?? stages.find((s) => s.status === "planned");
-  const days = [...sent.map((s) => s.at.slice(0, 10)), ...events.map((e) => e.at.slice(0, 10))].sort();
+  const days = [...sent.map((s) => s.at.slice(0, 10)), ...events.filter((e) => e.kind !== "skip").map((e) => e.at.slice(0, 10))].sort();
   return {
     state,
     sent,
@@ -395,6 +409,7 @@ export function trackState(events: TrackEvent[], sent: Sent[]): Tracked {
     ...(ended ? { ended } : {}),
     notes,
     notesSent,
+    skipped,
     contacts,
     debriefs,
     ...(next && !ended ? { next } : {}),
@@ -559,6 +574,11 @@ export async function recordEvent(dir: string, e: NewEvent, o: { now?: Date } = 
       }
       if (event.note === "withdraw" && !before.ended) hints.push("if they've withdrawn, record it too: ojs track <id> end withdrew");
       break;
+    case "skip":
+      if (!(SKIPPABLE as readonly string[]).includes(event.due)) throw new SourceError(`what can be left out: ${SKIPPABLE.join(", ")}`);
+      if (event.stage) event.stage = findStage(before, event.stage).id;
+      if (!event.stage && (event.due === "thanks" || event.due === "prepare")) throw new SourceError(`say which stage the ${event.due === "thanks" ? "thank-you" : "reminder"} was for`);
+      break;
     case "contact":
       if (!event.who?.trim()) throw new SourceError("say who: a name and how to reach them, as they give it");
       if (before.contacts.some((c) => sameName(c, event.who))) throw new SourceError(`${event.who.trim()} is already there`);
@@ -634,6 +654,8 @@ export function describeEvent(e: TrackEvent, t?: Tracked): string {
       return `a note: ${e.text}`;
     case "note-sent":
       return `${NOTE_TEXT[e.note]} sent${e.stage ? ` after ${name(e.stage)}` : ""}${e.to ? ` to ${e.to}` : ""}`;
+    case "skip":
+      return `${SKIP_TEXT[e.due]}${e.stage ? ` (${name(e.stage)})` : ""}`;
     case "contact":
       return `someone to write to: ${e.who}`;
     case "debrief":

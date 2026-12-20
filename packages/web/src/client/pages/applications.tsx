@@ -9,6 +9,8 @@ import { useRef, useState, type ReactNode } from "react";
 import { get, post, query, upload, type Task } from "../api.ts";
 import type { Who } from "../main.tsx";
 import { Confirm, ErrorBox, Loading, Notice, plural, Tag, TaskView, Title, useAction, useLoad, usageLine } from "../ui.tsx";
+import { day as onDay, OUTCOME, type Outcome } from "../words.ts";
+import { AddSent, Track, type TrackView, When } from "./tracking.tsx";
 
 type Kind = "cv" | "letter" | "answers";
 
@@ -16,7 +18,7 @@ const NAME: Record<Kind, string> = { cv: "CV", letter: "Cover letter", answers: 
 const THE: Record<Kind, string> = { cv: "the CV", letter: "the letter", answers: "the answers" };
 
 interface ListView {
-  applications: { roleId: number; title: string; company: string; closed: boolean; parts: { kind: Kind; ready: boolean }[]; sent?: { at: string; how: string } }[];
+  applications: { roleId: number; title: string; company: string; closed: boolean; parts: { kind: Kind; ready: boolean }[]; state: TrackView["state"]; next?: { name: string; on?: string }; outcome?: Outcome; sent?: { at: string; how: string } }[];
   toStart: { roleId: number; title: string; company: string; closesAt?: string }[];
 }
 
@@ -74,6 +76,7 @@ interface AppView {
   pay: { posted?: { min?: number; max?: number; currency: string; period: string }; search?: { min?: number; target?: number; ask?: number; currency?: string; period?: string } };
   drafts: Partial<Record<Kind, DraftView>>;
   writeCost: Partial<Record<Kind, number>>;
+  state: TrackView["state"];
   sent: { at: string; how: string; ai: string; versions: Partial<Record<Kind, number>> }[];
 }
 
@@ -96,30 +99,46 @@ export function Applications({ who }: { who: Who }) {
     );
   if (error) return <ErrorBox error={error} />;
   if (!data) return <Loading />;
+  type App = ListView["applications"][number];
+  const cards = (apps: App[]) => (
+    <ul className="cards">
+      {apps.map((a) => (
+        <li className="card" key={a.roleId}>
+          <h3>
+            <a href={`#/applications/${a.roleId}`}>{a.title}</a>
+          </h3>
+          <p className="small">{a.company}</p>
+          {a.next && (
+            <p className="small">
+              Next: {a.next.name}
+              {a.next.on ? `, ${onDay(a.next.on)}` : ""}
+            </p>
+          )}
+          <p className="buttons">
+            {a.state === "ended" ? <Tag>{a.outcome ? OUTCOME[a.outcome] : "Ended"}</Tag> : a.state === "offer" ? <Tag kind="good">An offer</Tag> : a.state === "in-process" ? <Tag kind="info">Talking to you</Tag> : a.sent ? <Tag kind="good">Sent {day(a.sent.at)}</Tag> : a.closed ? <Tag kind="caution">The ad has closed</Tag> : null}
+            {a.state === "drafting" && a.parts.map((p) => <Tag key={p.kind} kind={p.ready ? "good" : "info"}>{`${NAME[p.kind]}: ${p.ready ? "ready" : "in progress"}`}</Tag>)}
+            {a.state === "drafting" && !a.parts.length && <Tag>Nothing written yet</Tag>}
+          </p>
+        </li>
+      ))}
+    </ul>
+  );
+  const list = (title: string, which: (a: App) => boolean) => {
+    const apps = data.applications.filter(which);
+    return apps.length ? (
+      <section className="section">
+        <h2>{title}</h2>
+        {cards(apps)}
+      </section>
+    ) : null;
+  };
+  const over = data.applications.filter((a) => a.state === "ended");
   return (
     <>
       <Title>Applications</Title>
       <p className="lead">One for each job you apply to. It starts from what that job's form asks, and every line written for you is checked against your profile. You send it yourself.</p>
-      {data.applications.length > 0 && (
-        <section className="section">
-          <h2>Started</h2>
-          <ul className="cards">
-            {data.applications.map((a) => (
-              <li className="card" key={a.roleId}>
-                <h3>
-                  <a href={`#/applications/${a.roleId}`}>{a.title}</a>
-                </h3>
-                <p className="small">{a.company}</p>
-                <p className="buttons">
-                  {a.sent ? <Tag kind="good">Sent {day(a.sent.at)}</Tag> : a.closed ? <Tag kind="caution">The ad has closed</Tag> : null}
-                  {!a.sent && a.parts.map((p) => <Tag key={p.kind} kind={p.ready ? "good" : "info"}>{`${NAME[p.kind]}: ${p.ready ? "ready" : "in progress"}`}</Tag>)}
-                  {!a.sent && !a.parts.length && <Tag>Nothing written yet</Tag>}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      {list("Sent", (a) => a.state !== "drafting" && a.state !== "ended")}
+      {list("Started", (a) => a.state === "drafting")}
       <section className="section">
         <h2>Saved jobs to apply to</h2>
         {data.toStart.length ? (
@@ -143,6 +162,15 @@ export function Applications({ who }: { who: Who }) {
           <p>
             {data.applications.length ? "No other saved jobs." : "No saved jobs yet."} <a href="#/jobs">Look through your jobs</a> and save the ones you'd apply to.
           </p>
+        )}
+      </section>
+      <section className="section">
+        <AddSent who={who} />
+        {over.length > 0 && (
+          <details>
+            <summary>Ended ({over.length})</summary>
+            {cards(over)}
+          </details>
         )}
       </section>
     </>
@@ -948,8 +976,12 @@ function AnswersSection({ c }: { c: Ctx }) {
 
 // ---- Sent ----
 
+const isoToday = () => new Date().toLocaleDateString("sv-SE");
+
 function SentSection({ c }: { c: Ctx }) {
   const [how, setHow] = useState("");
+  const [on, setOn] = useState(isoToday());
+  const [own, setOwn] = useState(false);
   const a = useAction();
   const ready = (Object.keys(c.app.drafts) as Kind[]).filter((k) => c.app.drafts[k]!.ready);
   const unready = (Object.keys(c.app.drafts) as Kind[]).filter((k) => !c.app.drafts[k]!.ready);
@@ -959,26 +991,34 @@ function SentSection({ c }: { c: Ctx }) {
       {c.app.sent.map((s) => (
         <Notice kind="success" key={s.at}>
           <p>
-            <b>Sent {day(s.at)}</b>: {s.how}. ({Object.keys(s.versions).map((k) => NAME[k as Kind] ?? k).join(", ")})
+            <b>Sent {day(s.at)}</b>: {s.how === "on their own" ? "on your own" : s.how}. {Object.keys(s.versions).length > 0 && `(${Object.keys(s.versions).map((k) => NAME[k as Kind] ?? k).join(", ")})`}
           </p>
-          <p className="small">If you're ever asked how you used AI: “{s.ai}”</p>
+          {Object.keys(s.versions).length > 0 && <p className="small">If you're ever asked how you used AI: “{s.ai}”</p>}
         </Notice>
       ))}
-      {ready.length === 0 ? (
-        <p>When something here is ready, download or copy it, fill in the form and send it yourself. Nothing is sent for you.</p>
-      ) : (
+      {ready.length === 0 && !c.app.sent.length && !own && (
+        <>
+          <p>When something here is ready, download or copy it, fill in the form and send it yourself. Nothing is sent for you.</p>
+          <div className="actions">
+            <button type="button" className="quiet" onClick={() => setOwn(true)}>
+              I've already sent it, with a CV of my own
+            </button>
+          </div>
+        </>
+      )}
+      {(ready.length > 0 || own) && (
         <form
           className="card"
           onSubmit={(e) => {
             e.preventDefault();
-            a.run(() => send(c, "sent", { how })).then((r) => {
+            a.run(() => send(c, "sent", { how, on, ...(own ? { own } : {}) })).then((r) => {
               if (!r) return;
               setHow("");
               c.reload();
             });
           }}
         >
-          <p>
+          {!own && <p>
             {c.app.adUrl && (
               <>
                 <a href={c.app.adUrl} target="_blank" rel="noopener noreferrer">
@@ -988,10 +1028,11 @@ function SentSection({ c }: { c: Ctx }) {
               </>
             )}
             Then note it here, so you know what you sent: {ready.map((k) => NAME[k]).join(", ")}.
-          </p>
-          {unready.length > 0 && <p className="small">Not ready, so it won't be noted as sent: {unready.map((k) => NAME[k]).join(", ")}.</p>}
+          </p>}
+          {!own && unready.length > 0 && <p className="small">Not ready, so it won't be noted as sent: {unready.map((k) => NAME[k]).join(", ")}.</p>}
           <label htmlFor="sent-how">How did you send it?</label>
           <input type="text" id="sent-how" value={how} maxLength={300} placeholder="On the company's site" onChange={(e) => setHow(e.target.value)} />
+          <When id="sent-on" label="Which day?" value={on} set={setOn} hint="Reminders are counted from this day, and it can't be changed here afterwards." />
           <ErrorBox error={a.error} />
           <div className="actions">
             <button type="submit" disabled={a.busy || !how.trim()}>
@@ -1008,17 +1049,11 @@ export function ApplicationPage({ who, id }: { who: Who; id: string }) {
   const { data, error, reload } = useLoad(() => get<AppView>(`/api/applications/${encodeURIComponent(id)}`, { person: who.person, search: who.search }), [who.person, who.search, id]);
   if (!data) return error ? <ErrorBox error={error} /> : <Loading />;
   const c: Ctx = { who, app: data, reload };
-  return (
+  // Once it's out, what happens next comes first.
+  const out = data.state !== "drafting";
+  const writing = (
     <>
-      <a className="crumb" href="#/applications">
-        ← Back to applications
-      </a>
-      <Title>{data.role.title}</Title>
-      <p className="lead">
-        {data.role.company} · <a href={`#/jobs/${data.role.roleId}`}>about this job</a>
-      </p>
-      <ErrorBox error={error} />
-      {data.closed && (
+      {data.closed && !out && (
         <Notice kind="warning">
           <p>The ad has closed, so check it's still taking applications before you spend time on this.</p>
         </Notice>
@@ -1034,7 +1069,7 @@ export function ApplicationPage({ who, id }: { who: Who; id: string }) {
           </ul>
         </Notice>
       )}
-      {!data.factsRead && (
+      {!data.factsRead && !out && (
         <Notice>
           <p>
             This ad hasn't been read yet, so the CV can't be matched to what it asks for. <a href={`#/jobs/${data.role.roleId}`}>Judge the job</a> first for a better one.
@@ -1046,6 +1081,27 @@ export function ApplicationPage({ who, id }: { who: Who; id: string }) {
       <LetterSection key={data.form?.letter ?? "none-yet"} c={c} />
       <AnswersSection c={c} />
       <SentSection c={c} />
+    </>
+  );
+  return (
+    <>
+      <a className="crumb" href="#/applications">
+        ← Back to applications
+      </a>
+      <Title>{data.role.title}</Title>
+      <p className="lead">
+        {data.role.company} · <a href={`#/jobs/${data.role.roleId}`}>about this job</a>
+      </p>
+      <ErrorBox error={error} />
+      {out && <Track key={data.sent.length} who={who} id={data.role.roleId} />}
+      {out ? (
+        <details>
+          <summary>The form, the CV, the letter and the answers</summary>
+          {writing}
+        </details>
+      ) : (
+        writing
+      )}
     </>
   );
 }
