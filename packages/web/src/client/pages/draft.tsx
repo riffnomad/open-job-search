@@ -120,7 +120,7 @@ export function Copy({ text, what }: { text: string | (() => Promise<string>); w
 }
 
 /** Starts a task and follows it here, then says how it ended. */
-export function useTask(onDone: (t: Task) => void): { error: unknown; busy: boolean; start: (f: () => Promise<{ task: string }>) => void; view: ReactNode } {
+export function useTask(onDone: (t: Task) => void, hint = "You can leave this page: it carries on."): { error: unknown; busy: boolean; start: (f: () => Promise<{ task: string }>) => void; view: ReactNode } {
   const [task, setTask] = useState<string>();
   const [ended, setEnded] = useState<Task>();
   const a = useAction();
@@ -128,7 +128,7 @@ export function useTask(onDone: (t: Task) => void): { error: unknown; busy: bool
     task && !ended ? (
       <TaskView
         id={task}
-        hint="You can leave this page: it carries on."
+        hint={hint}
         onEnd={(t) => {
           setEnded(t);
           setTask(undefined);
