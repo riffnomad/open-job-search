@@ -142,3 +142,10 @@ legend h2 { margin: 0; }
 .offer-term legend + * { clear: both; }
 .offer-term .inline-check { margin-top: 0.6rem; }
 .offer-term input[type="number"] { width: 100%; }
+
+/* How it's going: a count on each row, opening the applications behind it. */
+.count-row { margin: 0; padding: 0.5rem 0; border-top: 1px solid var(--border); font-weight: 600; }
+.count-row:first-child, h3 + .count-row { border-top: 0; }
+.count-row .count { font-weight: 400; font-variant-numeric: tabular-nums; }
+.count-row ul { margin: 0.5rem 0 0.25rem; font-weight: 400; }
+.count-row li { margin: 0.35rem 0; overflow-wrap: anywhere; }
