@@ -112,7 +112,7 @@ describe("contacts", () => {
     const dir = await tmp();
     expect(await loadContacts(dir)).toEqual([]);
     const now = new Date("2026-11-30T10:00:00.000Z");
-    const first = await addContacts(dir, parseContactInputs("[{name: Jo Marsh, company: Northwind Labs, closeness: know, how: worked together at Old Co, from: linkedin}]"), now);
+    const first = await addContacts(dir, parseContactInputs("[{name: Jo Marsh, company: Northwind Labs, closeness: know, how: worked together at Old Co, from: linkedin}]"), { now });
     expect(first.added[0]).toMatchObject({ id: "jo-marsh", closeness: "know", from: "linkedin", addedAt: now.toISOString() });
     const again = await addContacts(dir, [{ name: "jo marsh", company: "Northwind Labs Ltd", closeness: "close", how: null }]);
     expect(again.changed).toHaveLength(1);
@@ -125,6 +125,7 @@ describe("contacts", () => {
     expect(await forgetContacts(dir, ["jo-marsh", "nobody"])).toMatchObject({ forgotten: [{ id: "jo-marsh" }], unknown: ["nobody"] });
     expect((await loadContacts(dir)).map((c) => c.id)).toEqual(["jo-marsh-2"]);
     expect(() => parseContactInputs("[{name: A, closeness: bestie}]")).toThrow(/contact 1/);
+    await expect(addContacts(dir, [{ name: "Jo Marsh", company: "Globex", closeness: "met" }], { onlyNew: true })).rejects.toThrow(/already in your contacts/);
     await expect(addContacts(dir, [{ id: "ghost", closeness: "met" }])).rejects.toThrow(/no contact "ghost"/);
   });
 });
@@ -153,8 +154,8 @@ describe("a way in", () => {
       { employer: "Northwind Health", positions: [{ title: "Nurse", start: "2012" }] },
     ];
     expect(boomerangAt(names, roles, matcher)).toEqual([
-      { employer: "Northwind Labs Ltd", match: "same", years: "2016–2019", titles: ["Analyst", "Senior Analyst"] },
-      { employer: "Northwind Health", match: "ask", years: "2012–now", titles: ["Nurse"] },
+      { employer: "Northwind Labs Ltd", matches: "Northwind Labs", match: "same", years: "2016–2019", titles: ["Analyst", "Senior Analyst"] },
+      { employer: "Northwind Health", matches: "Northwind Labs", match: "ask", years: "2012–now", titles: ["Nurse"] },
     ]);
     expect(boomerangAt(["Northwind Health"], roles, matcher).find((b) => b.match === "same")).toMatchObject({ employer: "Northwind Health", years: "2012–now" });
   });
@@ -183,8 +184,8 @@ describe("a way in", () => {
   });
 
   test("draft length against LinkedIn's limits", () => {
-    expect(checkLength("Hi Jo")).toEqual({ length: 5, fits: { connectionNote: true, connectionNotePremium: true, inmail: true } });
-    expect(checkLength("é".repeat(250)).fits).toEqual({ connectionNote: false, connectionNotePremium: true, inmail: true });
+    expect(checkLength("Hi Jo")).toEqual({ length: 5, fits: { connectionNote: true, inmail: true } });
+    expect(checkLength("é".repeat(250)).fits).toEqual({ connectionNote: false, inmail: true });
   });
 });
 

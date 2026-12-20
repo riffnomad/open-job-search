@@ -46,6 +46,8 @@ export interface KnownPerson {
 
 export interface Boomerang {
   employer: string;
+  /** The job's company name it matched. */
+  matches: string;
   match: CompanyMatch["outcome"];
   /** "2016–2019", or "2021–now". */
   years: string;
@@ -107,7 +109,7 @@ export function boomerangAt(names: readonly string[], roles: readonly ProfileRol
     const ongoing = r.positions.some((p) => !p.end);
     const end = ongoing ? "now" : year(r.positions.map((p) => p.end!).sort().at(-1)!);
     const start = year(starts[0]!);
-    out.push({ employer: r.employer, match: m.outcome, years: start === end ? start : `${start}–${end}`, titles: r.positions.map((p) => p.title) });
+    out.push({ employer: r.employer, matches: m.as, match: m.outcome, years: start === end ? start : `${start}–${end}`, titles: r.positions.map((p) => p.title) });
   }
   return out;
 }

@@ -113,6 +113,17 @@ function StepAction({ step, hasSearch }: { step: FlowStep; hasSearch: boolean })
         {hasSearch ? "See the jobs" : "Start a search first"}
       </a>
     );
+  if (step.id === "warm-paths")
+    return (
+      <>
+        <a className="btn" href="#/ways-in">
+          Find a way in
+        </a>
+        <a className="btn secondary" href="#/contacts">
+          See your contacts
+        </a>
+      </>
+    );
   if (step.id === "applications")
     return (
       <a className="btn" href="#/applications">
@@ -134,7 +145,7 @@ function StepAction({ step, hasSearch }: { step: FlowStep; hasSearch: boolean })
 }
 
 /** Steps done on these pages; the rest still say to use the agent. */
-const ON_THE_PAGE = new Set(["experience", "past-lives", "targets", "preferences", "jobs", "applications", "tracking"]);
+const ON_THE_PAGE = new Set(["experience", "past-lives", "targets", "preferences", "jobs", "warm-paths", "applications", "tracking"]);
 
 const STATE_TAG = {
   done: <Tag kind="good">Done</Tag>,
@@ -151,8 +162,8 @@ const noCommands = (s: string) => s.replace(/\s*\([^()]*`ojs[^()]*\)/g, "").repl
 /** The banner: the step you're on, what's there, and what to do next. */
 function NextStep({ step, total, who, onChange }: { step: FlowStep; total: number; who: Who; onChange: (f: Flow) => void }) {
   const act = useAction();
-  // What's due has its own place above, with what to do about each.
-  const suggestions = step.id === "tracking" ? [] : step.suggestions;
+  // What's due has its own place above, and the ways in have their own page, each with what to do next.
+  const suggestions = step.id === "tracking" || step.id === "warm-paths" ? [] : step.suggestions;
   return (
     <section className="hero" aria-labelledby="next-h">
       <span className="kicker">

@@ -100,8 +100,8 @@ async function saveContacts(personDir: string, contacts: Contact[]): Promise<voi
 
 const sameCompany = (a?: string, b?: string) => companyNameKey(a ?? "") === companyNameKey(b ?? "");
 
-/** Adds people, or changes ones already there. `null` clears a field. */
-export async function addContacts(personDir: string, inputs: ContactInput[], now = new Date()): Promise<{ added: Contact[]; changed: Contact[] }> {
+/** Adds people, or changes ones already there. `null` clears a field. With `onlyNew`, someone already there is refused, not changed. */
+export async function addContacts(personDir: string, inputs: ContactInput[], { now = new Date(), onlyNew = false }: { now?: Date; onlyNew?: boolean } = {}): Promise<{ added: Contact[]; changed: Contact[] }> {
   const contacts = await loadContacts(personDir);
   const added: Contact[] = [];
   const changed: Contact[] = [];
@@ -110,6 +110,7 @@ export async function addContacts(personDir: string, inputs: ContactInput[], now
     let have = input.id ? contacts.find((c) => c.id === input.id) : undefined;
     if (input.id && !have && !input.name) throw new SourceError(`no contact "${input.id}" (ojs contacts lists them)`);
     have ??= input.name ? contacts.find((c) => c.name.toLowerCase() === input.name!.trim().toLowerCase() && sameCompany(c.company, input.company ?? undefined)) : undefined;
+    if (have && onlyNew) throw new SourceError(`${have.name} is already in your contacts${have.company ? `, at ${have.company}` : ""}`);
     const fields = ["company", "position", "url", "how", "connectedOn"] as const;
     if (have) {
       if (input.name) have.name = input.name.trim();
