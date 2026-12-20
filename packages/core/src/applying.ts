@@ -8,12 +8,14 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { browserRenderer } from "./apply/browser.ts";
 import { type ClaimResult, claimTasks, verifyClaims, type VerifyOptions } from "./apply/claims.ts";
-import { type DraftKind, isNoteKind } from "./apply/draft.ts";
+import type { CheckResult } from "./apply/checks.ts";
+import { type Draft, type DraftKind, isNoteKind } from "./apply/draft.ts";
 import { type Choices, type EvidencePack, evidencePack, yearsWorked } from "./apply/entries.ts";
 import { findForm, type FormLookup, saveForm, workAuthText } from "./apply/form.ts";
 import { assembleCv, assembleLetter, checkPdfText, chooseTypst, cvText, INSTALL_TYPST, letterText, type ParseCheck, renderDocx, renderLetterDocx, renderLetterPdf, renderPdf } from "./apply/render.ts";
 import { applicationDir, isReady, latest, markSent, readChoices, readSent, recordClaims, type Sent, uncheckedLines, type Version, versionFile } from "./apply/store.ts";
-import { parseDay, today } from "./apply/track.ts";
+import { parseDay, today, tracked } from "./apply/track.ts";
+import { noteKnown } from "./apply/due.ts";
 import { roleWithAds, type RoleAd } from "./jobs/adtext.ts";
 import { savedFacts } from "./jobs/rolefacts.ts";
 import { savedFit } from "./jobs/searchfit.ts";
@@ -22,9 +24,11 @@ import type { Job } from "./jobs/job.ts";
 import { saveJobs } from "./jobs/saved.ts";
 import { setRoleState } from "./jobs/triage.ts";
 import { SourceError } from "./jobs/source.ts";
-import type { Store } from "./jobs/store.ts";
+import { type Store, storePath } from "./jobs/store.ts";
 import type { SearchWho } from "./judging.ts";
 import type { LLMProvider } from "./llm/types.ts";
+import { checkNote, offerKnown } from "./offers/drafts.ts";
+import { offerDraftContext } from "./offers/store.ts";
 import { personDir, profileDir, searchesDir } from "./paths.ts";
 import { preferencesFor } from "./people.ts";
 import { loadProfile, type Profile } from "./profile/load.ts";
@@ -90,6 +94,20 @@ export async function formPay(store: Store, w: SearchWho, roleId: number) {
     posted: posted ? { ...posted.value, quote: posted.quote } : undefined,
     search: sal ? { min: sal.min, target: sal.target, ask: sal.ask, currency: sal.currency, period: sal.period } : undefined,
   };
+}
+
+/**
+ * A note's checks: names and numbers it may use (the process, the offer's
+ * terms, their ask and target, the ad's range, what they gave for this note),
+ * and the offer checks: another offer only when one is recorded, current pay
+ * only when they choose, a counter with one number and a reason.
+ */
+export async function checkNoteFor(store: Store, w: SearchWho, s: Pick<ApplicationSetup, "dir" | "pack" | "role">, draft: Draft): Promise<CheckResult> {
+  const t = await tracked(s.dir);
+  const offer = await offerDraftContext(personDir(w.env, w.person), join(searchesDir(w.env, w.person), w.search), s.role.roleId, t, { store: storePath(w.env) });
+  const adPay = savedFacts(store, s.role.roleId)?.facts.pay?.value;
+  const { to, told, message } = draft.given ?? {};
+  return checkNote(draft, { pack: s.pack, known: [...noteKnown(t), ...offerKnown(offer, adPay), ...[to, told, message].filter((x) => x !== undefined)], offer });
 }
 
 /**

@@ -5,84 +5,19 @@
  * comes from, and nothing can be downloaded until every line passes. They
  * copy, download and send it themselves.
  */
-import { useRef, useState, type ReactNode } from "react";
-import { get, post, query, upload, type Task } from "../api.ts";
+import { useRef, useState } from "react";
+import { get, upload } from "../api.ts";
 import type { Who } from "../main.tsx";
-import { Confirm, ErrorBox, Loading, Notice, plural, Tag, TaskView, Title, useAction, useLoad, usageLine } from "../ui.tsx";
+import { Confirm, ErrorBox, Loading, Notice, Tag, Title, useAction, useLoad } from "../ui.tsx";
 import { day as onDay, OUTCOME, type Outcome } from "../words.ts";
-import { AddSent, Track, type TrackView, When } from "./tracking.tsx";
-
-type Kind = "cv" | "letter" | "answers";
-
-const NAME: Record<Kind, string> = { cv: "CV", letter: "Cover letter", answers: "Form answers" };
-const THE: Record<Kind, string> = { cv: "the CV", letter: "the letter", answers: "the answers" };
+import { type Kind, type FormItem, type Choices, type AppView, type Ctx, NAME, day, costLine, Copy, useTask, send, DraftLines } from "./draft.tsx";
+import { Notes } from "./notes.tsx";
+import { AddSent, type NoteWanted, Track, type TrackView, When } from "./tracking.tsx";
 
 interface ListView {
   applications: { roleId: number; title: string; company: string; closed: boolean; parts: { kind: Kind; ready: boolean }[]; state: TrackView["state"]; next?: { name: string; on?: string }; outcome?: Outcome; sent?: { at: string; how: string } }[];
   toStart: { roleId: number; title: string; company: string; closesAt?: string }[];
 }
-
-interface LineView {
-  section: string;
-  under?: string;
-  text: string;
-  limit?: number;
-  own?: true;
-  sources: { id: string; text: string | null; where?: string }[];
-  problems: { what: string; says: string }[];
-  notes: string[];
-  state: "own" | "problem" | "unchecked" | "checked";
-}
-
-interface DraftView {
-  version: number;
-  ready: boolean;
-  status: string;
-  lines: LineView[];
-  problems: string[];
-  notes: string[];
-  check: { lines: number; calls: number; canRun: boolean; cost?: number };
-}
-
-interface FormItem {
-  question: { id: string; label: string; type: string; required?: boolean; options?: string[]; limit?: number; help?: string };
-  group: "ready" | "you" | "write";
-  draft?: Kind;
-  answer?: string;
-  note?: string;
-  answered?: boolean;
-}
-
-interface Choices {
-  lang: string;
-  paper: "a4" | "letter";
-  pages: 1 | 2;
-  font: "sans" | "serif";
-  accent: "navy" | "black";
-  headline: "job" | "profile" | "off";
-  show: Record<string, boolean | undefined>;
-}
-
-interface AppView {
-  role: { roleId: number; title: string; company: string };
-  closed: boolean;
-  adUrl: string | null;
-  aiPolicy: string[];
-  factsRead: boolean;
-  gaps: string[];
-  choices: Choices;
-  form: { from: string; whole: boolean; url?: string; letter: "required" | "optional" | "none"; items: FormItem[] } | null;
-  formAsks: { step: string; ask: string }[];
-  pay: { posted?: { min?: number; max?: number; currency: string; period: string }; search?: { min?: number; target?: number; ask?: number; currency?: string; period?: string } };
-  drafts: Partial<Record<Kind, DraftView>>;
-  writeCost: Partial<Record<Kind, number>>;
-  state: TrackView["state"];
-  sent: { at: string; how: string; ai: string; versions: Partial<Record<Kind, number>> }[];
-}
-
-const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
-const cost = (usd: number) => (usd < 0.01 ? "under 1¢" : usd < 1 ? `about ${Math.round(usd * 100)}¢` : `about $${usd.toFixed(2)}`);
-const costLine = (c: number | undefined) => (c === undefined ? "There's nothing yet to estimate the cost from." : `From what it has cost you lately, ${cost(c)}.`);
 
 // ---- The list ----
 
@@ -176,82 +111,6 @@ export function Applications({ who }: { who: Who }) {
     </>
   );
 }
-
-// ---- Shared bits ----
-
-/** Copies text, and says so to screen readers too. */
-function Copy({ text, what }: { text: string | (() => Promise<string>); what: string }) {
-  const [said, setSaid] = useState("");
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(typeof text === "string" ? text : await text());
-      setSaid("Copied");
-    } catch (e) {
-      setSaid(e instanceof Error && typeof text !== "string" ? e.message : "Couldn't copy it: select the text instead");
-    }
-  };
-  return (
-    <>
-      <button type="button" className="quiet" onClick={copy} aria-label={`Copy ${what}`}>
-        Copy
-      </button>
-      <span className="small" aria-live="polite">
-        {said}
-      </span>
-    </>
-  );
-}
-
-/** Starts a task and follows it here, then says how it ended. */
-function useTask(onDone: (t: Task) => void): { error: unknown; busy: boolean; start: (f: () => Promise<{ task: string }>) => void; view: ReactNode } {
-  const [task, setTask] = useState<string>();
-  const [ended, setEnded] = useState<Task>();
-  const a = useAction();
-  const view =
-    task && !ended ? (
-      <TaskView
-        id={task}
-        hint="You can leave this page: it carries on."
-        onEnd={(t) => {
-          setEnded(t);
-          setTask(undefined);
-          onDone(t);
-        }}
-      />
-    ) : ended ? (
-      ended.status === "done" ? (
-        usageLine(ended) ? (
-          <p className="small" role="status">
-            {usageLine(ended)}
-          </p>
-        ) : null
-      ) : (
-        <Notice kind="warning">
-          <p role="status">{ended.status === "stopped" ? "Stopped. Anything finished before that is kept." : `It didn't finish: ${ended.error ?? "something went wrong"}`}</p>
-          {usageLine(ended) && <p className="small">{usageLine(ended)}</p>}
-        </Notice>
-      )
-    ) : null;
-  return {
-    error: a.error,
-    busy: a.busy || !!task,
-    start: (f) =>
-      void a.run(f).then((r) => {
-        if (!r) return;
-        setEnded(undefined);
-        setTask(r.task);
-      }),
-    view,
-  };
-}
-
-interface Ctx {
-  who: Who;
-  app: AppView;
-  reload: () => void;
-}
-
-const send = <T,>(c: Ctx, action: string, body: Record<string, unknown> = {}) => post<T>(`/api/applications/${c.app.role.roleId}/${action}`, { person: c.who.person, search: c.who.search, ...body });
 
 // ---- What the form asks ----
 
@@ -407,271 +266,6 @@ function FormSection({ c }: { c: Ctx }) {
         </>
       )}
     </section>
-  );
-}
-
-// ---- A draft, line by line ----
-
-const STATE: Record<LineView["state"], { say: string; kind: "good" | "caution" | "info" | "neutral" }> = {
-  checked: { say: "Checked", kind: "good" },
-  unchecked: { say: "Not checked yet", kind: "info" },
-  problem: { say: "Needs fixing", kind: "caution" },
-  own: { say: "Your own words", kind: "neutral" },
-};
-
-function LineRow({ c, kind, draft, line, n, busy, rewrite }: { c: Ctx; kind: Kind; draft: DraftView; line: LineView; n: number; busy: boolean; rewrite: (line: number, ask: string) => void }) {
-  const [mode, setMode] = useState<"" | "edit" | "ask">("");
-  const [text, setText] = useState(line.text);
-  const [ask, setAsk] = useState("");
-  const a = useAction();
-  const change = (body: Record<string, unknown>) =>
-    a.run(() => send(c, "line", { kind, base: draft.version, line: n, ...body })).then((r) => {
-      if (!r) return;
-      setMode("");
-      c.reload();
-    });
-  const id = `${kind}-${n}`;
-  const name = `line ${n + 1} of ${THE[kind]}`;
-  const over = line.limit !== undefined && text.length > line.limit;
-  return (
-    <li className="draft-line">
-      <div className="draft-text">
-        {kind === "answers" && <p className="sub">{line.section}</p>}
-        {mode === "edit" ? (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              change({ text });
-            }}
-          >
-            <label htmlFor={`edit-${id}`}>Change {name}</label>
-            <textarea id={`edit-${id}`} rows={kind === "cv" ? 3 : 6} value={text} maxLength={4000} onChange={(e) => setText(e.target.value)} />
-            {line.limit && (
-              <p className={over ? "error-text" : "small"}>
-                {text.length} of {line.limit} characters
-              </p>
-            )}
-            <div className="actions">
-              <button type="submit" disabled={a.busy || !text.trim() || text === line.text}>
-                Save
-              </button>
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => {
-                  setText(line.text);
-                  setMode("");
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        ) : (
-          <p>{line.text}</p>
-        )}
-        {mode === "ask" && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              rewrite(n, ask);
-              setMode("");
-            }}
-          >
-            <label htmlFor={`ask-${id}`}>How should {name} change?</label>
-            <input type="text" id={`ask-${id}`} value={ask} maxLength={500} onChange={(e) => setAsk(e.target.value)} />
-            <p className="small">For example: shorter, plainer, or start with the result. One AI call.</p>
-            <div className="actions">
-              <button type="submit" disabled={busy || !ask.trim()}>
-                Rewrite it
-              </button>
-              <button type="button" className="secondary" onClick={() => setMode("")}>
-                Cancel
-              </button>
-            </div>
-          </form>
-        )}
-        {line.problems.map((p, i) => (
-          <p key={i} className="error-text">
-            {p.what[0]!.toUpperCase() + p.what.slice(1)}: {p.says}
-          </p>
-        ))}
-        {line.problems.length > 0 && !line.own && (
-          <p className="small">
-            Edit it or drop it. If it's true, <a href="#/profile">add it to your profile</a> in your own words first, then have this line rewritten.
-          </p>
-        )}
-        {line.notes.map((x) => (
-          <p key={x} className="small">
-            Worth a look: {x}
-          </p>
-        ))}
-        <ErrorBox error={a.error} />
-        {!mode && (
-          <div className="line-tools">
-            <Tag kind={STATE[line.state].kind}>{STATE[line.state].say}</Tag>
-            <button type="button" className="link" disabled={busy} onClick={() => setMode("edit")} aria-label={`Edit ${name}`}>
-              Edit
-            </button>
-            {!line.own && (
-              <button type="button" className="link" disabled={busy} onClick={() => setMode("ask")} aria-label={`Ask for ${name} to be rewritten`}>
-                Rewrite…
-              </button>
-            )}
-            <button type="button" className="link" disabled={busy || a.busy || draft.lines.length < 2} onClick={() => change({ drop: true })} aria-label={`Drop ${name}`}>
-              Drop
-            </button>
-            {kind === "answers" && draft.ready && <Copy text={line.text} what={`your answer to ${line.section}`} />}
-          </div>
-        )}
-      </div>
-      <div className="draft-sources">
-        {line.own ? (
-          <p className="small">Kept as you wrote it.</p>
-        ) : (
-          <>
-            <p className="small">
-              <b>From your profile</b>
-            </p>
-            <ul>
-              {line.sources.map((s) => (
-                <li key={s.id} className="small">
-                  {s.text === null ? "This line has changed or gone from your profile since." : s.text}
-                  {s.where ? <span className="muted"> ({s.where})</span> : null}
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-      </div>
-    </li>
-  );
-}
-
-/** Downloads a file, or shows why it can't be made. */
-function useDownload(c: Ctx, kind: Kind, version: number) {
-  const a = useAction();
-  const fetchFile = async (format: string) => {
-    const res = await fetch(`/api/applications/${c.app.role.roleId}/file?${query({ person: c.who.person, search: c.who.search, kind, version: String(version), format })}`);
-    if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "The file couldn't be made.");
-    return res;
-  };
-  const [pages, setPages] = useState<number>();
-  return {
-    ...a,
-    pages,
-    text: () => fetchFile("txt").then((r) => r.text()),
-    save: (format: string) =>
-      a.run(async () => {
-        const res = await fetchFile(format);
-        const url = URL.createObjectURL(await res.blob());
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? `${kind}.${format}`;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 10_000);
-        if (res.headers.get("x-pages")) setPages(Number(res.headers.get("x-pages")));
-      }),
-  };
-}
-
-function Finish({ c, kind, draft }: { c: Ctx; kind: Kind; draft: DraftView }) {
-  const d = useDownload(c, kind, draft.version);
-  const max = kind === "cv" ? c.app.choices.pages : 1;
-  return (
-    <div className="card">
-      <p>
-        <b>Every line passes.</b> Read it through once more: it's yours, and it should sound like you.
-      </p>
-      <ErrorBox error={d.error} />
-      {d.pages !== undefined && d.pages > max && (
-        <Notice kind="warning">
-          <p>
-            It came to {plural(d.pages, "page")}, over the {max} you chose. Drop a few lines and download it again.
-          </p>
-        </Notice>
-      )}
-      <div className="actions">
-        {kind !== "answers" && (
-          <>
-            <button type="button" disabled={d.busy} onClick={() => d.save("pdf")}>
-              Download PDF
-            </button>
-            <button type="button" className="secondary" disabled={d.busy} onClick={() => d.save("docx")}>
-              Download Word
-            </button>
-          </>
-        )}
-        <Copy text={d.text} what={`${THE[kind]} as text`} />
-      </div>
-      {kind === "letter" && <p className="small">An upload on the form wants a file (PDF when either will do). A box to type in wants the text.</p>}
-    </div>
-  );
-}
-
-const PARTS: Record<Kind, (l: LineView) => string> = {
-  cv: (l) => (l.under ? `${l.section}: ${l.under}` : l.section),
-  letter: (l) => l.section,
-  answers: () => "",
-};
-
-function DraftLines({ c, kind, draft }: { c: Ctx; kind: Kind; draft: DraftView }) {
-  const t = useTask(() => c.reload());
-  const part = PARTS[kind];
-  const problems = draft.lines.filter((l) => l.state === "problem").length;
-  const groups: { title: string; lines: { line: LineView; n: number }[] }[] = [];
-  draft.lines.forEach((line, n) => {
-    const title = part(line);
-    const g = groups.find((x) => x.title === title);
-    if (g) g.lines.push({ line, n });
-    else groups.push({ title, lines: [{ line, n }] });
-  });
-  return (
-    <>
-      {draft.problems.map((p) => (
-        <Notice kind="warning" key={p}>
-          <p>{p[0]!.toUpperCase() + p.slice(1)}.</p>
-        </Notice>
-      ))}
-      {problems > 0 && (
-        <Notice kind="warning">
-          <p>{plural(problems, "line")} to fix or drop before this can be used.</p>
-        </Notice>
-      )}
-      {groups.map((g) => (
-        <div className="card" key={g.title}>
-          {g.title && <h3>{g.title}</h3>}
-          <ul className="draft">
-            {g.lines.map(({ line, n }) => (
-              <LineRow key={`${draft.version}-${n}`} c={c} kind={kind} draft={draft} line={line} n={n} busy={t.busy} rewrite={(i, ask) => t.start(() => send<{ task: string }>(c, "rewrite", { kind, base: draft.version, line: i, ask }))} />
-            ))}
-          </ul>
-        </div>
-      ))}
-      {draft.notes.map((x) => (
-        <p key={x} className="small">
-          Worth a look: {x}.
-        </p>
-      ))}
-      <ErrorBox error={t.error} />
-      {t.view}
-      {!t.busy && draft.check.canRun && (
-        <div className="card">
-          <p>
-            <b>Next, check {THE[kind]} against your profile.</b> Your AI holds each line to the profile lines behind it and nothing else, which catches small exaggerations that are easy to miss.
-          </p>
-          <p className="small">
-            {plural(draft.check.lines, "line")} to check, in {draft.check.calls === 1 ? "one AI call" : `${draft.check.calls} AI calls`}. {costLine(draft.check.cost)} You can stop it at any point.
-          </p>
-          <div className="actions">
-            <button type="button" onClick={() => t.start(() => send<{ task: string }>(c, "check", { kind, base: draft.version }))}>
-              Check {draft.check.lines === 1 ? "this line" : draft.check.lines === draft.lines.filter((l) => !l.own).length ? "every line" : `the ${plural(draft.check.lines, "line")} left`}
-            </button>
-          </div>
-        </div>
-      )}
-      {draft.ready && <Finish key={draft.version} c={c} kind={kind} draft={draft} />}
-    </>
   );
 }
 
@@ -1045,7 +639,7 @@ function SentSection({ c }: { c: Ctx }) {
   );
 }
 
-export function ApplicationPage({ who, id }: { who: Who; id: string }) {
+export function ApplicationPage({ who, id, write }: { who: Who; id: string; /** A note to start on, from a reminder. */ write?: NoteWanted }) {
   const { data, error, reload } = useLoad(() => get<AppView>(`/api/applications/${encodeURIComponent(id)}`, { person: who.person, search: who.search }), [who.person, who.search, id]);
   if (!data) return error ? <ErrorBox error={error} /> : <Loading />;
   const c: Ctx = { who, app: data, reload };
@@ -1093,7 +687,7 @@ export function ApplicationPage({ who, id }: { who: Who; id: string }) {
         {data.role.company} · <a href={`#/jobs/${data.role.roleId}`}>about this job</a>
       </p>
       <ErrorBox error={error} />
-      {out && <Track key={data.sent.length} who={who} id={data.role.roleId} />}
+      {out && <Track key={data.sent.length} who={who} id={data.role.roleId} write={write} onChange={reload} notes={(n) => <Notes c={c} {...n} />} />}
       {out ? (
         <details>
           <summary>The form, the CV, the letter and the answers</summary>

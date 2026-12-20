@@ -1,7 +1,8 @@
 /**
  * Step 8: what happened to an application after it was sent, recorded only
  * from what the person presses Save on, and what's due across a search. The
- * rules are core's, the same as `ojs track`; nothing here uses AI or sends
+ * rules are core's, the same as `ojs track`; nothing here uses AI (notes are
+ * written in applications.ts) or sends
  * anything, and silence never ends an application by itself.
  */
 import {
@@ -117,7 +118,7 @@ function eventFrom(raw: unknown, t: Tracked): NewEvent {
     case "contact":
       return { kind: "contact", ...at, who: need(b.who, "Who it is") };
     case "note-sent":
-      return { kind: "note-sent", ...at, note: oneOf<NoteKind>(b.note, NOTE_KINDS, "What you sent"), ...(b.stage ? { stage: stage(b.stage) } : {}) };
+      return { kind: "note-sent", ...at, note: oneOf<NoteKind>(b.note, NOTE_KINDS, "What you sent"), ...(b.stage ? { stage: stage(b.stage) } : {}), ...text("to", "Who you sent it to", 300), ...(Number.isInteger(b.version) ? { version: b.version as number } : {}) };
     case "skip":
       return { kind: "skip", due: oneOf(b.due, SKIPPABLE, "What to leave"), ...(b.stage ? { stage: stage(b.stage) } : {}) };
     default:
@@ -170,6 +171,7 @@ async function trackView(w: Who, a: { roleId: number; dir: string }) {
     ...(t.offer ? { offer: { at: t.offer.at, deadline: t.offer.deadline, note: t.offer.note } } : {}),
     ...(t.ended ? { ended: t.ended } : {}),
     contacts: t.contacts,
+    people: app?.people ?? [],
     adClosed: app?.adClosed ?? false,
     due: dueView(t, app?.due ?? []),
     events: t.events,

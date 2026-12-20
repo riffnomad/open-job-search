@@ -27,6 +27,8 @@ if (p.includes("You check the lines")) out = { claims: [...p.matchAll(/<line num
 else if (p.includes("You write a CV")) out = { lines: [{ section: "Experience", role, text: "Supervised a night shift of 12 people.", from: [shift] }, { section: "Experience", role, text: "Helped cut picking errors by 20%.", from: [errors] }] };
 else if (p.includes("You write a cover letter")) out = { lines: [{ section: "Opening", text: "I supervised a night shift of 12 people.", from: [shift] }, { section: "Closing", text: "I helped cut picking errors by 20%.", from: [errors] }] };
 else if (p.includes("You draft answers")) out = { answers: [{ question: "q2", text: "I supervised a night shift of 12 people.", from: [shift], needs: null }, { question: "q3", text: null, from: [], needs: "why you want this" }] };
+else if (p.includes("You rewrite one line of a short note")) out = { text: "Could you tell me what happens next?", from: [] };
+else if (p.includes("You write a short note")) out = { lines: [{ text: "Hi Priya,", from: [] }, { text: "Is there a date for the next step?", from: [] }, ...(p.includes("nights") ? [{ text: "I supervised a night shift of 12 people.", from: [shift] }] : []), { text: "Best wishes,\\nSam", from: [] }], unanswered: p.includes("Have you run nights") ? ["your notice period"] : [] };
 else if (p.includes("You rewrite one line")) out = { text: "Helped cut errors by 20%.", from: [errors] };
 else out = {};
 console.log(JSON.stringify(out));
@@ -178,5 +180,52 @@ describe("one application, from saved job to sent", () => {
     expect((await json(own({ on: "2026-12-01" }))).sent).toMatchObject({ at: "2026-12-01", versions: {} });
     expect((await own({})).status).toBe(422);
     expect((await json(call(`/api/applications/${other}?${q}`))).state).toBe("sent");
+  });
+});
+
+describe("notes after applying", () => {
+  const track = (event: Record<string, unknown>, seen: number) => act("track", { seen, event });
+  const seen = async () => (await json(call(`/api/applications/${id}/track?${q}`))).seen as number;
+  const notes = async () => (await view()).notes;
+
+  test("a check-in about the process is ready at once, copied as text, and gone once they've sent it", async () => {
+    expect((await act("note", { kind: "cv" })).status).toBe(400);
+    expect((await act("note", { kind: "checkin", stage: "s9" })).status).toBe(400);
+    await done(act("note", { kind: "checkin", to: "Priya" }));
+    const [n] = await notes();
+    expect(n).toMatchObject({ kind: "checkin", to: "Priya", version: 1, ready: true, check: { canRun: false } });
+    expect(n.lines.map((l: { state: string }) => l.state)).toEqual(["process", "process", "process"]);
+    const file = (f: string) => call(`/api/applications/${id}/file?${q}&kind=checkin&version=1&format=${f}`);
+    expect(await (await file("txt")).text()).toBe("Hi Priya,\n\nIs there a date for the next step?\n\nBest wishes,\nSam\n");
+    expect((await file("pdf")).status).toBe(400);
+
+    // A name of their own that isn't recorded is pointed out, not refused, and said without a command.
+    const edited = await json(act("line", { kind: "checkin", base: 1, line: 1, text: "I hear from Marcus that you'd know the date of the next step." }));
+    expect([edited.ready, edited.lines[1].notes]).toEqual([true, ['"Marcus": not recorded for this application, so make sure it\'s right']]);
+    await done(act("rewrite", { kind: "checkin", base: 2, line: 1, ask: "a question" }));
+    expect((await notes())[0]).toMatchObject({ version: 3, to: "Priya" });
+
+    expect((await track({ kind: "note-sent", note: "checkin", to: "Priya", version: 3 }, await seen())).status).toBe(200);
+    expect(await notes()).toEqual([]);
+    await act("track/undo", { seen: await seen() });
+    expect(await notes()).toHaveLength(1);
+  });
+
+  test("a line about their experience is checked against the profile before the note is ready", async () => {
+    expect((await act("note", { kind: "reply", message: "Have you run nights?" })).status).toBe(400);
+    expect((await done(act("note", { kind: "reply", message: "Have you run nights?", told: "yes, at Acme" }))).result).toEqual({ version: 1, unanswered: ["your notice period"] });
+    const reply = async () => (await notes()).find((n: { kind: string }) => n.kind === "reply");
+    expect(await reply()).toMatchObject({ ready: false, check: { lines: 1, canRun: true } });
+    expect((await call(`/api/applications/${id}/file?${q}&kind=reply&version=1&format=txt`)).status).toBe(422);
+    await done(act("check", { kind: "reply", base: 1 }));
+    expect((await reply()).ready).toBe(true);
+    const pay = await json(act("line", { kind: "reply", base: 1, line: 1, text: "My current salary is £30,000." }));
+    expect([pay.ready, pay.lines[1].state, pay.lines[1].problems[0].says]).toEqual([false, "problem", expect.not.stringMatching(/ojs|currentPay/)]);
+  });
+
+  test("not before it's sent, nor a check-in once it's ended", async () => {
+    await track({ kind: "end", outcome: "withdrew" }, await seen());
+    expect((await act("note", { kind: "checkin" })).status).toBe(422);
+    await done(act("note", { kind: "reply", told: "thanks for letting me know" }));
   });
 });

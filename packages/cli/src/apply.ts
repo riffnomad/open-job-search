@@ -11,6 +11,7 @@ import {
   applicationSetup,
   checkClaimAnswers,
   checkNote,
+  checkNoteFor,
   CHECKS,
   type Choices,
   claimFindings,
@@ -43,9 +44,6 @@ import {
   LETTER_FORMAT_QUESTION,
   loadConfig,
   lookForForm,
-  noteKnown,
-  offerDraftContext,
-  offerKnown,
   openStore,
   packText,
   parseDraftYaml,
@@ -59,15 +57,12 @@ import {
   renderVersion,
   resolveProvider,
   saveChoices,
-  savedFacts,
   saveForm,
   saveVersion,
-  searchDir,
   sendApplication,
   SENT_KINDS,
   SourceError,
   storePath,
-  tracked,
   uncheckedLines,
   type Version,
   versionFile,
@@ -371,7 +366,7 @@ async function draftCommand(args: string[], f: Flags, out: Out): Promise<void> {
   if (f.kind && draft.kind !== KIND(f)) throw new SourceError(`the draft says kind: ${draft.kind}, but --kind says ${f.kind}`);
   const s = await setup(id, f);
   const note = isNoteKind(draft.kind);
-  const checked = note ? await checkNoteFor(s, draft) : checkNote(draft, { pack: s.pack });
+  const checked = note ? await noteChecks(s, draft) : checkNote(draft, { pack: s.pack });
   let v = await saveVersion(s.dir, { kind: draft.kind, roleId: id, by: f.by ?? "agent", draft, findings: checked.findings });
   // A note whose lines cite no entry has no claims to check: the code checks are all there is.
   if (note && !checked.blocked && !claimTasks(draft, s.pack).length) v = await recordClaims(s.dir, v, [], "code");
@@ -379,23 +374,13 @@ async function draftCommand(args: string[], f: Flags, out: Out): Promise<void> {
   return sayChecked(s, v, out, checked.blocked ? "The code checks found problems: fix them in a new draft before the claims are checked." : undefined);
 }
 
-/**
- * A note's checks: names and numbers it may use (the process, the offer's
- * terms, their ask and target, the ad's range), and the offer checks: another
- * offer only when one is recorded, current pay only when they choose, a
- * counter with one number and a reason.
- */
-async function checkNoteFor(s: Setup, draft: Draft) {
-  const t = await tracked(s.dir);
-  const offer = await offerDraftContext(personDir(undefined, s.person), searchDir(undefined, s.person), s.role.roleId, t);
+async function noteChecks(s: Setup, draft: Draft) {
   const store = openStore(storePath());
-  let adPay: { min?: number; max?: number } | undefined;
   try {
-    adPay = savedFacts(store, s.role.roleId)?.facts.pay?.value;
+    return await checkNoteFor(store, { env: process.env, person: s.person, search: s.search }, s, draft);
   } finally {
     store.close();
   }
-  return checkNote(draft, { pack: s.pack, known: [...noteKnown(t), ...offerKnown(offer, adPay)], offer });
 }
 
 function sayChecked(s: Setup, v: Version, out: Out, note?: string): void {
