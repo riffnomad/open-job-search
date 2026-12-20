@@ -48,14 +48,21 @@ export function extractJson(text: string): unknown {
   throw new SyntaxError("No JSON object found in model output");
 }
 
-function jsonInstructions(schema: z.ZodType, name: string): string {
+function jsonInstructions(schema: z.ZodType): string {
   const jsonSchema = JSON.stringify(z.toJSONSchema(schema), null, 2);
   return [
-    `Respond with a single JSON value named "${name}" that matches this JSON Schema.`,
+    "Respond with a single JSON value that matches this JSON Schema, with nothing wrapped around it.",
     "Output only the JSON. No prose, no code fences.",
     "",
     jsonSchema,
   ].join("\n");
+}
+
+/** The value inside `{"<name>": value}` or `{"result": value}`, when that's all there is: smaller models like to wrap their answer. */
+function unwrap(v: unknown, name: string): unknown {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const [key, ...rest] = Object.keys(v);
+  return key !== undefined && !rest.length && (key === name || key === "result") ? (v as Record<string, unknown>)[key] : undefined;
 }
 
 /**
@@ -73,7 +80,7 @@ export async function generateObject<T>(
   if (provider.generateObjectNative) return provider.generateObjectNative(req);
 
   const name = req.name ?? "result";
-  const instructions = jsonInstructions(req.schema, name);
+  const instructions = jsonInstructions(req.schema);
   let prompt = `${req.prompt}\n\n${instructions}`;
   let lastError = "";
 
@@ -87,8 +94,15 @@ export async function generateObject<T>(
       prompt = `${req.prompt}\n\n${instructions}\n\nYour previous reply contained no valid JSON. Reply with only the JSON.`;
       continue;
     }
-    const parsed = req.schema.safeParse(candidate);
+    let parsed = req.schema.safeParse(candidate);
     if (parsed.success) return parsed.data;
+    // Only an answer that doesn't fit as it is gets unwrapped, so a schema with a field of that name still works.
+    const inner = unwrap(candidate, name);
+    if (inner !== undefined) {
+      candidate = inner;
+      parsed = req.schema.safeParse(candidate);
+      if (parsed.success) return parsed.data;
+    }
     lastError = z.prettifyError(parsed.error);
     prompt = [
       req.prompt,

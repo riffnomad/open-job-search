@@ -143,6 +143,50 @@ describe("readFacts (the provider path)", () => {
     expect(only.calls).toHaveLength(1);
   });
 
+  /** A provider without native structured output, answering with this JSON. */
+  const cli = (answer: unknown) => {
+    const prompts: string[] = [];
+    const p: LLMProvider = { id: "cli", kind: "agent-cli", async generateText(r) { prompts.push(r.prompt); return JSON.stringify(answer); } };
+    return { p, prompts };
+  };
+
+  test("every fact is asked for; blank, missing and wrapped ones mean the ad doesn't say", async () => {
+    const blanks = {
+      ...good,
+      places: { value: null, quote: null },
+      hours: { value: "", quote: "" },
+      start: "unknown",
+      level: { years: { value: 3, quote: "3+ years of Python" }, leads: null },
+      languages: { value: [], quote: "Python" },
+      requirements: [...good.requirements, { text: "Git", kind: "skill", importance: "should", quote: "", inferred: true }],
+      notes: undefined,
+    };
+    const { p, prompts } = cli({ role_facts: blanks });
+    const r = await readFacts({ light: p }, ad);
+    expect(prompts).toHaveLength(1);
+    expect(r.check.quotes).toEqual({ checked: 7, failed: 0 });
+    expect(Object.keys(r.check.facts).sort()).toEqual(["level", "notes", "officeDays", "pay", "requirements", "workMode"]);
+    expect(r.check.facts.level).toEqual({ years: { value: 3, quote: "3+ years of Python" } });
+    expect(r.check.facts.requirements[3]).toMatchObject({ text: "Git", inferred: true });
+
+    const noFigure = cli({ ...good, pay: { value: { min: null, max: null, currency: "", period: null }, quote: "competitive" } });
+    expect((await readFacts({ light: noFigure.p }, ad)).check.facts.pay).toBeUndefined();
+
+    const schema = JSON.parse(prompts[0]!.slice(prompts[0]!.indexOf('{\n  "$schema"')));
+    expect(schema.required.sort()).toEqual(Object.keys(schema.properties).sort());
+    expect(schema.properties.level.required).toHaveLength(5);
+    // Anthropic's limit on fields that can be null.
+    expect(JSON.stringify(schema).match(/"anyOf"|"type":\[/g)!.length).toBeLessThanOrEqual(16);
+  });
+
+  test("a fact without a quote is dropped and counted, and the rest kept", async () => {
+    const r = await readFacts({ light: cli({ ...good, visa: { value: "no", quote: "" } }).p }, ad);
+    expect(r.check.facts.visa).toBeUndefined();
+    expect(r.check.dropped.map((d) => d.fact)).toEqual(["visa"]);
+    expect(r.check.quotes).toEqual({ checked: 7, failed: 1 });
+    expect(r.check.facts.pay?.value.min).toBe(55000);
+  });
+
   test("what providers are asked for has a JSON Schema (for those without native structured output)", async () => {
     let schema: z.ZodType | undefined;
     const p: LLMProvider = {

@@ -50,6 +50,22 @@ describe("generateObject (prompt-and-validate fallback)", () => {
     expect(p.prompts[1]).toContain("did not match the schema");
   });
 
+  test("an answer wrapped in its name is unwrapped, without asking again", async () => {
+    const fit = { score: 4, reasons: [] };
+    for (const key of ["fit", "result"]) {
+      const p = scripted([JSON.stringify({ [key]: fit })]);
+      expect(await generateObject(p, { prompt: "rate", schema: Fit, name: "fit" })).toEqual(fit);
+      expect(p.prompts[0]).not.toContain('"fit"');
+    }
+    // Another key isn't ours to take off.
+    const other = scripted([JSON.stringify({ other: fit }), JSON.stringify(fit)]);
+    expect(await generateObject(other, { prompt: "rate", schema: Fit, name: "fit" })).toEqual(fit);
+    expect(other.prompts).toHaveLength(2);
+    // A schema that really has that field keeps it.
+    const own = z.object({ result: z.string() });
+    expect(await generateObject(scripted(['{"result": "yes"}']), { prompt: "x", schema: own })).toEqual({ result: "yes" });
+  });
+
   test("gives up after maxAttempts", async () => {
     const p = scripted(["nope", "still nope"]);
     await expect(generateObject(p, { prompt: "rate", schema: Fit })).rejects.toBeInstanceOf(ProviderError);
