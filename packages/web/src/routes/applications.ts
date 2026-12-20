@@ -87,6 +87,7 @@ import {
   writingSamplesDir,
 } from "@ojs/core";
 import { HttpError, jsonBody, who, whoFromQuery, type Env, type Routes, type Who } from "../context.ts";
+import { dueView, searchApps } from "./tracking.ts";
 
 export type SearchWho = { env: Env; person: string; search: string };
 type Kind = (typeof SENT_KINDS)[number];
@@ -404,11 +405,13 @@ export const applicationRoutes: Routes = async (req, url, { env, store }) => {
   if (path !== "/api/applications" && !path.startsWith("/api/applications/")) return undefined;
 
   if (path === "/api/applications" && req.method === "GET") {
-    const w = searchWho(whoFromQuery(env, url));
-    const apps = await applications(whoFromQuery(env, url).personDir, w.search);
+    const full = whoFromQuery(env, url);
+    const w = searchWho(full);
+    const standing = new Map((await searchApps(full)).map((a) => [a.roleId, a] as const));
+    // One the terminal agent added in between waits for the next load.
+    const apps = (await applications(full.personDir, w.search)).filter((a) => standing.has(a.roleId));
     const views = await searchViews(store, w);
     const started = new Set(apps.map((a) => a.roleId));
-    const standing = new Map(await Promise.all(apps.map(async (a) => [a.roleId, await tracked(a.dir)] as const)));
     return Response.json({
       applications: apps.map((a) => {
         const role = roleWithAds(store, a.roleId);
@@ -417,8 +420,9 @@ export const applicationRoutes: Routes = async (req, url, { env, store }) => {
           return v ? [{ kind: k, ready: v.ready }] : [];
         });
         const sent = a.sent.at(-1);
-        const t = standing.get(a.roleId)!;
-        return { roleId: a.roleId, title: role?.title ?? a.folder, company: role?.company ?? "", closed: !!role?.ads.length && role.ads.every((x) => x.closedAt), parts, state: t.state, ...(t.next && t.state !== "offer" ? { next: { name: t.next.name, ...(t.next.on ? { on: t.next.on } : {}) } } : {}), ...(t.ended ? { outcome: t.ended.outcome } : {}), ...(sent ? { sent: { at: sent.at, how: sent.how } } : {}) };
+        const { tracked: t, due } = standing.get(a.roleId)!;
+        const now = dueView(t, due).filter((d) => d.now).sort((x, y) => x.on.localeCompare(y.on))[0];
+        return { roleId: a.roleId, title: role?.title ?? a.folder, company: role?.company ?? "", closed: !!role?.ads.length && role.ads.every((x) => x.closedAt), parts, state: t.state, ...(t.next && t.state !== "offer" ? { next: { name: t.next.name, ...(t.next.on ? { on: t.next.on } : {}) } } : {}), ...(t.offer?.deadline && t.state === "offer" ? { deadline: t.offer.deadline } : {}), ...(now ? { due: now } : {}), ...(t.ended ? { outcome: t.ended.outcome } : {}), seen: t.events.length, ...(sent ? { sent: { at: sent.at, how: sent.how } } : {}) };
       }),
       toStart: [...views.values()].filter((v) => v.state.state === "saved" && v.open && !started.has(v.roleId)).map((v) => ({ roleId: v.roleId, title: v.title, company: v.company, ...(v.closesAt ? { closesAt: v.closesAt } : {}) })),
     });

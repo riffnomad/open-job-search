@@ -160,3 +160,23 @@ legend h2 { margin: 0; }
   .cv-page:not(.big) .draft-line { grid-template-columns: minmax(0, 1fr); }
   .cv-page.big .cv-preview { order: -1; }
 }
+
+/* Applications as a board: five columns where they all fit, else one under another. */
+.layout { margin-bottom: 0.75rem; }
+.layout [aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.board-wrap { container-type: inline-size; margin-bottom: 1.5rem; }
+.board { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem 0.75rem; align-items: start; }
+.column { min-width: 0; }
+.column h2 { font-size: 0.9rem; margin: 0 0 0.6rem; }
+.column .cards { gap: 0.6rem; }
+.column .card { padding: 0.8rem; overflow-wrap: anywhere; }
+@container (min-width: 52rem) {
+  .board { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .column .cards { grid-template-columns: minmax(0, 1fr); }
+  .column .card button { padding: 0 0.6rem; white-space: nowrap; }
+}
+
+/* Recording what happened, in a dialog */
+.dialog.tall { width: min(30rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; }
+.dialog .card { border: 0; padding: 0; margin: 1rem 0 0; background: none; box-shadow: none; }
+.choices { display: grid; gap: 0.5rem; margin: 1rem 0; }

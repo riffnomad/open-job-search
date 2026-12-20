@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addDays, applicationDir, personDir, recordEvent, today } from "@ojs/core";
 import { createApp } from "../src/app.ts";
-import { dueSays, eventSays, type TrackEvent } from "../src/client/words.ts";
+import { ago as agoSays, dueSays, eventSays, type TrackEvent } from "../src/client/words.ts";
 import { cookieName } from "../src/guard.ts";
 
 // Synthetic examples. Not real people or companies.
@@ -71,6 +71,23 @@ describe("keeping track in the web app", () => {
     expect(nowKinds(await ok({ kind: "skip", due: "checkin" }))).toEqual([]);
     const back = await json(say({}, "track/undo"));
     expect([back.seen, nowKinds(back)]).toEqual([1, ["checkin"]]);
+  });
+
+  test("the list says what's due now and how much is recorded, so a card can record on top of it", async () => {
+    const card = async () => (await json(call(`/api/applications?${q}`))).applications[0];
+    const before = await card();
+    expect(before).toMatchObject({ state: "sent", seen: 1, due: { kind: "checkin", now: true } });
+    const reply = await call(`/api/applications/${id}/track`, { ...who, seen: before.seen, event: { kind: "reply", at: today() } });
+    expect(reply.status).toBe(200);
+    const after = await card();
+    expect([after.state, after.seen, after.due]).toEqual(["in-process", 2, undefined]);
+    // What the old card knew is out of date now.
+    expect((await call(`/api/applications/${id}/track`, { ...who, seen: before.seen, event: { kind: "reply" } })).status).toBe(409);
+    const deadline = addDays(today(), 9);
+    await ok({ kind: "offer", deadline });
+    expect(await card()).toMatchObject({ state: "offer", deadline });
+    for (let i = 0; i < 2; i++) expect((await say({}, "track/undo")).status).toBe(200);
+    expect(await card()).toEqual(before);
   });
 
   test("the agent recording something meanwhile isn't written over", async () => {
@@ -152,4 +169,10 @@ describe("the words", () => {
     ];
     expect(events.map((e) => eventSays(e, stages))).toEqual(["They replied (Alex)", expect.stringMatching(/^“Panel”: booked for Thursday,? 24 December.*10:00$/), "They said no", "You chose not to send a check-in this time"]);
   });
+});
+
+test("how long ago a day was", () => {
+  const now = new Date(2026, 9, 26, 9);
+  expect(["2026-10-26", "2026-10-25", "2026-10-14", "2026-10-27"].map((d) => agoSays(d, now))).toEqual(["today", "yesterday", "12 days ago", "today"]);
+  expect(agoSays(new Date(2026, 9, 25, 23, 30).toISOString(), now)).toBe("yesterday");
 });

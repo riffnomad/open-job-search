@@ -3,15 +3,16 @@
  * due across the search. They record what happened, with the day; every entry
  * can be taken back, and nothing is ever sent or ended for them.
  */
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { get, post, type DueItem } from "../api.ts";
 import type { Who } from "../main.tsx";
 import type { NoteKind } from "./draft.tsx";
-import { ErrorBox, Loading, Notice, plural, Tag, type TagKind, Title, useAction, useLoad } from "../ui.tsx";
+import { ErrorBox, isStale, Loading, Notice, plural, Tag, type TagKind, Title, useAction, useLoad } from "../ui.tsx";
 import { day, dueSays, eventSays, OUTCOME, STATUS, type Outcome, type StageStatus, type TrackEvent } from "../words.ts";
 import { MessagesDue } from "./messages.tsx";
 
-type Due = DueItem & { now: boolean; at?: string };
+export type Due = DueItem & { now: boolean; at?: string };
 
 interface Stage {
   id: string;
@@ -60,7 +61,7 @@ const todayIs = () => {
 };
 /** Core notes "on their own" when they didn't say how. */
 const howSent = (how: string) => (how === "on their own" ? "on your own" : how);
-const upper = (s: string) => `${s[0]!.toUpperCase()}${s.slice(1)}`;
+export const upper = (s: string) => `${s[0]!.toUpperCase()}${s.slice(1)}`;
 
 /** A note they've asked to write. */
 export interface NoteWanted {
@@ -325,6 +326,88 @@ function Record({ what, save, busy, error, close, offer }: { what: Adding; save:
         </>,
       );
   }
+}
+
+/** What can be recorded without opening the application; the rest needs its stages in view. */
+const QUICK: Adding[] = ["reply", "stage", "offer", "end"];
+
+/**
+ * "What happened?" on a card in the list or the board: the same forms as the
+ * application's own page. Where the card sits follows from what's recorded.
+ */
+export function Happened({ who, app, onDone, onStale }: { who: Who; app: { roleId: number; title: string; company: string; seen: number; offer: boolean }; onDone: (said: string) => void; onStale: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [what, setWhat] = useState<Adding>();
+  const form = useRef<HTMLDivElement>(null);
+  const a = useAction();
+  useEffect(() => {
+    if (what) form.current?.querySelector<HTMLElement>("input, select, textarea")?.focus();
+  }, [what]);
+  const close = () => {
+    setOpen(false);
+    setWhat(undefined);
+    a.clear();
+  };
+  const save: Save = async (event) => {
+    const r = await a.run(() => post<TrackView>(`/api/applications/${app.roleId}/track`, { person: who.person, search: who.search, seen: app.seen, event }));
+    if (r) onDone(`Saved. ${app.company}: ${eventSays(r.events.at(-1)!, r.stages)}.`);
+    return !!r;
+  };
+  return (
+    <>
+      <button type="button" className="secondary" aria-label={`What happened? ${app.title} at ${app.company}`} onClick={() => setOpen(true)}>
+        What happened?
+      </button>
+      {/* A press outside doesn't close it: they may have typed something. Escape and Cancel do. */}
+      <ModalOverlay className="overlay" isOpen={open} onOpenChange={(o) => !o && close()}>
+        <Modal>
+          <Dialog className="dialog tall">
+            <Heading slot="title">What happened?</Heading>
+            <p className="small">
+              {app.title}, {app.company}
+            </p>
+            {what ? (
+              <div ref={form}>
+                <Record key={what} what={what} save={save} busy={a.busy} error={a.error} close={close} offer={app.offer} />
+                {isStale(a.error) && (
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        close();
+                        onStale();
+                      }}
+                    >
+                      Reload
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="choices">
+                  {ADD.filter(([k]) => QUICK.includes(k)).map(([k, say]) => (
+                    <button type="button" className="secondary" key={k} onClick={() => setWhat(k)}>
+                      {k === "offer" && app.offer ? "The offer changed" : say}
+                    </button>
+                  ))}
+                </div>
+                <p className="small">
+                  For how a stage went, a note, or to take something back, <a href={`#/applications/${app.roleId}`}>open the application</a>.
+                </p>
+                <div className="actions">
+                  <button type="button" className="secondary" onClick={close}>
+                    Cancel
+                  </button>
+                </div>
+              </>
+            )}
+          </Dialog>
+        </Modal>
+      </ModalOverlay>
+    </>
+  );
 }
 
 // ---- Stages ----

@@ -136,7 +136,7 @@ export function plainly(e: unknown): never {
 type DueView = Due & { now: boolean; at?: string };
 
 /** What's due or coming on one application, with a booked stage's day and time. */
-const dueView = (t: Tracked, due: Due[]): DueView[] => {
+export const dueView = (t: Tracked, due: Due[]): DueView[] => {
   const d = today();
   return due
     .filter((x) => !x.until || x.until >= d)
