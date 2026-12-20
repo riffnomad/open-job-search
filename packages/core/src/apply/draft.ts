@@ -50,6 +50,12 @@ export const Draft = z.object({
   ownSentence: z.literal("declined").optional(),
   /** A counter: what the number rests on (market pay, the role's scope, an offer recorded elsewhere), or a relational reason. */
   reason: z.enum(["market", "scope", "competing", "relational"]).optional(),
+  /**
+   * A note: what the person gave for it. The stage it's about, who it's to,
+   * what they want in it, and the message it answers. Their names and numbers
+   * count as known when it's checked.
+   */
+  given: z.object({ stage: z.string().optional(), to: z.string().optional(), told: z.string().optional(), message: z.string().optional() }).optional(),
   /** They chose to mention their current pay: never otherwise. */
   currentPay: z.literal("shared").optional(),
 });

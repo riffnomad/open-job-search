@@ -6,6 +6,7 @@
 import { useState, type ReactNode } from "react";
 import { get, post, type DueItem } from "../api.ts";
 import type { Who } from "../main.tsx";
+import type { NoteKind } from "./draft.tsx";
 import { ErrorBox, Loading, Notice, plural, Tag, type TagKind, Title, useAction, useLoad } from "../ui.tsx";
 import { day, dueSays, eventSays, OUTCOME, STATUS, type Outcome, type StageStatus, type TrackEvent } from "../words.ts";
 
@@ -33,6 +34,8 @@ export interface TrackView {
   offer?: { at: string; deadline?: string; note?: string };
   ended?: { at: string; outcome: Outcome; reason?: string };
   contacts: string[];
+  /** Everyone they could write to there: contacts, whoever replied, people they know. */
+  people: string[];
   adClosed: boolean;
   due: Due[];
   events: TrackEvent[];
@@ -58,7 +61,13 @@ const todayIs = () => {
 const howSent = (how: string) => (how === "on their own" ? "on your own" : how);
 const upper = (s: string) => `${s[0]!.toUpperCase()}${s.slice(1)}`;
 
-type Save = (event: Record<string, unknown>) => Promise<boolean>;
+/** A note they've asked to write. */
+export interface NoteWanted {
+  kind: NoteKind;
+  stage?: string;
+}
+
+export type Save = (event: Record<string, unknown>) => Promise<boolean>;
 
 // ---- Fields ----
 
@@ -131,7 +140,7 @@ function Form({ title, busy, error, save, submit = "Save", cancel, children }: {
 // ---- What's due ----
 
 /** What they can do about something due, in one press each. Nothing here sends anything. */
-function DueActions({ d, save, busy, href }: { d: Due; save: Save; busy: boolean; href?: string }) {
+function DueActions({ d, save, busy, href, write }: { d: Due; save: Save; busy: boolean; href?: string; write?: (w: NoteWanted) => void }) {
   const stage = d.stage ? { stage: d.stage.id } : {};
   const button = (label: string, event: Record<string, unknown>, quiet = false) => (
     <button type="button" className={quiet ? "quiet" : "secondary"} disabled={busy} onClick={() => void save(event)}>
@@ -148,6 +157,18 @@ function DueActions({ d, save, busy, href }: { d: Due; save: Save; busy: boolean
     case "thanks":
       return (
         <>
+          {!d.nobody &&
+            (write ? (
+              <button type="button" onClick={() => write({ kind: d.kind as NoteKind, ...stage })}>
+                Draft it
+              </button>
+            ) : (
+              href && (
+                <a className="btn" href={`${href}/note/${d.kind}${d.stage ? `/${d.stage.id}` : ""}`}>
+                  Draft it
+                </a>
+              )
+            ))}
           {d.kind === "checkin" && d.nobody ? open : button("I've sent one", { kind: "note-sent", note: d.kind, ...stage })}
           {button("Not this time", { kind: "skip", due: d.kind, ...stage }, true)}
         </>
@@ -167,12 +188,7 @@ function DueActions({ d, save, busy, href }: { d: Due; save: Save; busy: boolean
 }
 
 function DueNote({ d }: { d: Due }) {
-  return (
-    <>
-      {d.to.length > 0 && (d.kind === "checkin" || d.kind === "thanks") && <p className="small">You could write to {d.to.join(", or ")}.</p>}
-      {((d.kind === "checkin" && !d.nobody) || d.kind === "thanks") && <p className="small">Your agent can draft it: say “draft {d.kind === "thanks" ? "a thank-you" : "a check-in"} for this job”. You send it yourself.</p>}
-    </>
-  );
+  return d.to.length > 0 && (d.kind === "checkin" || d.kind === "thanks") ? <p className="small">You could write to {d.to.join(", or ")}. You send it yourself.</p> : null;
 }
 
 // ---- Recording ----
@@ -432,11 +448,12 @@ function where(t: TrackView): string {
 }
 
 /** One application since it was sent: where it stands, what's due, its stages, and everything recorded. */
-export function Track({ who, id }: { who: Who; id: number }) {
+export function Track({ who, id, write, onChange, notes }: { who: Who; id: number; write?: NoteWanted; onChange: () => void; notes: (n: { t: TrackView; save: Save; busy: boolean; want?: NoteWanted; setWant: (w?: NoteWanted) => void }) => ReactNode }) {
   const { data, error, reload } = useLoad(() => get<TrackView>(`/api/applications/${id}/track`, { person: who.person, search: who.search }), [who.person, who.search, id]);
   const [fresh, setFresh] = useState<TrackView>();
   const [adding, setAdding] = useState<Adding>();
   const [said, setSaid] = useState("");
+  const [want, setWant] = useState(write);
   const a = useAction();
   const t = fresh ?? data;
   if (!t) return error ? <ErrorBox error={error} /> : <Loading />;
@@ -446,6 +463,7 @@ export function Track({ who, id }: { who: Who; id: number }) {
     if (!r) return false;
     setFresh(r);
     setSaid(done(r));
+    onChange();
     return true;
   };
   const save: Save = (event) => call("track", { event }, (n) => (n.events.length ? `Saved. ${eventSays(n.events.at(-1)!, n.stages)}.` : "Saved."));
@@ -483,7 +501,7 @@ export function Track({ who, id }: { who: Who; id: number }) {
           {d.kind === "how-did-it-go" && <p className="small">Choose Update beside it, below.</p>}
           {d.kind !== "how-did-it-go" && d.kind !== "offer-deadline" && (
             <div className="actions">
-              <DueActions d={d} save={save} busy={a.busy} />
+              <DueActions d={d} save={save} busy={a.busy} write={setWant} />
               {d.nobody && (
                 <button type="button" className="secondary" onClick={() => setAdding("contact")}>
                   Add someone
@@ -494,6 +512,7 @@ export function Track({ who, id }: { who: Who; id: number }) {
         </div>
       ))}
       {!adding && <ErrorBox error={a.error} />}
+      {notes({ t, save, busy: a.busy, want, setWant })}
       {t.stages.length > 0 && <Stages t={t} save={save} busy={a.busy} error={undefined} clear={a.clear} />}
       {adding ? (
         <Record

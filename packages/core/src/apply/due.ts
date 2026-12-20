@@ -185,6 +185,8 @@ export interface Application {
   band?: Band;
   /** Where the job was first found: a source id, or "self" for one added by hand. */
   source?: string;
+  /** Who they could write to there. */
+  people: string[];
   /** They had a saved contact at the company: a way in. */
   warm: boolean;
 }
@@ -221,6 +223,7 @@ export async function searchApplications(person: string, search: string, o: { st
         due: dueFor(t, { reminders, known, ...(closesAt ? { closesAt } : {}) }),
         ...(band ? { band } : {}),
         ...(source ? { source } : {}),
+        people: writeTo(t, known),
         warm: known.length > 0,
       });
     }

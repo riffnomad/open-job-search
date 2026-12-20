@@ -31,7 +31,7 @@ async function app(o: { sent?: string; letter?: boolean; band?: Band; source?: s
   const d = await dir();
   if (o.sent) await markSent(d, { how: "the company's site", versions: { cv: 1, ...(o.letter ? { letter: 1 } : {}) }, at: o.sent });
   await o.then?.(d);
-  return { roleId: next++, company: "Northwind Labs", title: "Engineer", dir: d, tracked: await tracked(d), adClosed: false, due: [], ...(o.band ? { band: o.band } : {}), ...(o.source ? { source: o.source } : {}), warm: !!o.warm };
+  return { roleId: next++, company: "Northwind Labs", title: "Engineer", dir: d, tracked: await tracked(d), adClosed: false, due: [], ...(o.band ? { band: o.band } : {}), ...(o.source ? { source: o.source } : {}), people: [], warm: !!o.warm };
 }
 const reply = (day: string) => (d: string) => recordEvent(d, { kind: "reply", at: day }, at(day));
 

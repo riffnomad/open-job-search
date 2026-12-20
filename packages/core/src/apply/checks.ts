@@ -157,6 +157,9 @@ const UNSTATED_RANK = 3;
 
 /** The team did it: not a team that's only mentioned ("the guide the team still uses", "led a team of 4"). */
 const TEAM_DID = /\b(we|our|us|my team|with the team|together)\b|(^|[.;:,]\s)the team\b/;
+/** A note's line that says what they've done: that's their experience, so it needs an entry. */
+const HAVE_DONE =
+  /\b(?:i|we|i've|we've|i have|we have) (?:\w+ly )?(?:assisted|supported|contributed|helped|built|developed|designed|implemented|created|delivered|launched|automated|introduced|migrated|led|managed|supervised|founded|ran|cut|reduced|increased|improved|grew|saved|trained)\b/;
 /** A line that gives the team its part, so "I" beside it is only about the rest. */
 const TEAM = /\b(we|our|us|the team|my team|with the team|together)\b/;
 const ALONE = /\b(my own|single-?handedly|solely|alone|personally|sole)\b/;
@@ -274,6 +277,7 @@ export function checkDraft(draft: Draft, ctx: CheckContext): CheckResult {
       const knownNumbers = numbersIn(known);
       const nums = numbersIn(line.text).filter((n) => !numberIsBacked(n, knownNumbers, new Set()));
       if (nums.length) at("known", "warn", `${nums.map((n) => `"${n.raw}"`).join(", ")}: not a number or date ojs knows for this application; check it with them`);
+      if (HAVE_DONE.test(tidy(line.text))) at("cites", "warn", "says what they've done and cites no entry: cite the entries behind it, or check it with them");
       return;
     }
 

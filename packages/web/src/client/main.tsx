@@ -79,6 +79,9 @@ function useAppearance() {
 
 type AppearanceState = ReturnType<typeof useAppearance>;
 
+/** An application, with a note to start on: where a reminder leads. */
+const NOTE_ROUTE = /^\/applications\/(\d+)\/note\/(checkin|thanks)(?:\/([a-z0-9-]+))?$/;
+
 function App() {
   const route = useRoute();
   const look = useAppearance();
@@ -140,6 +143,10 @@ function App() {
   else if (/^\/jobs\/\d+$/.test(route)) page = <JobPage who={current} id={route.slice("/jobs/".length)} />;
   else if (route === "/applications") page = <Applications who={current} />;
   else if (/^\/applications\/\d+$/.test(route)) page = <ApplicationPage who={current} id={route.slice("/applications/".length)} />;
+  else if (NOTE_ROUTE.test(route)) {
+    const [, id, kind, stage] = NOTE_ROUTE.exec(route)!;
+    page = <ApplicationPage key={route} who={current} id={id!} write={{ kind: kind as "checkin" | "thanks", ...(stage ? { stage } : {}) }} />;
+  }
   else if (route === "/follow-ups") page = <FollowUps who={current} />;
   else if (route === "/history") page = <History who={current} />;
   else if (route === "/settings") page = <Settings look={look} />;
