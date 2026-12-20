@@ -44,6 +44,8 @@ export interface ApplicationSetup {
   adText: string;
   /** False when the ad's facts haven't been read, so no requirement is matched to the profile. */
   factsRead: boolean;
+  /** False when the job hasn't been judged against the profile for this search, so no requirement has entries behind it. */
+  fitJudged: boolean;
 }
 
 /** Everything an application is written from. `choices` stands in for the saved ones (a change being made). */
@@ -57,7 +59,7 @@ export async function applicationSetup(store: Store, w: SearchWho, roleId: numbe
   const dir = applicationDir(personDir(w.env, w.person), w.search, r.roleId, r.company);
   const role = { roleId: r.roleId, title: r.title, company: r.company };
   const pack = evidencePack(profile, role, { ...(facts ? { facts: facts.facts } : {}), ...(fit ? { fit: fit.fit } : {}), choices: o.choices ?? (await readChoices(dir)) });
-  return { person: w.person, search: w.search, role, dir, pack, profile, ads: r.ads, adText: r.ads[0]?.job.description ?? "", factsRead: !!facts };
+  return { person: w.person, search: w.search, role, dir, pack, profile, ads: r.ads, adText: r.ads[0]?.job.description ?? "", factsRead: !!facts, fitJudged: !!fit };
 }
 
 /** The job's form from its hiring system or its page (with this computer's browser when it needs one), kept when found. */

@@ -12,6 +12,7 @@ import { FLOW_CHANGED, Home, Start } from "./pages/home.tsx";
 import { ImportStart, ImportTask } from "./pages/import.tsx";
 import { ApplicationPage, Applications } from "./pages/applications.tsx";
 import { FollowUps } from "./pages/tracking.tsx";
+import { Interview, Interviews, Stories } from "./pages/interviews.tsx";
 import { JobPage, Jobs, JobsWhere } from "./pages/jobs.tsx";
 import { Entry, History, Profile } from "./pages/profile.tsx";
 import { Contacts, WayIn, WaysIn } from "./pages/waysin.tsx";
@@ -82,6 +83,8 @@ type AppearanceState = ReturnType<typeof useAppearance>;
 
 /** An application, with a note to start on: where a reminder leads. */
 const NOTE_ROUTE = /^\/applications\/(\d+)\/note\/(checkin|thanks)(?:\/([a-z0-9-]+))?$/;
+/** One stage of an application: getting ready for it, then looking back on it. */
+const INTERVIEW_ROUTE = /^\/interviews\/(\d+)\/([a-z0-9-]+)$/;
 
 function App() {
   const route = useRoute();
@@ -152,6 +155,12 @@ function App() {
     page = <ApplicationPage key={route} who={current} id={id!} write={{ kind: kind as "checkin" | "thanks", ...(stage ? { stage } : {}) }} />;
   }
   else if (route === "/follow-ups") page = <FollowUps who={current} />;
+  else if (route === "/interviews") page = <Interviews who={current} />;
+  else if (route === "/interviews/stories") page = <Stories who={current} />;
+  else if (INTERVIEW_ROUTE.test(route)) {
+    const [, id, stage] = INTERVIEW_ROUTE.exec(route)!;
+    page = <Interview who={current} id={id!} stage={stage!} />;
+  }
   else if (route === "/history") page = <History who={current} />;
   else if (route === "/settings") page = <Settings look={look} />;
   else if (sectionOf(route) && !sectionOf(route)!.built) page = <Soon section={sectionOf(route)!} />;

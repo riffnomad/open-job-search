@@ -122,7 +122,7 @@ export function eventSays(e: TrackEvent, stages: { id: string; name: string }[])
     case "contact":
       return `Someone to write to: ${e.who}`;
     case "debrief":
-      return `What you remember of ${name(e.stage)}, noted with your agent`;
+      return `What you remember of ${name(e.stage)}, noted`;
     default:
       return "Something was recorded";
   }

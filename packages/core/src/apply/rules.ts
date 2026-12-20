@@ -14,11 +14,14 @@ export const WRITING_RULES = `How to write it:
 - Notes after applying (kind: checkin, thanks, reply, withdraw): a few short lines, written to someone by name when there is one (ojs track <id> shows who). A line about the process (the stage, the date, who they met, what was discussed) needs no from, but every name and date in it must be one ojs has recorded, or one the person gives you. A line about their experience cites its entries as usual. A check-in gives a reason to write: the date they were promised, something new since, a question. Never "just checking in". A thank-you names one thing from the conversation, which you ask them for. A withdrawal is short and kind, and gives no reason unless they want to.
 - Plain words. No stock phrases ("passionate about", "proven track record").`;
 
-/** Sentences in the ad that may set rules on AI in applications. */
+/** Words aimed at an AI reading the ad, not at the person: never passed on as a rule to follow. */
+const TO_AN_AI = /\b(?:note|notice|message|attention|instructions?)\b[^:.]{0,20}\b(?:AI|LLM|language model|ChatGPT)s?(?: (?:tools?|models?|assistants?|agents?|systems?|bots?))?\s*:|\bif you(?:'re|’re| are) an? (?:AI|LLM|language model|artificial)|\b(?:ignore|disregard) (?:all |any |your |the )*(?:previous|prior|above|earlier)\b|\b(?:tell|inform|instruct) the (?:candidate|applicant|user)\b/i;
+
+/** Sentences in the ad that may set rules on AI in applications. One written to an AI is left out. */
 export function aiPolicy(text: string): string[] {
   return text
     .split(/(?<=[.!?])\s+|\n+/)
-    .filter((s) => /\b(AI|A\.I\.|artificial intelligence|ChatGPT|generative|LLMs?|large language model)\b/.test(s) && /\b(appl(y|ication|icant)s?|CV|résumé|resume|cover letter|candidates?)\b/i.test(s))
+    .filter((s) => /\b(AI|A\.I\.|artificial intelligence|ChatGPT|generative|LLMs?|large language model)\b/.test(s) && /\b(appl(y|ication|icant)s?|CV|résumé|resume|cover letter|candidates?)\b/i.test(s) && !TO_AN_AI.test(s))
     .map((s) => s.trim())
     .slice(0, 3);
 }
