@@ -3,9 +3,12 @@ import { join } from "node:path";
 import {
   activePerson,
   activeSearch,
+  addToForm,
+  type ApplicationForm,
   applicationDir,
   applications,
   assembleCv,
+  browserRenderer,
   checkClaimAnswers,
   checkNote,
   offerDraftContext,
@@ -26,6 +29,22 @@ import {
   type DraftKind,
   type EvidencePack,
   evidencePack,
+  ExtractError,
+  extractText,
+  findForm,
+  FORM_ASKS,
+  FORM_QUESTION,
+  FORM_YAML_EXAMPLE,
+  formChecklist,
+  type FormItem,
+  type FormTry,
+  GIVEN_SOURCES,
+  givenForm,
+  type RoleAd,
+  parseFormYaml,
+  readForm,
+  readFormText,
+  saveForm,
   type Finding,
   INSTALL_TYPST,
   isNoteKind,
@@ -63,6 +82,7 @@ import {
   type Version,
   versionFile,
   verifyClaims,
+  workAuthText,
   yearsWorked,
 } from "@ojs/core";
 
@@ -87,11 +107,18 @@ interface Flags {
   letter?: string;
   answers?: string;
   format?: string;
+  from?: string;
+  again?: boolean;
   json?: boolean;
 }
 
 export const APPLY_HELP = `Applications (a CV, cover letter and form answers for one job, with nothing invented):
   apply                           Applications started for this search: versions, ready or not, sent
+  apply form <id>                 What the job's form asks, sorted: ready from the profile, theirs to answer, to write.
+                                  Reads it from the hiring system or the form's page (--again reads it again). When that
+                                  isn't enough: --from print|pasted <file>… (a PDF of the form, or a text file), or
+                                  --from screenshots, with the questions as --file <path> or --yaml (--judge: your AI
+                                  reads the print or pasted text)
   apply pack <id>                 What a draft may draw on: profile entries with IDs, the job's requirements
                                   with the entries behind them, the gaps (never claimed), and how to write.
                                   --lang en-GB|de|… --paper a4|letter --pages 1|2 --show nationality,dateOfBirth,
@@ -175,6 +202,7 @@ interface Setup {
   dir: string;
   pack: EvidencePack;
   profile: Profile;
+  ads: RoleAd[];
   adText: string;
 }
 
@@ -192,7 +220,7 @@ async function setup(id: number, f: Flags): Promise<Setup> {
     const { choices } = await choicesFor(dir, f);
     const role = { roleId: r.roleId, title: r.title, company: r.company };
     const pack = evidencePack(profile, role, { ...(facts ? { facts: facts.facts } : {}), ...(fit ? { fit: fit.fit } : {}), choices });
-    return { ...w, role, dir, pack, profile, adText: r.ads[0]?.job.description ?? "" };
+    return { ...w, role, dir, pack, profile, ads: r.ads, adText: r.ads[0]?.job.description ?? "" };
   } finally {
     store.close();
   }
@@ -240,6 +268,8 @@ export async function applyCommand(rest: string[], f: Flags, out: Out): Promise<
     case undefined:
     case "list":
       return listCommand(out);
+    case "form":
+      return formCommand(args, f, out);
     case "pack":
       return packCommand(args, f, out);
     case "draft":
@@ -270,6 +300,80 @@ async function listCommand(out: Out): Promise<void> {
       })
     : ["No applications started. Start with a saved job: ojs apply pack <id>."];
   out(lines.join("\n"), { search: w, applications: apps });
+}
+
+const sayItem = (i: FormItem) => {
+  const q = i.question;
+  const details = [q.options?.length ? `options: ${q.options.slice(0, 8).join(" / ")}${q.options.length > 8 ? ` (and ${q.options.length - 8} more)` : ""}` : "", q.limit ? `at most ${q.limit} characters` : ""].filter(Boolean);
+  return [`  - ${q.label}${q.required ? " (required)" : ""}${i.answer ? `: ${i.answer}` : ""}${i.draft ? `: ${i.draft === "answers" ? "draft an answer" : i.draft === "cv" ? "the CV" : "a cover letter"}` : ""}${i.note ? ` [${i.note}]` : ""}`, ...details.map((d) => `      ${d}`)].join("\n");
+};
+
+/** What the form asks: from the hiring system, its page, then whatever the person can give, stopping at the first that has it all. */
+async function formCommand(args: string[], f: Flags, out: Out): Promise<void> {
+  const id = roleIdOf(args, "form <id> [--again] | <id> --from print|pasted <file>… | <id> --from screenshots --file <path>");
+  const s = await setup(id, f);
+  const saved = await readForm(s.dir);
+  let form: ApplicationForm | undefined = saved;
+  let tried: FormTry[] = [];
+  let dropped: string[] = [];
+
+  if (f.from) {
+    const from = f.from as (typeof GIVEN_SOURCES)[number];
+    if (!GIVEN_SOURCES.includes(from)) throw new SourceError(`--from takes ${GIVEN_SOURCES.join(", ")}`);
+    const files = args.slice(1);
+    if (from === "screenshots" && files.length) throw new SourceError("ojs can't read pictures. Look at the screenshots yourself and hand over the questions: --from screenshots --file <path to the YAML>");
+    let text: string | undefined;
+    if (files.length) {
+      try {
+        text = (await Promise.all(files.map(async (x) => (await extractText(x)).text))).join("\n\n");
+      } catch (e) {
+        if (!(e instanceof ExtractError)) throw e;
+        // Its advice is about CVs. For a form, the next thing to try is pictures.
+        throw new SourceError(`couldn't read the words in ${files.length === 1 ? files[0] : "one of those files"}. Ask them for screenshots of the form instead, or to paste its questions.`);
+      }
+    }
+    const yaml = f.yaml ?? f.file;
+    let given: ReturnType<typeof givenForm>;
+    if (yaml) given = givenForm(parseFormYaml(await input(f, "")), from, text === undefined ? {} : { text });
+    else if (text !== undefined && f.judge) given = await readFormText(resolveProvider(await loadConfig(), f.provider, process.env), text, from as "print" | "pasted");
+    else if (text !== undefined) {
+      return out([FORM_QUESTION, "", `<form>\n${text}\n</form>`, "", "Hand the questions back as YAML, like this:", FORM_YAML_EXAMPLE, "", `Save with: ojs apply form ${id} --from ${from} ${files.join(" ")} --file <path> (or --judge to have your AI read it)`].join("\n"), {
+        roleId: id, saved: false, question: FORM_QUESTION, text, yamlExample: FORM_YAML_EXAMPLE, next: `ojs apply form ${id} --from ${from} <the same files> --file <path> --json`,
+      });
+    } else throw new SourceError(`hand over the questions with --file <path> or --yaml, like this:\n${FORM_YAML_EXAMPLE}`);
+    dropped = given.dropped;
+    form = saved && !f.again ? addToForm(saved, given.form) : given.form;
+    await saveForm(s.dir, form);
+  } else if (!saved || f.again) {
+    const render = browserRenderer(process.env);
+    const found = await findForm(s.ads, { ...(render ? { render } : {}) });
+    tried = found.tried;
+    // A form they gave us isn't replaced by one that couldn't be read.
+    if (found.form) await saveForm(s.dir, (form = found.form));
+  }
+
+  const asks = form?.whole ? [] : FORM_ASKS;
+  const list = form ? formChecklist(form, s.profile) : undefined;
+  const group = (title: string, g: FormItem["group"]) => {
+    const items = list?.items.filter((i) => i.group === g) ?? [];
+    return items.length ? ["", title, ...items.map(sayItem)] : [];
+  };
+  const where = { api: "the hiring system's own list", page: "the form's page", print: "their printout", screenshots: "their screenshots", pasted: "what they pasted" };
+  const human = [
+    `${s.role.title} at ${s.role.company}: ${form ? `${form.questions.length} questions on the form, from ${where[form.from]}` : "the form couldn't be read"}`,
+    ...tried.filter((t) => t.why).map((t) => `  ${t.step === "api" ? "Hiring system" : "Form's page"}: ${t.why}`),
+    ...(dropped.length ? [`Left out, because the form's text doesn't have them: ${dropped.map((d) => `"${d}"`).join(", ")}`] : []),
+    ...group("Ready, from the profile:", "ready"),
+    ...group("Theirs to answer:", "you"),
+    ...group("To write:", "write"),
+    ...(list ? ["", `Cover letter: ${list.letter === "none" ? "nowhere on this form for one" : list.letter}.`] : []),
+    ...(asks.length ? ["", form ? "There may be more questions. Ask them, the first way that works:" : "Ask them, the first way that works:", ...asks.map((a, i) => `  ${i + 1}. ${a.ask}`)] : []),
+  ];
+  out(human.join("\n"), {
+    roleId: id, found: !!form, ...(form ? { form: { from: form.from, ...(form.url ? { url: form.url } : {}), at: form.at, whole: form.whole } } : {}),
+    ...(list ? { checklist: list } : {}), tried, ...(dropped.length ? { dropped } : {}),
+    ...(asks.length ? { ask: asks, question: FORM_QUESTION, yamlExample: FORM_YAML_EXAMPLE, formLink: s.ads.find((a) => !a.closedAt)?.job.url } : {}),
+  });
 }
 
 async function packCommand(args: string[], f: Flags, out: Out): Promise<void> {
@@ -482,7 +586,7 @@ async function answersCommand(args: string[], f: Flags, out: Out): Promise<void>
   const s = await setup(id, f);
   const d = s.profile.data;
   const facts: { question: string; answer?: string }[] = [];
-  for (const w of d.eligibility.workAuthorization) facts.push({ question: `Right to work in ${w.country}`, answer: w.status === "needs-sponsorship" ? "No: needs sponsorship" : `Yes${w.visaType ? ` (${w.visaType} visa${w.expires ? `, to ${w.expires}` : ""})` : ""}` });
+  for (const w of d.eligibility.workAuthorization) facts.push({ question: `Right to work in ${w.country}`, answer: workAuthText(w) });
   if (!d.eligibility.workAuthorization.length) facts.push({ question: "Right to work" });
   facts.push({ question: "Needs visa sponsorship", ...(d.eligibility.workAuthorization.length ? { answer: d.eligibility.workAuthorization.some((w) => w.status === "needs-sponsorship") ? `In ${d.eligibility.workAuthorization.filter((w) => w.status === "needs-sponsorship").map((w) => w.country).join(", ")}` : "No" } : {}) });
   facts.push({ question: "Notice period", ...(d.eligibility.noticePeriod ? { answer: d.eligibility.noticePeriod } : {}) });

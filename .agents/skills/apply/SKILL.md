@@ -15,6 +15,12 @@ Explain why in a sentence when starting: an AI rewriting a CV makes things up al
 
 `bun run ojs apply --json` lists the applications started for this search; `ojs flow` suggests the next saved job, one closing soon first. Before starting a job not seen open for a week, check it's still open (`jobs check <id> --json`): don't spend their time on a closed ad. Take one job at a time. If its facts haven't been read (`apply pack` says so), read them first (`jobs facts <id>`, as in step 5): the requirements are what the CV is fitted to.
 
+**Then see what its form asks:** `bun run ojs apply form <id> --json`. It may load the form's page in their own browser, out of sight, with none of their sign-ins. Every form is different, so this decides what to prepare for this one. Tell them in a few lines what's ready from their profile, what only they can answer, and what there is to write. If the form couldn't be read, or there may be more of it, go down this list and stop as soon as you have the questions (`ask` has the words):
+1. Ask them to open the form and print it to a PDF, or send screenshots.
+2. If they can't, ask them to paste the questions, with the options and which are required.
+
+If they'd rather not, carry on without it: the CV doesn't need the form.
+
 ## 2. Their choices
 
 `bun run ojs apply pack <id> --json` shows the choices with the pack. Before the first draft, check them with the person, one at a time:
@@ -41,7 +47,7 @@ Show each line next to the entry it came from (the draft's output does this), an
 
 ## 5. A cover letter, when it helps
 
-Offer one when the ad asks for it, for a career change, or for a small company; skip it when the form has nowhere to put one. Before drafting, ask, one at a time:
+Offer one when the ad or the form asks for it, for a career change, or for a small company; skip it when the form has nowhere to put one (`letter: none` in `apply form`). Before drafting, ask, one at a time:
 1. Why this company, in their words?
 2. What would they bring that the CV doesn't show?
 
@@ -52,6 +58,8 @@ Then draft with `--kind letter` (Opening, Body, Closing): 250 to 350 words, two 
 **How they'll send it decides the format**, so ask before rendering (`apply render <id> --kind letter` asks if you don't): an upload for a cover letter means a PDF or a Word file, whichever the form accepts (PDF when either will do); a box to type in means text to paste; an email means a PDF attached, or the text in the email itself. Then `apply render <id> --kind letter --format pdf`, `docx` or `text` (several at once: `--format pdf,text`).
 
 ## 6. The form
+
+Go through `apply form <id>`'s checklist: check the `ready` answers with them, ask the `you` ones one at a time (never suggest an answer to a consent or equal-opportunity question), and draft the `write` ones, using the form's exact question as the `section` and its `limit`.
 
 `bun run ojs apply answers <id> --json` gives the facts a form asks for, from the profile: right to work, sponsorship, notice period, where they're based, clearance, languages, years of experience. **Facts are never drafted**: if one isn't in the profile, ask. Never answer a knockout question more hopefully than the truth.
 - **Pay**: the posted range and their own minimum, target and opening ask (step 4). Leave optional pay fields blank or "negotiable" unless they choose a number. **Never give their current or past pay**, and tell them where employers can't ask.
