@@ -84,6 +84,8 @@ export interface TrackEvent {
   source?: "told" | "ad";
   after?: string | null;
   deadline?: string;
+  terms?: object;
+  gone?: string[];
   outcome?: Outcome;
   reason?: string;
   due?: string;
@@ -108,7 +110,7 @@ export function eventSays(e: TrackEvent, stages: { id: string; name: string }[])
     case "stage-move":
       return `${name(e.id)} moved ${e.after === null ? "to the start" : `after ${name(e.after)}`}`;
     case "offer":
-      return `An offer${e.deadline ? `, answer by ${day(e.deadline)}` : ""}${more(e.note)}`;
+      return `${e.terms || e.gone ? "The offer's terms" : "An offer"}${e.deadline ? `, answer by ${day(e.deadline)}` : ""}${more(e.note)}`;
     case "end":
       return `${OUTCOME[e.outcome!] ?? "It ended"}${more(e.reason)}`;
     case "reopen":

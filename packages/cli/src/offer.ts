@@ -15,7 +15,7 @@ import {
   offerOut,
   type OfferOut,
   openOffers,
-  parseOfferYaml,
+  parseOfferChange,
   personDir,
   preferencesFor,
   type Raise,
@@ -51,7 +51,7 @@ export const OFFER_HELP = `Offers (the person decides; nothing is sent by ojs):
   offer <id>                      One offer: its terms, guaranteed pay against their own numbers, and what's worth
                                   raising (pension on a band, holiday with bank holidays, probation, a non-compete…)
   offer <id> --yaml|--file [--deadline <date>] [--note …] [--on <date>]   Record the offer's terms (or a revised
-                                  offer: terms given replace those, the rest stay), each told or written
+                                  offer: terms given replace those, null takes one off, the rest stay), each told or written
   offer compare                   Open offers side by side: each against their numbers, then the trade-offs in the
                                   order of their priorities. No score, no winner; equity never counts
   offer <id> draft --kind ${OFFER_NOTE_KINDS.join("|")}
@@ -153,8 +153,8 @@ async function showCommand(app: App, out: Out): Promise<void> {
 }
 
 async function recordCommand(app: App, text: string | undefined, f: Flags, out: Out): Promise<void> {
-  const terms = text !== undefined ? parseOfferYaml(text) : undefined;
-  const r = await recordEvent(app.dir, { kind: "offer", ...(f.on ? { at: f.on } : {}), ...(f.deadline ? { deadline: f.deadline } : {}), ...(f.note ? { note: f.note } : {}), ...(terms ? { terms } : {}) });
+  const { terms, gone } = text !== undefined ? parseOfferChange(text) : { terms: undefined, gone: [] };
+  const r = await recordEvent(app.dir, { kind: "offer", ...(f.on ? { at: f.on } : {}), ...(f.deadline ? { deadline: f.deadline } : {}), ...(f.note ? { note: f.note } : {}), ...(terms ? { terms } : {}), ...(gone.length ? { gone } : {}) });
   const o = offerOut(offerOf(app, r.tracked), await prefs());
   const coming = dueFor(r.tracked).filter((d) => d.kind === "offer-deadline");
   const human = [

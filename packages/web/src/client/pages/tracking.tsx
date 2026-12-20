@@ -190,6 +190,12 @@ function DueActions({ d, job, save, busy, href, write }: { d: Due; job: number; 
           {button("Stop waiting", { kind: "end", outcome: "no-reply" }, true)}
         </>
       );
+    case "offer-deadline":
+      return (
+        <a className="btn" href={`#/offers/${job}`}>
+          Go through the offer
+        </a>
+      );
     default:
       return open ? <>{open}</> : null;
   }
@@ -279,7 +285,7 @@ function Record({ what, save, busy, error, close, offer }: { what: Adding; save:
         offer ? "The offer changed" : "You have an offer",
         () => ({ kind: "offer", ...(on ? { deadline: on } : {}), note }),
         <>
-          <p className="small">Take your time: nothing here is an answer to them. To go through the pay and terms, ask your agent.</p>
+          <p className="small">Take your time: nothing here is an answer to them. Once it's saved, you can go through the pay and terms.</p>
           <div className="fields">
             <When id="rec-at" label="Which day?" value={at} set={setAt} />
             <Day id="rec-deadline" label="When do they need an answer by? (if they said)" value={on} set={setOn} />
@@ -492,6 +498,13 @@ export function Track({ who, id, write, onChange, notes }: { who: Who; id: numbe
       <p>
         <b>{where(t)}</b>
       </p>
+      {t.offer && !ended && !due.some((d) => d.kind === "offer-deadline") && (
+        <div className="actions">
+          <a className="btn" href={`#/offers/${id}`}>
+            Go through the offer
+          </a>
+        </div>
+      )}
       {t.ended?.reason && <p className="small">{t.ended.reason}</p>}
       {t.adClosed && !ended && <p className="small">The ad has closed since. That isn't a no: they may still be choosing.</p>}
       <p className="small" role="status">
@@ -515,7 +528,7 @@ export function Track({ who, id, write, onChange, notes }: { who: Who; id: numbe
           <p>{upper(dueSays(d))}</p>
           <DueNote d={d} />
           {d.kind === "how-did-it-go" && <p className="small">Choose Update beside it, below.</p>}
-          {d.kind !== "how-did-it-go" && d.kind !== "offer-deadline" && (
+          {d.kind !== "how-did-it-go" && (
             <div className="actions">
               <DueActions d={d} job={id} save={save} busy={a.busy} write={setWant} />
               {d.nobody && (

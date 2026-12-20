@@ -58,7 +58,7 @@ export const UK_RULES = {
     why: "a sponsored offer below it may not get a visa: check with the employer",
     salary: 41700,
     source: "https://www.gov.uk/skilled-worker-visa/your-job",
-    asOf: "2026-12-05",
+    asOf: "2026-12-20",
   },
   unfairDismissal: {
     id: "unfair-dismissal",
@@ -67,7 +67,7 @@ export const UK_RULES = {
     months: 6,
     from: "2027-01-01",
     source: "https://www.gov.uk/government/publications/employment-rights-bill-factsheets/unfair-dismissal",
-    asOf: "2026-12-05",
+    asOf: "2026-12-20",
   },
   salarySacrifice: {
     id: "salary-sacrifice",
@@ -84,6 +84,13 @@ export const UK_RULES = {
     why: "a non-compete can stop them taking a similar job for months after leaving: worth asking to shorten or remove",
     source: "https://www.gov.uk/government/publications/reform-of-non-compete-clauses-in-employment-contracts-working-paper",
     asOf: "2026-12-05",
+  },
+  conditionalOffer: {
+    id: "conditional-offer",
+    what: "A conditional offer can be withdrawn if its conditions aren't met; accepting an unconditional one, even out loud, makes a binding contract",
+    why: "handing in notice on a conditional offer risks having neither job",
+    source: "https://www.gov.uk/job-offers-your-rights/job-offers-and-withdrawals",
+    asOf: "2026-12-20",
   },
   writtenStatement: {
     id: "written-statement",
