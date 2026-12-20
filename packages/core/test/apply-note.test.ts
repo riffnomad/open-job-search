@@ -36,7 +36,7 @@ function fake(answers: unknown[], prompts: string[] = []): LLMProvider {
     },
   } as unknown as LLMProvider;
 }
-const check = async (d: Draft) => checkDraft(d, { pack, known: [...noteKnown(t), ...Object.values(d.given ?? {})] });
+const check = async (d: Draft) => checkDraft(d, { pack, known: [...noteKnown(t), ...Object.values(d.given ?? {}).map(String)] });
 const line = (text: string, from: string[] = []) => ({ text, from });
 
 describe("the AI as the writer of a note", () => {

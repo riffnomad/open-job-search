@@ -11,10 +11,13 @@ import type { TrackView } from "./tracking.tsx";
 
 export type Kind = "cv" | "letter" | "answers";
 export type NoteKind = "checkin" | "thanks" | "reply" | "withdraw";
-export type AnyKind = Kind | NoteKind | "message";
+/** Notes about an offer (offernotes.tsx). */
+export type OfferNoteKind = "time" | "written" | "counter" | "terms" | "accept" | "decline" | "extend" | "counter-offer";
+export type AnyKind = Kind | NoteKind | OfferNoteKind | "message";
 
 export const NAME: Record<Kind, string> = { cv: "CV", letter: "Cover letter", answers: "Form answers" };
-export const THE: Record<AnyKind, string> = { cv: "the CV", letter: "the letter", answers: "the answers", checkin: "the check-in", thanks: "the thank-you", reply: "the answer", withdraw: "the note to withdraw", message: "the message" };
+export const THE: Record<AnyKind, string> = { cv: "the CV", letter: "the letter", answers: "the answers", checkin: "the check-in", thanks: "the thank-you", reply: "the answer", withdraw: "the note to withdraw", message: "the message", time: "the note asking for time", written: "the note asking for it in writing", counter: "the note asking for more", terms: "the note about the terms", accept: "the note to accept", decline: "the note to decline", extend: "the note asking for more time", "counter-offer": "the answer to your employer" };
+const ABOUT_OFFER: AnyKind[] = ["time", "written", "counter", "terms", "accept", "decline", "extend", "counter-offer"];
 const isNote = (k: AnyKind) => k !== "cv" && k !== "letter" && k !== "answers";
 
 export interface LineView {
@@ -275,7 +278,7 @@ export function LineRow({ c, kind, draft, line, n, busy, rewrite }: { c: DraftCt
         <ErrorBox error={a.error} />
         {!mode && (
           <div className="line-tools">
-            <Tag kind={STATE[line.state].kind}>{kind === "message" && line.state === "process" ? "Not about your experience" : STATE[line.state].say}</Tag>
+            <Tag kind={STATE[line.state].kind}>{line.state !== "process" ? STATE[line.state].say : kind === "message" ? "Not about your experience" : ABOUT_OFFER.includes(kind) ? "Nothing from your profile" : STATE.process.say}</Tag>
             <button type="button" className="link" disabled={busy} onClick={() => setMode("edit")} aria-label={`Edit ${name}`}>
               Edit
             </button>
@@ -378,24 +381,15 @@ export function Finish({ c, kind, draft, more }: { c: DraftCtx; kind: AnyKind; d
   );
 }
 
-export const PARTS: Record<AnyKind, (l: LineView) => string> = {
-  cv: (l) => (l.under ? `${l.section}: ${l.under}` : l.section),
-  letter: (l) => l.section,
-  answers: () => "",
-  checkin: () => "",
-  thanks: () => "",
-  reply: () => "",
-  withdraw: () => "",
-  message: () => "",
-};
+/** The part of the draft a line goes under: only a CV and a letter have any. */
+const partOf = (kind: AnyKind, l: LineView) => (kind === "cv" && l.under ? `${l.section}: ${l.under}` : kind === "cv" || kind === "letter" ? l.section : "");
 
 export function DraftLines({ c, kind, draft, finish }: { c: DraftCtx; kind: AnyKind; draft: DraftView; /** Another thing to do once every line passes. */ finish?: ReactNode }) {
   const t = useTask(() => c.reload());
-  const part = PARTS[kind];
   const problems = draft.lines.filter((l) => l.state === "problem").length;
   const groups: { title: string; lines: { line: LineView; n: number }[] }[] = [];
   draft.lines.forEach((line, n) => {
-    const title = part(line);
+    const title = partOf(kind, line);
     const g = groups.find((x) => x.title === title);
     if (g) g.lines.push({ line, n });
     else groups.push({ title, lines: [{ line, n }] });

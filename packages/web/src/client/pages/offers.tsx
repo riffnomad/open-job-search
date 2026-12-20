@@ -10,6 +10,7 @@ import type { Who } from "../main.tsx";
 import { ErrorBox, isStale, Loading, Notice, plural, Tag, Title, useAction, useLoad } from "../ui.tsx";
 import { day } from "../words.ts";
 import { costLine, useTask } from "./draft.tsx";
+import { OfferNotes, type OfferNotesData } from "./offernotes.tsx";
 import { Day, When } from "./tracking.tsx";
 
 interface Weighed {
@@ -21,10 +22,8 @@ interface Weighed {
   raise: { ask: boolean; says: string; source?: string; asOf?: string; old?: boolean }[];
 }
 type Terms = Record<string, unknown> & { currency?: string; period?: string; how?: string; other?: string[]; deadline?: string };
-interface OfferPage {
-  role: { roleId: number; title: string; company: string };
+interface OfferPage extends OfferNotesData {
   state: string;
-  seen: number;
   currency: string;
   offer: (Weighed & { at: string; deadline?: string; note?: string; terms?: Terms; lines: { says: string; written?: boolean }[]; changes: { at: string; changed: string[] }[] }) | null;
   cost?: number;
@@ -525,14 +524,19 @@ export function Offer({ who, id }: { who: Who; id: string }) {
   const v = fresh ?? data;
   if (!v) return error ? <ErrorBox error={error} /> : <Loading />;
   const o = v.offer;
+  const again = () => {
+    setFresh(undefined);
+    reload();
+  };
   const application = <a href={`#/applications/${id}`}>See the application</a>;
   if (v.state === "drafting" || v.state === "ended")
     return (
       <>
         <Title>Offer from {v.role.company}</Title>
         <p>
-          {v.state === "ended" ? "This application has ended." : "You haven't noted that you sent this application yet."} {application}
+          {v.accepted ? "You've accepted this one. Congratulations!" : v.state === "ended" ? "This application has ended." : "You haven't noted that you sent this application yet."} {application}
         </p>
+        {v.accepted && <OfferNotes v={v} who={who} reload={again} />}
       </>
     );
   const hasTerms = !!o?.lines.length;
@@ -553,10 +557,7 @@ export function Offer({ who, id }: { who: Who; id: string }) {
           key={v.seen}
           v={v}
           who={who}
-          reload={() => {
-            setFresh(undefined);
-            reload();
-          }}
+          reload={again}
           onSaved={(n) => {
             setFresh(n);
             setChanging(false);
@@ -606,8 +607,9 @@ export function Offer({ who, id }: { who: Who; id: string }) {
               </div>
             </div>
           </section>
-          <p className="small">
-            It's up to you whether to accept, ask for more or say no. For help writing to them about it, open your agent in this folder and say “help me answer this offer”. <a href="#/offers">See all your offers</a>
+          <OfferNotes v={v} who={who} reload={again} />
+          <p>
+            <a href="#/offers">See all your offers</a>
           </p>
         </>
       )}

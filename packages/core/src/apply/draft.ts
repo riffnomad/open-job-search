@@ -80,10 +80,22 @@ export const Draft = z.object({
   reason: z.enum(["market", "scope", "competing", "relational"]).optional(),
   /**
    * A note: what the person gave for it. The stage it's about, who it's to,
-   * what they want in it, and the message it answers. Their names and numbers
-   * count as known when it's checked.
+   * what they want in it, and the message it answers. About an offer: the
+   * one figure they're asking for, the day they'll answer by, and whether
+   * they're staying where they are. Their names and numbers count as known
+   * when it's checked.
    */
-  given: z.object({ stage: z.string().optional(), to: z.string().optional(), told: z.string().optional(), message: z.string().optional() }).optional(),
+  given: z
+    .object({
+      stage: z.string().optional(),
+      to: z.string().optional(),
+      told: z.string().optional(),
+      message: z.string().optional(),
+      number: z.number().positive().optional(),
+      on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      staying: z.boolean().optional(),
+    })
+    .optional(),
   message: MessageGiven.optional(),
   /** They chose to mention their current pay: never otherwise. */
   currentPay: z.literal("shared").optional(),

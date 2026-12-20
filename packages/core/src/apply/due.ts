@@ -15,7 +15,7 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import type { NoteKind } from "./draft.ts";
-import { termNumbers } from "../offers/terms.ts";
+import { termNumbers, termsText } from "../offers/terms.ts";
 import { roleWithAds } from "../jobs/adtext.ts";
 import type { Band } from "../jobs/combine.ts";
 import { savedFit } from "../jobs/searchfit.ts";
@@ -158,7 +158,7 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
  * and numbers must be among these, or the person checks them.
  */
 export function noteKnown(t: Tracked): string[] {
-  const days = uniq([...t.sent.map((s) => s.at), ...t.events.map((e) => e.at), ...t.stages.flatMap((s) => [s.on, s.heardBy, s.doneAt]), t.offer?.deadline].map((d) => d?.slice(0, 10)));
+  const days = uniq([...t.sent.map((s) => s.at), ...t.events.map((e) => e.at), ...t.stages.flatMap((s) => [s.on, s.heardBy, s.doneAt]), t.offer?.deadline, t.offer?.terms?.start?.on.match(/^\d{4}-\d{2}-\d{2}$/)?.[0]].map((d) => d?.slice(0, 10)));
   const spoken = days.map((d) => {
     const x = date(d);
     return `${d} ${x.getUTCDate()} ${MONTHS[x.getUTCMonth()]} ${x.getUTCFullYear()}`;
@@ -167,7 +167,7 @@ export function noteKnown(t: Tracked): string[] {
   // What they told us after a stage: who it was with, what was asked and discussed, so a thank-you can name it.
   const debriefs = t.debriefs.flatMap((d) => [d.with, ...(d.asked ?? []), ...(d.cared ?? []), ...(d.promised ?? []), d.note]);
   // The offer's terms, so a note about it can say them back.
-  const offer = t.offer?.terms ? termNumbers(t.offer.terms).map((n) => n.toLocaleString("en-GB")) : [];
+  const offer = t.offer?.terms ? [...termNumbers(t.offer.terms).map((n) => n.toLocaleString("en-GB")), ...termsText(t.offer.terms)] : [];
   return uniq([...t.stages.flatMap((s) => [s.name, s.with, s.format]), ...debriefs, ...offer, ...t.contacts, ...t.replies.map((r) => r.from), ...t.sent.map((s) => s.how), ...spoken, ...times, ...WEEKDAYS, ...MONTHS]);
 }
 

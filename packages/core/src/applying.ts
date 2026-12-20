@@ -16,6 +16,7 @@ import { assembleCv, assembleLetter, checkPdfText, chooseTypst, cvText, INSTALL_
 import { applicationDir, isReady, latest, markSent, readChoices, readSent, recordClaims, type Sent, uncheckedLines, type Version, versionFile } from "./apply/store.ts";
 import { parseDay, today, tracked } from "./apply/track.ts";
 import { noteKnown } from "./apply/due.ts";
+import { spoken } from "./apply/note.ts";
 import { roleWithAds, type RoleAd } from "./jobs/adtext.ts";
 import { savedFacts } from "./jobs/rolefacts.ts";
 import { savedFit } from "./jobs/searchfit.ts";
@@ -108,8 +109,8 @@ export async function checkNoteFor(store: Store, w: SearchWho, s: Pick<Applicati
   const t = await tracked(s.dir);
   const offer = await offerDraftContext(personDir(w.env, w.person), join(searchesDir(w.env, w.person), w.search), s.role.roleId, t, { store: storePath(w.env) });
   const adPay = savedFacts(store, s.role.roleId)?.facts.pay?.value;
-  const { to, told, message } = draft.given ?? {};
-  return checkNote(draft, { pack: s.pack, known: [...noteKnown(t), ...offerKnown(offer, adPay), ...[to, told, message].filter((x) => x !== undefined)], offer });
+  const { to, told, message, number, on } = draft.given ?? {};
+  return checkNote(draft, { pack: s.pack, known: [...noteKnown(t), ...offerKnown(offer, adPay), ...[to, told, message, number?.toLocaleString("en-GB"), on && `${on} ${spoken(on)}`].filter((x) => x !== undefined)], offer });
 }
 
 /**

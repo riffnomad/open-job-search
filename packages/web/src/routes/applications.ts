@@ -33,6 +33,7 @@ import {
   formChecklist,
   formPay,
   isNoteKind,
+  isOfferNoteKind,
   isShortKind,
   isReady,
   judgeVersion,
@@ -44,6 +45,13 @@ import {
   readForm,
   readFormText,
   noteNeeds,
+  offerDraftContext,
+  OFFER_NOTE_KINDS,
+  type OfferNoteKind,
+  personDir,
+  searchesDir,
+  storePath,
+  rewriteOfferNoteLine,
   readSent,
   recentTasks,
   recordClaims,
@@ -82,8 +90,8 @@ import { HttpError, jsonBody, who, whoFromQuery, type Env, type Routes, type Who
 
 export type SearchWho = { env: Env; person: string; search: string };
 type Kind = (typeof SENT_KINDS)[number];
-/** Everything the AI drafts line by line: what goes with an application, the notes after it, and messages to people who could help. */
-type AnyKind = Kind | WrittenNote | "message";
+/** Everything the AI drafts line by line: what goes with an application, the notes after it and about an offer, and messages to people who could help. */
+type AnyKind = Kind | WrittenNote | OfferNoteKind | "message";
 
 const MAX_PDF = 10 * 1024 * 1024;
 const MAX_FORM_TEXT = 60_000;
@@ -108,8 +116,8 @@ const noteOf = (raw: unknown): WrittenNote => {
   if (!(WRITTEN_NOTES as readonly unknown[]).includes(raw)) throw new HttpError(400, "Say which note: checkin, thanks, reply or withdraw.");
   return raw as WrittenNote;
 };
-const anyKindOf = (raw: unknown): AnyKind => ((WRITTEN_NOTES as readonly unknown[]).includes(raw) ? (raw as WrittenNote) : kindOf(raw));
-const THE: Record<AnyKind, string> = { cv: "the CV", letter: "the letter", answers: "the answers", checkin: "the check-in", thanks: "the thank-you", reply: "the answer", withdraw: "the note to withdraw", message: "the message" };
+const anyKindOf = (raw: unknown): AnyKind => (([...WRITTEN_NOTES, ...OFFER_NOTE_KINDS] as readonly unknown[]).includes(raw) ? (raw as WrittenNote | OfferNoteKind) : kindOf(raw));
+export const THE: Record<AnyKind, string> = { cv: "the CV", letter: "the letter", answers: "the answers", checkin: "the check-in", thanks: "the thank-you", reply: "the answer", withdraw: "the note to withdraw", message: "the message", time: "the note asking for time", written: "the note asking for it in writing", counter: "the note asking for more", terms: "the note about the terms", accept: "the note to accept", decline: "the note to decline", extend: "the note asking for more time", "counter-offer": "the answer to your employer" };
 
 /** Words from the page: trimmed, undefined when empty, refused when too long. */
 export function words(raw: unknown, max = MAX_TEXT): string | undefined {
@@ -132,6 +140,12 @@ export async function versionOn(s: ApplicationSetup, kind: AnyKind, base: unknow
   if (!v) throw new HttpError(422, "There's nothing written yet.");
   if (v.version !== base) throw new HttpError(409, "There's a newer version than the one on this page. Reload to see it.", { stale: true });
   return v;
+}
+
+/** What a note about an offer draws on: where the application stands, and the offers recorded. */
+export async function offerFor(store: Store, w: SearchWho, s: ApplicationSetup) {
+  const t = await tracked(s.dir);
+  return { tracked: t, offer: await offerDraftContext(personDir(w.env, w.person), join(searchesDir(w.env, w.person), w.search), s.role.roleId, t, { store: storePath(w.env) }) };
 }
 
 /** A changed draft as a new version: checked by code, with the verdicts that still hold. */
@@ -163,6 +177,8 @@ export const usageOnly = (t: TaskContext): TaskContext["onEvent"] => (e) => {
 /** A finding in words for the person: a note's checks are worded for their agent. */
 function says(f: Finding, kind: string): string {
   if (!isShortKind(kind)) return f.message;
+  // About the whole note, not a name or number in a line.
+  if (f.check === "known" && f.line === undefined) return f.message.replace("they'll", "you'll");
   switch (f.check) {
     case "known":
       return `${f.message.split(": not a ")[0]}: ${kind === "message" ? "not something you gave for it" : "not recorded for this application"}, so make sure it's right`;
@@ -170,6 +186,14 @@ function says(f: Finding, kind: string): string {
       return f.level === "warn" ? "it says what you've done, with no line of your profile behind it, so make sure it's true as written" : f.message;
     case "filler":
       return `${f.message.split(": give a reason")[0]} says little: give a reason to write instead`;
+    case "counter":
+      return f.message
+        .replace(/ they chose$/, " you chose. To ask for a different figure, start it again")
+        .replace("the number they're asking for", "the figure you're asking for")
+        .replace("what they'd be offered", "what you'd be offered")
+        .replace("their own minimum", "your own minimum")
+        .replace(/: check with them$/, "")
+        .replace(/ \(draft: \w+\)$/, "");
     case "other-offer":
       return "it mentions another offer, and none is recorded here. Only mention one you really have";
     case "current-pay":
@@ -217,13 +241,13 @@ export function versionView(store: Store, s: ApplicationSetup, v: Version) {
 }
 
 /** Notes drafted and not sent yet: the latest of each kind, until they say they've sent it. */
-async function notesView(store: Store, s: ApplicationSetup, t: Tracked) {
+export async function notesView<K extends WrittenNote | OfferNoteKind>(store: Store, s: ApplicationSetup, t: Tracked, kinds: readonly K[]) {
   const out = [];
-  for (const kind of WRITTEN_NOTES) {
+  for (const kind of kinds) {
     const v = await latest(s.dir, kind);
     const given = v?.draft.given ?? {};
     if (!v || t.events.some((e) => e.kind === "note-sent" && e.note === kind && e.stage === given.stage && e.recorded >= v.at)) continue;
-    out.push({ kind, ...given, ...versionView(store, s, v) });
+    out.push({ kind, ...given, ...(v.draft.reason ? { reason: v.draft.reason } : {}), ...versionView(store, s, v) });
   }
   return out;
 }
@@ -255,7 +279,7 @@ async function applicationView(store: Store, w: SearchWho, s: ApplicationSetup) 
     writeCost,
     sent: await readSent(s.dir),
     state: t.state,
-    notes: await notesView(store, s, t),
+    notes: await notesView(store, s, t, WRITTEN_NOTES),
     noteCost: costEach(store, s.person, "apply-write-note", () => 1),
   };
 }
@@ -295,7 +319,7 @@ export async function samplesFor(w: SearchWho, s: ApplicationSetup): Promise<str
 }
 
 const fileName = (s: string) => s.normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
-const FILE_WORD: Record<AnyKind, string> = { cv: "CV", letter: "Cover-letter", answers: "Form-answers", checkin: "Check-in", thanks: "Thank-you", reply: "Answer", withdraw: "Withdrawal", message: "Message" };
+const FILE_WORD: Record<AnyKind, string> = { cv: "CV", letter: "Cover-letter", answers: "Form-answers", checkin: "Check-in", thanks: "Thank-you", reply: "Answer", withdraw: "Withdrawal", message: "Message", time: "Time-to-decide", written: "Offer-in-writing", counter: "Asking-for-more", terms: "Offer-terms", accept: "Acceptance", decline: "Declining", extend: "More-time", "counter-offer": "Answer-to-employer" };
 
 /** Starts a piece of AI work for this person's search, to follow from the page. */
 export const taskFor = (store: Store, w: SearchWho) => (kind: string, title: string, run: (t: TaskContext) => Promise<unknown>) => Response.json({ task: startTask(store, { person: w.person, search: w.search, kind, title }, run).id }, { status: 202 });
@@ -347,7 +371,7 @@ export async function changeDraft({ store, w, s, kind, action, body }: { store: 
     return task("apply-rewrite", `Rewriting a line for ${at}`, async (t) => {
       t.step(`${ai.id} is rewriting it`);
       const o = { draft: v.draft, line: body.line as number, ask, pack: s.pack, call: { signal: t.signal, onEvent: usageOnly(t) } };
-      const draft = kind === "message" ? await rewriteMessageLine(ai, { ...o, tracked: await applicationTrack(w, s) }) : isNoteKind(kind) ? await rewriteNoteLine(ai, { ...o, tracked: await tracked(s.dir) }) : await rewriteLine(ai, { ...o, adText: s.adText });
+      const draft = kind === "message" ? await rewriteMessageLine(ai, { ...o, tracked: await applicationTrack(w, s) }) : isOfferNoteKind(kind) ? await rewriteOfferNoteLine(ai, { ...o, ...(await offerFor(store, w, s)) }) : isNoteKind(kind) ? await rewriteNoteLine(ai, { ...o, tracked: await tracked(s.dir) }) : await rewriteLine(ai, { ...o, adText: s.adText });
       return { version: (await keep(store, w, s, draft, ai.id, await versionOn(s, kind, v.version))).version };
     });
   }

@@ -4,7 +4,10 @@
  * offers side by side. The sums and rules are core's, the same as `ojs
  * offer`. The AI only reads a letter they give it, every term held to the
  * letter's words, and nothing is kept until they press Save: the letter
- * itself never is. No score, no winner, nothing sent.
+ * itself never is. No score, no winner.
+ *
+ * Notes about an offer are drafted from what they say and the figure and
+ * reason they choose. They send them themselves.
  */
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,7 +16,15 @@ import {
   compareOffers,
   equityText,
   extractText,
+  checkNoteFor,
+  type Draft,
   hideFor,
+  howOf,
+  isOfferNoteKind,
+  OFFER_NOTE_KINDS,
+  offerNoteNeeds,
+  UK_RULES,
+  writeOfferNote,
   LETTER_MAX,
   letterTermName,
   money,
@@ -42,7 +53,7 @@ import {
   tracked,
 } from "@ojs/core";
 import { HttpError, jsonBody, who, whoFromQuery, type Routes } from "../context.ts";
-import { aiFor, costEach, searchWho, setupFor, taskFor, usageOnly, words } from "./applications.ts";
+import { aiFor, costEach, keep, notesView, offerFor, samplesFor, searchWho, setupFor, taskFor, THE, usageOnly, words } from "./applications.ts";
 import { dayOf, plainly, searchApps } from "./tracking.ts";
 
 const MAX_PDF = 10 * 1024 * 1024;
@@ -70,12 +81,14 @@ function worth(o: OfferOut): { what: string; is: string; note?: string }[] {
   return out;
 }
 
+/** Days as people say them: "18 January 2027". */
+const inWords = (text: string) => text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }));
+
 /** A core line said on the page: no command names, days in words. */
 const plain = (text: string) =>
-  `${text[0]!.toUpperCase()}${text.slice(1)}`
+  inWords(`${text[0]!.toUpperCase()}${text.slice(1)}`)
     .replace(/ \(draft: \w+\)$/, "")
     .replace(/^Equity\b/, "Shares or options")
-    .replace(/\b\d{4}-\d{2}-\d{2}\b/g, (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }))
     .replace(/[^.?]$/, "$&.");
 
 function offerView(o: OfferOut, prefs: Preferences) {
@@ -129,7 +142,7 @@ function changeFrom(t: Tracked, terms: OfferTerms, deadline: string | undefined,
 
 /** The terms in plain lines, each with whether it's in writing. */
 const linesOf = (terms: OfferTerms | undefined) =>
-  terms ? termsText(terms).map((l) => ({ says: l.replace(/ \((?:told|written)\)$/, ""), ...(l.startsWith("Also: ") ? {} : { written: l.endsWith("(written)") }) })) : [];
+  terms ? termsText(terms).map((l) => ({ says: inWords(l.replace(/ \((?:told|written)\)$/, "")), ...(l.startsWith("Also: ") ? {} : { written: l.endsWith("(written)") }) })) : [];
 
 async function oneView(store: Store, w: SearchWho, id: number) {
   const s = await setupFor(store, w, id);
@@ -143,6 +156,51 @@ async function oneView(store: Store, w: SearchWho, id: number) {
     offer: t.state === "offer" && t.offer ? { at: t.offer.at, deadline: t.offer.deadline, note: t.offer.note, terms: t.offer.terms, lines: linesOf(t.offer.terms), changes: t.offer.revisions.map((r) => ({ at: r.at, changed: r.changed.map((k) => TERM_NAMES[k]) })), ...offerView(offerOut(offerIn(s.role, t), prefs), prefs) } : null,
     cost: costEach(store, w.person, "offer-letter", () => 1),
     letterMax: LETTER_MAX,
+    ...(await notesOn(store, w, s, t, prefs)),
+  };
+}
+
+/** Accepted, and gone from the list of offers: their own employer may still offer more to keep them. */
+const tookIt = (t: Tracked) => t.ended?.outcome === "accepted";
+
+/** What the notes about this offer need: drafts not sent yet, and what to say before each kind. */
+async function notesOn(store: Store, w: SearchWho, s: Awaited<ReturnType<typeof setupFor>>, t: Tracked, prefs: Preferences) {
+  const terms = t.offer?.terms;
+  const changed = t.events.filter((e) => e.kind === "offer").at(-1)?.recorded ?? "";
+  const since = t.events.slice(t.events.map((e) => e.kind).lastIndexOf("reopen") + 1);
+  const ask = prefs.salary?.ask;
+  const sameMoney = prefs.salary?.currency === (terms?.currency ?? "GBP") && prefs.salary?.period === (terms?.period ?? "year");
+  return {
+    notes: (await notesView(store, s, t, t.state === "offer" ? OFFER_NOTE_KINDS : tookIt(t) ? (["counter-offer"] as const) : [])).map((n) => ({ ...n, ...(n.kind !== "counter-offer" && n.at < changed ? { outOfDate: true } : {}) })),
+    noteCost: costEach(store, w.person, "offer-note", () => 1),
+    accepted: tookIt(t),
+    people: (await searchApps({ ...w, personDir: personDir(w.env, w.person) } as Parameters<typeof searchApps>[0])).find((a) => a.roleId === s.role.roleId)?.people ?? [],
+    sent: since.flatMap((e) => (e.kind === "note-sent" && isOfferNoteKind(e.note) ? [{ kind: e.note, at: e.at }] : [])),
+    asking: {
+      money: { currency: terms?.currency ?? prefs.salary?.currency ?? "GBP", period: terms?.period ?? "year" },
+      ...(ask !== undefined && sameMoney ? { yours: money(ask, prefs.salary?.currency) } : {}),
+      otherOffers: (await offerFor(store, w, s)).offer.competing.length,
+    },
+    accepting: {
+      told: terms ? TERM_KEYS.filter((k) => terms[k] !== undefined && howOf(terms, k) === "told").map((k) => TERM_NAMES[k]) : [],
+      ...(terms?.conditions ? { conditional: terms.conditions.conditional } : {}),
+      rule: UK_RULES.conditionalOffer.source,
+    },
+  };
+}
+
+const REASONS = ["market", "scope", "competing", "relational"] as const;
+
+/** What they gave for a note about an offer, each held to what it can be. */
+function givenFrom(body: Record<string, unknown>): { given: NonNullable<Draft["given"]>; reason?: Draft["reason"] } {
+  const [to, told] = [words(body.to, 300), words(body.told, 2000)];
+  const on = dayOf(body.on, "The day you'll answer by");
+  const number = body.number;
+  if (number !== undefined && number !== null && (typeof number !== "number" || !(number > 0) || number > 1e9)) throw new HttpError(400, "The pay you'll ask for should be a number.");
+  const reason = REASONS.find((r) => r === body.reason);
+  return {
+    given: { ...(to ? { to } : {}), ...(told ? { told } : {}), ...(on ? { on } : {}), ...(typeof number === "number" ? { number } : {}), ...(typeof body.staying === "boolean" ? { staying: body.staying } : {}) },
+    ...(reason ? { reason } : {}),
   };
 }
 
@@ -167,7 +225,7 @@ const canHaveOffer = (t: Tracked) => {
 
 export const offerRoutes: Routes = async (req, url, { env, store }) => {
   if (url.pathname === "/api/offers" && req.method === "GET") return Response.json(await listView(searchWho(whoFromQuery(env, url))));
-  const m = url.pathname.match(/^\/api\/offers\/(\d+)(?:\/(save|read|read\/upload))?$/);
+  const m = url.pathname.match(/^\/api\/offers\/(\d+)(?:\/(save|read|read\/upload|note))?$/);
   if (!m) return undefined;
   const id = Number(m[1]);
   if (req.method === "GET") return m[2] ? undefined : Response.json(await oneView(store, searchWho(whoFromQuery(env, url)), id));
@@ -220,6 +278,25 @@ export const offerRoutes: Routes = async (req, url, { env, store }) => {
   }
 
   const s = await setupFor(store, w, id);
+  if (m[2] === "note") {
+    const kind = body.kind;
+    if (typeof kind !== "string" || !isOfferNoteKind(kind)) throw new HttpError(400, "Say which note.");
+    const about = await offerFor(store, w, s);
+    if (!(kind === "counter-offer" && tookIt(about.tracked))) {
+      canHaveOffer(about.tracked);
+      if (about.tracked.state !== "offer") throw new HttpError(422, "Put in the offer first.");
+    }
+    const g = givenFrom(body);
+    const missing = offerNoteNeeds({ kind, ...g, ...about });
+    if (missing) throw new HttpError(400, `First, ${missing}.`);
+    const ai = await aiFor(w);
+    const samples = await samplesFor(w, s);
+    return taskFor(store, w)("offer-note", `Writing ${THE[kind]} for ${s.role.title} at ${s.role.company}`, async (run) => {
+      run.step(`${ai.id} is writing from what you said`);
+      const r = await writeOfferNote(ai, { kind, pack: s.pack, ...g, ...about, samples, check: (d) => checkNoteFor(store, w, s, d), call: { signal: run.signal, onEvent: usageOnly(run) }, onStep: (x) => run.step(x) });
+      return { version: (await keep(store, w, s, r.draft, ai.id)).version };
+    });
+  }
   // The terminal agent records things too: nothing goes on top of what this page hasn't shown.
   if ((await readTrack(s.dir)).length !== body.seen) throw new HttpError(409, "Something else has been recorded since this page loaded. Reload to see it.", { stale: true });
   const t = await tracked(s.dir);
