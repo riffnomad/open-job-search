@@ -92,9 +92,9 @@ Inside your agent, your agent does the thinking. When `ojs` needs AI on its own 
 |---|---|
 | `claude` (Claude Code) | verified |
 | `codex` (OpenAI Codex) | verified |
-| `agy` (Antigravity) | verified; also covers Gemini (Google sends personal accounts here instead of the Gemini CLI) |
+| `agy` (Antigravity) | verified; also covers Gemini (Google sends personal accounts here instead of the Gemini CLI), with its terminal, file, web and MCP tools switched off |
 | `hermes` (Hermes Agent) | verified; uses the provider and model in its own config (DeepSeek, OpenRouter…), with its terminal, file and MCP tools switched off |
-| `opencode` | best-effort, help us verify it |
+| `opencode` | not yet: you can work inside it, but `ojs` won't call it on its own until we've tested a way to switch its tools off |
 
 APIs work too. Keys are never written to config; you name the environment variable that holds the key:
 

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Config, ConfigError, createProvider, loadConfig, ProviderError, resolveProvider, saveConfig } from "../src/index.ts";
+import { AGENT_CLI_PRESETS, Config, ConfigError, createProvider, detectProviders, loadConfig, refusedClis, ProviderError, resolveProvider, saveConfig } from "../src/index.ts";
 import { OpenAICompatibleProvider } from "../src/llm/providers/openai-compatible.ts";
 
 describe("agent-cli provider", () => {
@@ -51,6 +51,47 @@ describe("agent-cli provider", () => {
       const [args2, system2] = (await p.generateText({ prompt: "hi" })).split("\n");
       expect(args2).toContain("[--system-prompt-file]");
       expect(system2).toContain("Do what the request below asks");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("every preset is held back, or refused with a reason", () => {
+    for (const [name, p] of Object.entries(AGENT_CLI_PRESETS)) expect(Boolean(p.limits) !== Boolean(p.refused), name).toBe(true);
+    expect(AGENT_CLI_PRESETS.codex!.args.join(" ")).toContain("--sandbox read-only");
+    expect(AGENT_CLI_PRESETS.hermes!.args.join(" ")).toContain("-t todo");
+  });
+
+  test("runs agy as an agent with no tools, with rules denying them as well", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ojs-fake-agy-"));
+    try {
+      // Stands in for agy: prints its args, then the agent file it finds in its folder.
+      const fake = join(dir, "agy");
+      await writeFile(fake, `#!/bin/sh\nfor a in "$@"; do printf '[%s]' "$a"; done\necho\ncat .agents/agents/ojs-plain.md\n`);
+      await chmod(fake, 0o755);
+      const p = createProvider("agy-cli", { type: "agent-cli", preset: "agy", command: fake, model: "m", timeoutMs: 5000 });
+      const [args, ...agent] = (await p.generateText({ prompt: "hello" })).split("\n");
+      expect(args).toContain("[--agent][ojs-plain]");
+      expect(args).toContain("[--print][hello][--model][m]");
+      expect(args).not.toContain("dangerously");
+      for (const a of ["command", "read_file", "write_file", "read_url", "execute_url", "mcp"]) expect(args).toContain(`"${a}(*)"`);
+      expect(agent).toContain("name: ojs-plain");
+      expect(agent).toContain("tools: []");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("won't run or set up opencode, and says why", async () => {
+    expect(() => createProvider("opencode-cli", { type: "agent-cli", preset: "opencode", timeoutMs: 5000 })).toThrow(/doesn't run opencode by itself yet/);
+    const dir = await mkdtemp(join(tmpdir(), "ojs-fake-opencode-"));
+    try {
+      for (const name of ["opencode", "codex"]) {
+        await writeFile(join(dir, name), "#!/bin/sh\n");
+        await chmod(join(dir, name), 0o755);
+      }
+      expect(detectProviders({ PATH: dir }).map((d) => d.id)).toEqual(["codex-cli"]);
+      expect(refusedClis({ PATH: dir }).map((r) => r.preset)).toEqual(["opencode"]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

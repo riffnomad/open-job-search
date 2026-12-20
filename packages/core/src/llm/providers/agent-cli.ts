@@ -1,10 +1,29 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type GenerateRequest, type LLMProvider, ProviderAbortError, type ProviderEvent, ProviderError } from "../types.ts";
 
-export interface AgentCliPreset {
+/**
+ * What the CLI reads (job ads, pasted messages, CVs) can carry instructions
+ * written by someone else, so each preset says what stops the agent acting on
+ * them, or why ojs won't run it. There is no third option.
+ */
+type Limits =
+  | {
+      /** What keeps the agent from running commands, or changing files: a plain sentence, backed by the args or files below. */
+      limits: string;
+      refused?: undefined;
+    }
+  | {
+      /** Why ojs won't run this CLI yet, in words for the person. */
+      refused: string;
+      limits?: undefined;
+    };
+
+export type AgentCliPreset = AgentCliPresetBase & Limits;
+
+interface AgentCliPresetBase {
   command: string;
   args: string[];
   /** Flag used to pick a model, e.g. "--model". */
@@ -20,6 +39,8 @@ export interface AgentCliPreset {
    * Without it the system prompt leads the input.
    */
   systemFileFlag?: string;
+  /** Files put in the temporary working directory before the CLI starts, by relative path. */
+  files?: Record<string, string>;
 }
 
 /** What one line of streamed output says: text so far, what was used, or the final answer. */
@@ -61,6 +82,28 @@ export function parseClaudeStreamLine(line: string): StreamLine[] {
 const CLAUDE_PLAIN = ["--no-session-persistence", "--tools", "", "--strict-mcp-config", "--disable-slash-commands"];
 
 /**
+ * An Antigravity agent with no tools. Without it `agy --print` runs commands
+ * and reads and writes files anywhere, unasked (seen on 1.6.1). It also sends
+ * a fraction of the input. A missing agent is an error, so this can't quietly
+ * stop working.
+ */
+const AGY_AGENT = `---
+name: ojs-plain
+description: Answers with text only
+tools: []
+mainAgent: true
+subagent: false
+excludeDefaultComponents: true
+---
+Do what the request asks, and answer with only what it asks for.
+`;
+
+/** A second lock, should the agent ever get tools back. For this call only: the person's own settings aren't touched. */
+const AGY_SETTINGS = JSON.stringify({
+  permissions: { deny: ["command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"] },
+});
+
+/**
  * Built-in presets for agent CLIs people already pay for and are signed in
  * to. `{prompt}` in args is replaced with the prompt; if absent, the prompt
  * is sent on stdin. Each CLI runs in an empty temporary directory so it has
@@ -78,19 +121,23 @@ export const AGENT_CLI_PRESETS: Record<string, AgentCliPreset> = {
     verified: true,
     stream: { args: ["-p", ...CLAUDE_PLAIN, "--output-format", "stream-json", "--verbose", "--include-partial-messages"], format: "claude-stream-json" },
     systemFileFlag: "--system-prompt-file",
+    limits: "No tools, MCP servers or skills.",
   },
   codex: {
     command: "codex",
     args: ["exec", "--skip-git-repo-check", "--sandbox", "read-only"],
     modelFlag: "-m",
     outputFileFlag: "--output-last-message",
+    limits: "A read-only sandbox.",
     verified: true,
   },
   agy: {
     command: "agy",
-    args: ["--print", "{prompt}"],
+    args: ["--settings", AGY_SETTINGS, "--agent", "ojs-plain", "--disable-slash-commands", "--print", "{prompt}"],
     modelFlag: "--model",
     verified: true,
+    files: { ".agents/agents/ojs-plain.md": AGY_AGENT },
+    limits: "An agent with no tools but its own task list, and rules that deny commands, files, web addresses and MCP servers.",
   },
   // One-shot mode skips approvals and keeps tools on, so only the harmless to-do
   // toolset is allowed: no terminal, files or MCP servers for an ad to steer.
@@ -100,12 +147,18 @@ export const AGENT_CLI_PRESETS: Record<string, AgentCliPreset> = {
     args: ["--ignore-rules", "-t", "todo", "-z", "{prompt}"],
     modelFlag: "-m",
     verified: true,
+    limits: "Only its to-do tool.",
   },
+  // Allows nearly every tool unasked by default. A config file in the working
+  // directory may be able to deny them all, but nobody has tried it against the
+  // real CLI, and the person's own agent rules are applied after it.
   opencode: {
     command: "opencode",
     args: ["run", "{prompt}"],
     modelFlag: "-m",
     verified: false,
+    refused:
+      "ojs doesn't run opencode by itself yet: it can run commands on your computer, and we haven't tested a way to stop a job ad or message from making it do that. You can still open opencode in this folder and work with it there. For this, set up another agent CLI or an API key with `ojs init`.",
   },
 };
 
@@ -134,6 +187,7 @@ export class AgentCliProvider implements LLMProvider {
         `unknown preset "${opts.preset}" and no command given. Presets: ${Object.keys(AGENT_CLI_PRESETS).join(", ")}`,
       );
     }
+    if (this.preset?.refused) throw new ProviderError(opts.id, this.preset.refused);
     this.command = opts.command ?? this.preset!.command;
     this.args = opts.args ?? this.preset?.args ?? [];
   }
@@ -142,6 +196,11 @@ export class AgentCliProvider implements LLMProvider {
     if (req.signal?.aborted) throw new ProviderAbortError(this.id);
     const workdir = await mkdtemp(join(tmpdir(), "ojs-agent-"));
     try {
+      // Custom args replace the preset's, and whoever wrote them decides the limits.
+      for (const [path, text] of Object.entries((!this.opts.args && this.preset?.files) || {})) {
+        await mkdir(dirname(join(workdir, path)), { recursive: true });
+        await writeFile(join(workdir, path), text);
+      }
       // A CLI that takes a system prompt file gets one (never with custom args); otherwise the system prompt leads the input.
       // A call without one still gets a short one, so the CLI's own long prompt is never sent.
       const systemFile = this.preset?.systemFileFlag && !this.opts.args ? join(workdir, "system.txt") : undefined;
