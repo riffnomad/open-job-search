@@ -46,6 +46,13 @@ export function day(on: string, now: Date = new Date()): string {
   return on.length === 16 ? `${date}, ${on.slice(11)}` : date;
 }
 
+/** How long ago a day was: "today", "yesterday", "12 days ago". */
+export function ago(at: string, now: Date = new Date()): string {
+  const on = at.length > 10 ? new Date(at) : new Date(`${at}T00:00:00`);
+  const n = Math.round((Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - Date.UTC(on.getFullYear(), on.getMonth(), on.getDate())) / 86_400_000);
+  return n <= 0 ? "today" : n === 1 ? "yesterday" : `${n} days ago`;
+}
+
 /** What's due, in a sentence. */
 export function dueSays(d: DueItem & { at?: string }): string {
   const stage = d.stage?.name;
@@ -64,6 +71,27 @@ export function dueSays(d: DueItem & { at?: string }): string {
       return "it's been quiet for weeks. Keep waiting, or stop? Silence isn't a no, so it's up to you.";
     case "apply-by":
       return `applications close on ${day(d.until ?? d.on)}, and you haven't sent it yet.`;
+  }
+}
+
+/** The same in a few words, for a card. */
+export function dueShort(d: DueItem): string {
+  const stage = d.stage?.name;
+  switch (d.kind) {
+    case "checkin":
+      return d.nobody ? "a check-in, if you can find someone to write to" : "a short check-in";
+    case "thanks":
+      return `a thank-you after “${stage}”`;
+    case "prepare":
+      return `time to prepare for “${stage}”`;
+    case "how-did-it-go":
+      return `how did “${stage}” go?`;
+    case "offer-deadline":
+      return "your answer on the offer";
+    case "ask-no-reply":
+      return "quiet for weeks: keep waiting, or stop?";
+    case "apply-by":
+      return `applications close on ${day(d.until ?? d.on)}`;
   }
 }
 

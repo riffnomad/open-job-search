@@ -5,24 +5,139 @@
  * comes from, and nothing can be downloaded until every line passes. They
  * copy, download and send it themselves.
  */
-import { useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { get, upload } from "../api.ts";
 import type { Who } from "../main.tsx";
 import { Confirm, ErrorBox, Loading, Notice, Tag, Title, useAction, useLoad } from "../ui.tsx";
-import { day as onDay, OUTCOME, type Outcome } from "../words.ts";
+import { ago, day as onDay, dueShort, OUTCOME, type Outcome } from "../words.ts";
 import { type Kind, type FormItem, type AppView, type Ctx, NAME, day, costLine, Copy, useTask, send, DraftLines, Look, WriteAgain } from "./draft.tsx";
 import { Notes } from "./notes.tsx";
-import { AddSent, type NoteWanted, Track, type TrackView, When } from "./tracking.tsx";
+import { AddSent, type Due, Happened, type NoteWanted, Track, type TrackView, When } from "./tracking.tsx";
 
 interface ListView {
-  applications: { roleId: number; title: string; company: string; closed: boolean; parts: { kind: Kind; ready: boolean }[]; state: TrackView["state"]; next?: { name: string; on?: string }; outcome?: Outcome; sent?: { at: string; how: string } }[];
+  applications: {
+    roleId: number;
+    title: string;
+    company: string;
+    closed: boolean;
+    parts: { kind: Kind; ready: boolean }[];
+    state: TrackView["state"];
+    next?: { name: string; on?: string };
+    /** When they need an answer on the offer. */
+    deadline?: string;
+    /** The first thing due now. */
+    due?: Due;
+    outcome?: Outcome;
+    sent?: { at: string; how: string };
+    /** How much was recorded when this loaded, so nothing goes on top of what it hasn't shown. */
+    seen: number;
+  }[];
   toStart: { roleId: number; title: string; company: string; closesAt?: string }[];
 }
+type App = ListView["applications"][number];
+type Saved = ListView["toStart"][number];
 
-// ---- The list ----
+// ---- The list and the board ----
+
+type Layout = "list" | "board";
+const LAYOUT = "ojs.applications";
+const savedLayout = (): Layout => {
+  try {
+    return localStorage.getItem(LAYOUT) === "board" ? "board" : "list";
+  } catch {
+    return "list";
+  }
+};
+
+/** A column shows this many before "Show all". */
+const FIRST = 10;
+
+/** One application. On the board its column already says where it stands, so the card doesn't. */
+function AppCard({ a, board, happened }: { a: App; board?: boolean; happened: ReactNode }) {
+  const out = a.state !== "drafting" && a.state !== "ended";
+  const tag = a.state === "ended" ? <Tag>{a.outcome ? OUTCOME[a.outcome] : "Ended"}</Tag> : board ? null : a.state === "offer" ? <Tag kind="good">An offer</Tag> : a.state === "in-process" ? <Tag kind="info">Talking to you</Tag> : a.sent ? <Tag kind="good">Sent {day(a.sent.at)}</Tag> : null;
+  const closed = a.state === "drafting" && a.closed ? <Tag kind="caution">The ad has closed</Tag> : null;
+  const parts = a.state !== "drafting" ? [] : a.parts.length ? a.parts.map((p) => <Tag key={p.kind} kind={p.ready ? "good" : "info"}>{`${NAME[p.kind]}: ${p.ready ? "ready" : "in progress"}`}</Tag>) : [<Tag key="none">Nothing written yet</Tag>];
+  return (
+    <li className="card">
+      <h3>
+        <a id={`app-${a.roleId}`} href={`#/applications/${a.roleId}`}>
+          {a.title}
+        </a>
+      </h3>
+      <p className="small">{a.company}</p>
+      {a.next && a.due?.kind !== "how-did-it-go" && (
+        <p className="small">
+          Next: {a.next.name}
+          {a.next.on ? `, ${onDay(a.next.on)}` : ""}
+        </p>
+      )}
+      {a.deadline && <p className="small">They need an answer by {onDay(a.deadline)}</p>}
+      {board && out && a.sent && <p className="small">Sent {ago(a.sent.at)}</p>}
+      {(tag || closed || parts.length > 0) && (
+        <p className="buttons">
+          {tag}
+          {closed}
+          {parts}
+        </p>
+      )}
+      {a.due && (
+        <p className="small due">
+          <b>Due now:</b> {dueShort(a.due)}
+        </p>
+      )}
+      {out && <div className="actions">{happened}</div>}
+    </li>
+  );
+}
+
+function SavedCard({ j }: { j: Saved }) {
+  return (
+    <li className="card">
+      <h3>{j.title}</h3>
+      <p className="small">
+        {j.company}
+        {j.closesAt ? ` · closes ${day(j.closesAt)}` : ""}
+      </p>
+      <div className="actions">
+        <a className="btn" href={`#/applications/${j.roleId}`} aria-label={`Start applying for ${j.title} at ${j.company}`}>
+          Start
+        </a>
+      </div>
+    </li>
+  );
+}
+
+function Column({ title, cards }: { title: string; cards: ReactNode[] }) {
+  const [all, setAll] = useState(false);
+  return (
+    <section className="column">
+      <h2>
+        {title} ({cards.length})
+      </h2>
+      {cards.length ? <ul className="cards">{all ? cards : cards.slice(0, FIRST)}</ul> : <p className="small">None now</p>}
+      {cards.length > FIRST && (
+        <button type="button" className="quiet" aria-expanded={all} aria-label={`${all ? "Show fewer" : `Show all ${cards.length}`}: ${title}`} onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show all ${cards.length}`}
+        </button>
+      )}
+    </section>
+  );
+}
 
 export function Applications({ who }: { who: Who }) {
-  const { data, error } = useLoad(() => (who.search ? get<ListView>("/api/applications", { person: who.person, search: who.search }) : Promise.resolve(undefined)), [who.person, who.search]);
+  const { data, error, reload } = useLoad(() => (who.search ? get<ListView>("/api/applications", { person: who.person, search: who.search }) : Promise.resolve(undefined)), [who.person, who.search]);
+  const [layout, setLayout] = useState(savedLayout);
+  const [said, setSaid] = useState("");
+  const status = useRef<HTMLParagraphElement>(null);
+  const moved = useRef<number>(undefined);
+  // A card that moved took the focus with it: put it back on the card, or on what was said when the card is folded away.
+  useEffect(() => {
+    if (moved.current === undefined) return;
+    const link = document.getElementById(`app-${moved.current}`);
+    moved.current = undefined;
+    (link?.checkVisibility() ? link : status.current)?.focus();
+  }, [data]);
   if (!who.search)
     return (
       <>
@@ -34,77 +149,105 @@ export function Applications({ who }: { who: Who }) {
     );
   if (error) return <ErrorBox error={error} />;
   if (!data) return <Loading />;
-  type App = ListView["applications"][number];
-  const cards = (apps: App[]) => (
-    <ul className="cards">
-      {apps.map((a) => (
-        <li className="card" key={a.roleId}>
-          <h3>
-            <a href={`#/applications/${a.roleId}`}>{a.title}</a>
-          </h3>
-          <p className="small">{a.company}</p>
-          {a.next && (
-            <p className="small">
-              Next: {a.next.name}
-              {a.next.on ? `, ${onDay(a.next.on)}` : ""}
-            </p>
-          )}
-          <p className="buttons">
-            {a.state === "ended" ? <Tag>{a.outcome ? OUTCOME[a.outcome] : "Ended"}</Tag> : a.state === "offer" ? <Tag kind="good">An offer</Tag> : a.state === "in-process" ? <Tag kind="info">Talking to you</Tag> : a.sent ? <Tag kind="good">Sent {day(a.sent.at)}</Tag> : a.closed ? <Tag kind="caution">The ad has closed</Tag> : null}
-            {a.state === "drafting" && a.parts.map((p) => <Tag key={p.kind} kind={p.ready ? "good" : "info"}>{`${NAME[p.kind]}: ${p.ready ? "ready" : "in progress"}`}</Tag>)}
-            {a.state === "drafting" && !a.parts.length && <Tag>Nothing written yet</Tag>}
-          </p>
-        </li>
-      ))}
-    </ul>
+  const show = (l: Layout) => {
+    setLayout(l);
+    try {
+      localStorage.setItem(LAYOUT, l);
+    } catch {
+      // It just won't be remembered.
+    }
+  };
+  const board = layout === "board";
+  const card = (a: App) => (
+    <AppCard
+      key={a.roleId}
+      a={a}
+      board={board}
+      happened={
+        <Happened
+          who={who}
+          app={{ roleId: a.roleId, title: a.title, company: a.company, seen: a.seen, offer: a.state === "offer" }}
+          onDone={(s) => {
+            setSaid(s);
+            moved.current = a.roleId;
+            reload();
+          }}
+          onStale={() => {
+            setSaid("Reloaded. Nothing you typed was saved.");
+            moved.current = a.roleId;
+            reload();
+          }}
+        />
+      }
+    />
   );
-  const list = (title: string, which: (a: App) => boolean) => {
-    const apps = data.applications.filter(which);
-    return apps.length ? (
+  const apps = (which: (a: App) => boolean) => data.applications.filter(which);
+  /** On the board what's due comes first, so a long column never folds it away. */
+  const column = (state: App["state"]) => apps((a) => a.state === state).sort((a, b) => Number(!!b.due) - Number(!!a.due)).map(card);
+  const list = (title: string, some: App[]) =>
+    some.length ? (
       <section className="section">
         <h2>{title}</h2>
-        {cards(apps)}
+        <ul className="cards">{some.map(card)}</ul>
       </section>
     ) : null;
-  };
-  const over = data.applications.filter((a) => a.state === "ended");
+  const over = apps((a) => a.state === "ended");
+  const noneSaved = (
+    <p>
+      {data.applications.length ? "No other saved jobs." : "No saved jobs yet."} <a href="#/jobs">Look through your jobs</a> and save the ones you'd apply to.
+    </p>
+  );
   return (
     <>
       <Title>Applications</Title>
       <p className="lead">One for each job you apply to. It starts from what that job's form asks, and every line written for you is checked against your profile. You send it yourself.</p>
-      {list("Sent", (a) => a.state !== "drafting" && a.state !== "ended")}
-      {list("Started", (a) => a.state === "drafting")}
-      <section className="section">
-        <h2>Saved jobs to apply to</h2>
-        {data.toStart.length ? (
-          <ul className="cards">
-            {data.toStart.map((j) => (
-              <li className="card" key={j.roleId}>
-                <h3>{j.title}</h3>
-                <p className="small">
-                  {j.company}
-                  {j.closesAt ? ` · closes ${day(j.closesAt)}` : ""}
-                </p>
-                <div className="actions">
-                  <a className="btn" href={`#/applications/${j.roleId}`} aria-label={`Start applying for ${j.title} at ${j.company}`}>
-                    Start
-                  </a>
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>
-            {data.applications.length ? "No other saved jobs." : "No saved jobs yet."} <a href="#/jobs">Look through your jobs</a> and save the ones you'd apply to.
-          </p>
-        )}
-      </section>
+      <div className="buttons layout" role="group" aria-label="How to show them">
+        {(["list", "board"] as const).map((l) => (
+          <button type="button" key={l} className="secondary" aria-pressed={layout === l} onClick={() => show(l)}>
+            {l === "list" ? "List" : "Board"}
+          </button>
+        ))}
+      </div>
+      <p className="small" role="status" ref={status} tabIndex={-1}>
+        {said}
+      </p>
+      {board ? (
+        <>
+          <div className="board-wrap">
+            <div className="board">
+              <Column title="Saved" cards={[...data.toStart].sort((a, b) => (a.closesAt ?? "9").localeCompare(b.closesAt ?? "9")).map((j) => <SavedCard key={j.roleId} j={j} />)} />
+              <Column title="Started" cards={column("drafting")} />
+              <Column title="Sent" cards={column("sent")} />
+              <Column title="Talking to you" cards={column("in-process")} />
+              <Column title="Offer" cards={column("offer")} />
+            </div>
+          </div>
+          {!data.toStart.length && noneSaved}
+        </>
+      ) : (
+        <>
+          {list("Sent", apps((a) => a.state !== "drafting" && a.state !== "ended"))}
+          {list("Started", apps((a) => a.state === "drafting"))}
+          <section className="section">
+            <h2>Saved jobs to apply to</h2>
+            {data.toStart.length ? (
+              <ul className="cards">
+                {data.toStart.map((j) => (
+                  <SavedCard key={j.roleId} j={j} />
+                ))}
+              </ul>
+            ) : (
+              noneSaved
+            )}
+          </section>
+        </>
+      )}
       <section className="section">
         <AddSent who={who} />
         {over.length > 0 && (
           <details>
             <summary>Ended ({over.length})</summary>
-            {cards(over)}
+            <ul className="cards">{over.map(card)}</ul>
           </details>
         )}
       </section>
