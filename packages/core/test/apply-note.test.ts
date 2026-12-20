@@ -83,6 +83,14 @@ describe("the AI as the writer of a note", () => {
     expect(prompts[0]).not.toContain("night shift");
   });
 
+  test("a note signed with a name nobody gave is questioned; their own name, or none, isn't", async () => {
+    expect(noteContext({ kind: "checkin", pack, tracked: t, given: {} })).toContain("sign off without one");
+    const signed = (name: string, p = pack) => checkDraft({ kind: "checkin", lines: [{ section: "Body", text: "Is there a date for the next step?", from: [] }, { section: "Body", text: `Best wishes,${name}`, from: [] }] }, { pack: p }).findings.map((f) => f.check);
+    expect(signed("\nRobin")).toEqual(["known"]);
+    expect(signed("")).toEqual([]);
+    expect(signed("\nRobin Vale", { ...pack, facts: { ...pack.facts, name: "Robin Vale" } })).toEqual([]);
+  });
+
   test("a line rewritten keeps the rest, and what they gave", async () => {
     const draft: Draft = { kind: "withdraw", given: { to: "Priya" }, lines: [{ section: "Body", text: "Hi Priya,", from: [] }, { section: "Body", text: "I am withdrawing.", from: [] }] };
     const r = await rewriteNoteLine(fake([line("I'd like to withdraw.")]), { draft, line: 1, ask: "softer", pack, tracked: t });

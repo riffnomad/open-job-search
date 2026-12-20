@@ -9,6 +9,7 @@ import type { Who } from "../main.tsx";
 import type { NoteKind } from "./draft.tsx";
 import { ErrorBox, Loading, Notice, plural, Tag, type TagKind, Title, useAction, useLoad } from "../ui.tsx";
 import { day, dueSays, eventSays, OUTCOME, STATUS, type Outcome, type StageStatus, type TrackEvent } from "../words.ts";
+import { MessagesDue } from "./messages.tsx";
 
 type Due = DueItem & { now: boolean; at?: string };
 
@@ -632,6 +633,7 @@ export function FollowUps({ who }: { who: Who }) {
     <>
       <Title>Follow-ups</Title>
       <p className="lead">What's worth doing now, and what's coming. Many applications never get an answer, so quiet isn't a verdict on you.</p>
+      <MessagesDue who={who} />
       <p role="status" className="small">
         {said}
       </p>

@@ -4,6 +4,7 @@ import { get, post, type Flow, type FlowStep, type Person, type Task } from "../
 import type { Who } from "../main.tsx";
 import { dueSays } from "../words.ts";
 import { Confirm, ErrorBox, Loading, Notice, Tag, Title, useAction, useLoad } from "../ui.tsx";
+import { MessagesDue } from "./messages.tsx";
 
 export function Start({ people, who, choose, reload }: { people: Person[]; who?: Who; choose: (w: Who) => void; reload: () => Promise<void> }) {
   const [picked, setPicked] = useState(who?.person ?? "");
@@ -323,6 +324,7 @@ export function Home({ who, person, choose }: { who: Who; person: Person; choose
               )}
             </Notice>
           )}
+          {who.search && <MessagesDue who={who} />}
           {current && <NextStep step={current} total={f.steps.length} who={who} onChange={changed} />}
           {f.complete && <Notice kind="success">Every step so far is done.</Notice>}
           <div className="grid">

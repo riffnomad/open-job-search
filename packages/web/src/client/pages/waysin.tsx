@@ -10,11 +10,12 @@ import { get, post } from "../api.ts";
 import type { Who } from "../main.tsx";
 import { Confirm, ErrorBox, Loading, Notice, plural, Tag, Title, useAction, useLoad } from "../ui.tsx";
 import { BAND } from "./jobs.tsx";
+import { type MessageWanted, Messages, MessagesDue } from "./messages.tsx";
 
 type Closeness = "close" | "know" | "met" | "unsure";
 type Approach = "ask" | "reconnect" | "ask-first";
 
-interface ContactItem {
+export interface ContactItem {
   id: string;
   name: string;
   company: string;
@@ -68,7 +69,7 @@ const APPROACH: Record<Approach, string> = {
 
 const names = (list: string[]) => new Intl.ListFormat("en-GB").format(list);
 
-function Out({ href, children, className }: { href: string; children: string; className?: string }) {
+export function Out({ href, children, className }: { href: string; children: string; className?: string }) {
   return (
     <a className={className} href={href} target="_blank" rel="noopener noreferrer">
       {children}
@@ -80,11 +81,11 @@ function Out({ href, children, className }: { href: string; children: string; cl
 // ---- Someone they know ----
 
 /** Adds someone, or changes them. Only what's typed here is kept. */
-function ContactForm({ who, was, company = "", onSaved, onCancel }: { who: Who; was?: ContactItem; company?: string; onSaved: (name: string) => void; onCancel: () => void }) {
+function ContactForm({ who, was, start, company = "", onSaved, onCancel }: { who: Who; was?: ContactItem; /** Someone they've written to, to keep. */ start?: { name: string; position: string }; company?: string; onSaved: (name: string) => void; onCancel: () => void }) {
   const id = useId();
   const act = useAction();
   const first = useRef<HTMLInputElement>(null);
-  const [v, setV] = useState({ name: was?.name ?? "", company: was?.company ?? company, position: was?.position ?? "", url: was?.url ?? "", how: was?.how ?? "" });
+  const [v, setV] = useState({ name: was?.name ?? start?.name ?? "", company: was?.company ?? company, position: was?.position ?? start?.position ?? "", url: was?.url ?? "", how: was?.how ?? "" });
   const [closeness, setCloseness] = useState<Closeness | undefined>(was?.closeness);
   useEffect(() => first.current?.focus(), []);
   const text = (key: keyof typeof v, label: string, o: { hint?: string; max?: number; required?: boolean } = {}) => (
@@ -194,6 +195,8 @@ export function WayIn({ who, id }: { who: Who; id: string }) {
   const { data: job, error, reload } = useLoad(() => get<JobWayIn>(`/api/ways-in/${encodeURIComponent(id)}`, { person: who.person, search: who.search }), [who.person, who.search, id]);
   const [form, setForm] = useState<"add" | string>();
   const [saved, setSaved] = useState<string>();
+  const [want, setWant] = useState<MessageWanted>();
+  const [keeping, setKeeping] = useState<{ name: string; position: string }>();
   if (error) return <ErrorBox error={error} />;
   if (!job) return <Loading />;
   const link = (kind: LinkKind) => job.links.find((l) => l.kind === kind)?.url;
@@ -207,8 +210,9 @@ export function WayIn({ who, id }: { who: Who; id: string }) {
     setForm(undefined);
     reload();
   };
-  const open = (f?: string) => {
+  const open = (f?: string, keep?: { name: string; position: string }) => {
     setSaved(undefined);
+    setKeeping(keep);
     setForm(f);
   };
   return (
@@ -251,6 +255,9 @@ export function WayIn({ who, id }: { who: Who; id: string }) {
               <Out className="btn secondary" href={link("recruiters")!}>
                 Search for recruiters
               </Out>
+              <button type="button" className="secondary" onClick={() => setWant({ purpose: "recruiter" })}>
+                Write to one
+              </button>
             </div>
           </li>
         </ul>
@@ -264,7 +271,12 @@ export function WayIn({ who, id }: { who: Who; id: string }) {
               .filter(([kind]) => link(kind))
               .map(([kind, label, about]) => (
                 <li key={kind}>
-                  <Out href={link(kind)!}>{label}</Out>. <span className="small">{about}</span>
+                  <Out href={link(kind)!}>{label}</Out>. <span className="small">{about}</span>{" "}
+                  {(kind === "friends-of" || kind === "peers") && (
+                    <button type="button" className="link" onClick={() => setWant({ purpose: kind === "peers" ? "chat" : "intro" })}>
+                      {kind === "peers" ? "Write to one of them" : "Ask for an introduction"}
+                    </button>
+                  )}
                 </li>
               ))}
           </ul>
@@ -286,6 +298,11 @@ export function WayIn({ who, id }: { who: Who; id: string }) {
                 <ContactCard c={p} />
                 <p>{APPROACH[p.approach]}</p>
                 <div className="actions">
+                  {p.approach !== "ask-first" && (
+                    <button type="button" onClick={() => setWant({ purpose: p.approach === "ask" ? "ask" : "reconnect", contact: p })}>
+                      Write to {p.name}
+                    </button>
+                  )}
                   <button type="button" className="secondary" onClick={() => open(p.id)}>
                     Change<span className="visually-hidden"> {p.name}</span>
                   </button>
@@ -301,11 +318,11 @@ export function WayIn({ who, id }: { who: Who; id: string }) {
             </button>
           </div>
         ) : (
-          <ContactForm key={form} who={who} was={job.people.find((p) => p.id === form)} company={job.company} onSaved={done} onCancel={() => open()} />
+          <ContactForm key={form} who={who} was={job.people.find((p) => p.id === form)} {...(keeping ? { start: keeping } : {})} company={job.company} onSaved={done} onCancel={() => open()} />
         )}
       </section>
 
-      <p className="small">Want help with the words? For now, ask your agent: “help me write to someone at {job.company}”. You send every message yourself.</p>
+      <Messages who={who} roleId={job.roleId} known={job.people} want={want} setWant={setWant} keep={(p) => open("add", p)} />
     </>
   );
 }
@@ -376,6 +393,7 @@ export function WaysIn({ who }: { who: Who }) {
     <>
       <Title>A way in</Title>
       <p className="lead">Someone who knows you can often get your application a proper look. For each job, see who you might know there, or find a recruiter to write to.</p>
+      <MessagesDue who={who} />
       <ErrorBox error={error} />
       {!data && !error && <Loading />}
       {data && !data.jobs.length && (
@@ -509,7 +527,7 @@ export function Contacts({ who }: { who: Who }) {
           })
         }
       >
-        <p>They're removed from your contacts for good, and this can't be undone. Anything you've written about them in an application stays there.</p>
+        <p>They're removed from your contacts for good, and this can't be undone. Messages you've written to them, and anything about them in an application, stay there until you remove them.</p>
       </Confirm>
     </>
   );

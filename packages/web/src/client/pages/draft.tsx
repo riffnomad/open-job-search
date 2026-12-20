@@ -11,11 +11,11 @@ import type { TrackView } from "./tracking.tsx";
 
 export type Kind = "cv" | "letter" | "answers";
 export type NoteKind = "checkin" | "thanks" | "reply" | "withdraw";
-export type AnyKind = Kind | NoteKind;
+export type AnyKind = Kind | NoteKind | "message";
 
 export const NAME: Record<Kind, string> = { cv: "CV", letter: "Cover letter", answers: "Form answers" };
-export const THE: Record<AnyKind, string> = { cv: "the CV", letter: "the letter", answers: "the answers", checkin: "the check-in", thanks: "the thank-you", reply: "the answer", withdraw: "the note to withdraw" };
-const isNote = (k: AnyKind): k is NoteKind => k !== "cv" && k !== "letter" && k !== "answers";
+export const THE: Record<AnyKind, string> = { cv: "the CV", letter: "the letter", answers: "the answers", checkin: "the check-in", thanks: "the thank-you", reply: "the answer", withdraw: "the note to withdraw", message: "the message" };
+const isNote = (k: AnyKind) => k !== "cv" && k !== "letter" && k !== "answers";
 
 export interface LineView {
   section: string;
@@ -26,7 +26,7 @@ export interface LineView {
   sources: { id: string; text: string | null; where?: string }[];
   problems: { what: string; says: string }[];
   notes: string[];
-  /** process: a note's line about the application itself, which claims nothing about them. */
+  /** process: a note's or message's line that claims nothing about their experience. */
   state: "own" | "problem" | "unchecked" | "checked" | "process";
 }
 
@@ -159,13 +159,21 @@ export function useTask(onDone: (t: Task) => void): { error: unknown; busy: bool
   };
 }
 
-export interface Ctx {
+/** Where a draft is kept, for changing it. */
+export interface DraftCtx {
   who: Who;
-  app: AppView;
+  /** The address its changes go to. */
+  at: string;
+  /** Pages the CV should stay within. */
+  pages?: number;
   reload: () => void;
 }
 
-export const send = <T,>(c: Ctx, action: string, body: Record<string, unknown> = {}) => post<T>(`/api/applications/${c.app.role.roleId}/${action}`, { person: c.who.person, search: c.who.search, ...body });
+export interface Ctx extends DraftCtx {
+  app: AppView;
+}
+
+export const send = <T,>(c: DraftCtx, action: string, body: Record<string, unknown> = {}) => post<T>(`${c.at}/${action}`, { person: c.who.person, search: c.who.search, ...body });
 
 // ---- A draft, line by line ----
 
@@ -177,7 +185,7 @@ export const STATE: Record<LineView["state"], { say: string; kind: "good" | "cau
   process: { say: "About the application", kind: "neutral" },
 };
 
-export function LineRow({ c, kind, draft, line, n, busy, rewrite }: { c: Ctx; kind: AnyKind; draft: DraftView; line: LineView; n: number; busy: boolean; rewrite: (line: number, ask: string) => void }) {
+export function LineRow({ c, kind, draft, line, n, busy, rewrite }: { c: DraftCtx; kind: AnyKind; draft: DraftView; line: LineView; n: number; busy: boolean; rewrite: (line: number, ask: string) => void }) {
   const [mode, setMode] = useState<"" | "edit" | "ask">("");
   const [text, setText] = useState(line.text);
   const [ask, setAsk] = useState("");
@@ -267,7 +275,7 @@ export function LineRow({ c, kind, draft, line, n, busy, rewrite }: { c: Ctx; ki
         <ErrorBox error={a.error} />
         {!mode && (
           <div className="line-tools">
-            <Tag kind={STATE[line.state].kind}>{STATE[line.state].say}</Tag>
+            <Tag kind={STATE[line.state].kind}>{kind === "message" && line.state === "process" ? "Not about your experience" : STATE[line.state].say}</Tag>
             <button type="button" className="link" disabled={busy} onClick={() => setMode("edit")} aria-label={`Edit ${name}`}>
               Edit
             </button>
@@ -309,10 +317,10 @@ export function LineRow({ c, kind, draft, line, n, busy, rewrite }: { c: Ctx; ki
 }
 
 /** Downloads a file, or shows why it can't be made. */
-export function useDownload(c: Ctx, kind: AnyKind, version: number) {
+export function useDownload(c: DraftCtx, kind: AnyKind, version: number) {
   const a = useAction();
   const fetchFile = async (format: string) => {
-    const res = await fetch(`/api/applications/${c.app.role.roleId}/file?${query({ person: c.who.person, search: c.who.search, kind, version: String(version), format })}`);
+    const res = await fetch(`${c.at}/file?${query({ person: c.who.person, search: c.who.search, kind, version: String(version), format })}`);
     if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "The file couldn't be made.");
     return res;
   };
@@ -335,9 +343,9 @@ export function useDownload(c: Ctx, kind: AnyKind, version: number) {
   };
 }
 
-export function Finish({ c, kind, draft, more }: { c: Ctx; kind: AnyKind; draft: DraftView; more?: ReactNode }) {
+export function Finish({ c, kind, draft, more }: { c: DraftCtx; kind: AnyKind; draft: DraftView; more?: ReactNode }) {
   const d = useDownload(c, kind, draft.version);
-  const max = kind === "cv" ? c.app.choices.pages : 1;
+  const max = kind === "cv" ? (c.pages ?? 1) : 1;
   return (
     <div className="card">
       <p>
@@ -378,9 +386,10 @@ export const PARTS: Record<AnyKind, (l: LineView) => string> = {
   thanks: () => "",
   reply: () => "",
   withdraw: () => "",
+  message: () => "",
 };
 
-export function DraftLines({ c, kind, draft, finish }: { c: Ctx; kind: AnyKind; draft: DraftView; /** Another thing to do once every line passes. */ finish?: ReactNode }) {
+export function DraftLines({ c, kind, draft, finish }: { c: DraftCtx; kind: AnyKind; draft: DraftView; /** Another thing to do once every line passes. */ finish?: ReactNode }) {
   const t = useTask(() => c.reload());
   const part = PARTS[kind];
   const problems = draft.lines.filter((l) => l.state === "problem").length;

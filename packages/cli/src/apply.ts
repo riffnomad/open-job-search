@@ -19,7 +19,7 @@ import {
   claimTasks,
   claimTasksText,
   type Draft,
-  DRAFT_KINDS,
+  APPLICATION_KINDS,
   DRAFT_YAML_EXAMPLE,
   type DraftKind,
   type EvidencePack,
@@ -132,7 +132,7 @@ function who(): { person: string; search: string } {
 
 const KIND = (f: Flags): DraftKind => {
   const k = (f.kind ?? "cv") as DraftKind;
-  if (!DRAFT_KINDS.includes(k)) throw new SourceError(`--kind takes ${DRAFT_KINDS.join(", ")}`);
+  if (!(APPLICATION_KINDS as readonly string[]).includes(k)) throw new SourceError(`--kind takes ${APPLICATION_KINDS.join(", ")}`);
   return k;
 };
 
@@ -241,7 +241,7 @@ async function listCommand(out: Out): Promise<void> {
   const apps = await applications(personDir(undefined, w.person), w.search);
   const lines = apps.length
     ? apps.map((a) => {
-        const vs = DRAFT_KINDS.map((k) => {
+        const vs = APPLICATION_KINDS.map((k) => {
           const last = a.versions.filter((v) => v.kind === k).at(-1);
           return last ? `${k} v${last.version}${last.ready ? " ready" : ""}` : "";
         }).filter(Boolean);

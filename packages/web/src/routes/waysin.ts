@@ -30,7 +30,7 @@ function words(raw: unknown, what: string, max: number): string | undefined {
 }
 
 /** A link that's safe to put on the page: a web address, or nothing. */
-function webLink(raw: string | undefined): string | undefined {
+export function webLink(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
   try {
     const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`);

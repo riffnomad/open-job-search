@@ -18,8 +18,12 @@ export const isOfferNoteKind = (k: string): k is OfferNoteKind => (OFFER_NOTE_KI
 /** Short notes sent after applying: a check-in, a thank-you, an answer to them, a withdrawal, a request for adjustments, and the offer notes. */
 export const NOTE_KINDS = ["checkin", "thanks", "reply", "withdraw", "adjustments", ...OFFER_NOTE_KINDS] as const;
 export type NoteKind = (typeof NOTE_KINDS)[number];
-export const DRAFT_KINDS = ["cv", "letter", "answers", ...NOTE_KINDS] as const;
+/** What an application folder keeps. A message to someone who could help is kept apart (messages.ts). */
+export const APPLICATION_KINDS = ["cv", "letter", "answers", ...NOTE_KINDS] as const;
+export const DRAFT_KINDS = [...APPLICATION_KINDS, "message"] as const;
 export const isNoteKind = (k: string): k is NoteKind => (NOTE_KINDS as readonly string[]).includes(k);
+/** Short plain text to paste and send: a note, or a message to someone who could help. */
+export const isShortKind = (k: string): k is NoteKind | "message" => isNoteKind(k) || k === "message";
 export type DraftKind = (typeof DRAFT_KINDS)[number];
 
 /** CV sections the writer may write. Contact details, education, certifications and languages come from the profile. */
@@ -43,6 +47,30 @@ export const Line = z.object({
 });
 export type Line = z.infer<typeof Line>;
 
+/** Why they're writing to someone who could help with a job. */
+export const MESSAGE_PURPOSES = ["ask", "reconnect", "intro", "chat", "recruiter"] as const;
+export type MessagePurpose = (typeof MESSAGE_PURPOSES)[number];
+
+/** A message to someone who could help: what it's for, who it's to, and what the person gave for it. */
+export const MessageGiven = z.object({
+  purpose: z.enum(MESSAGE_PURPOSES),
+  /** Their name, and what the greeting calls them. */
+  to: z.string().min(1),
+  called: z.string().min(1),
+  /** Their saved contact, when they're one. */
+  contact: z.string().optional(),
+  position: z.string().optional(),
+  how: z.string().optional(),
+  /** An introduction: who they'd like to be introduced to. */
+  person: z.string().optional(),
+  told: z.string().optional(),
+  /** An ordinary message, or the note with a LinkedIn connection request (which has a short limit). */
+  via: z.enum(["message", "invite"]),
+  /** The job ad's link. */
+  link: z.string().optional(),
+});
+export type MessageGiven = z.infer<typeof MessageGiven>;
+
 export const Draft = z.object({
   kind: z.enum(DRAFT_KINDS),
   lines: z.array(Line).min(1, "a draft needs at least one line"),
@@ -56,10 +84,14 @@ export const Draft = z.object({
    * count as known when it's checked.
    */
   given: z.object({ stage: z.string().optional(), to: z.string().optional(), told: z.string().optional(), message: z.string().optional() }).optional(),
+  message: MessageGiven.optional(),
   /** They chose to mention their current pay: never otherwise. */
   currentPay: z.literal("shared").optional(),
 });
 export type Draft = z.infer<typeof Draft>;
+
+/** A note or message as it's sent: a paragraph to a line, or all on one line for a connection request. */
+export const shortText = (d: Draft): string => (d.message?.via === "invite" ? d.lines.map((l) => l.text.replace(/\s+/g, " ").trim()).join(" ") : d.lines.map((l) => l.text).join("\n\n"));
 
 const problems = (e: z.ZodError) => e.issues.map((i) => `${i.path.join(".") || "draft"}: ${i.message}`).join("; ");
 
