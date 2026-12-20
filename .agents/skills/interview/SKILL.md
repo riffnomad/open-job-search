@@ -9,6 +9,8 @@ An interview is booked. Help them walk in prepared: the right stories, true and 
 
 Ask **one question per message**, in plain words. This runs alongside step 8 of the [flow](../flow/SKILL.md); recording stages is the [track](../track/SKILL.md) skill. The commands are in [AGENTS.md](../../../AGENTS.md); their `--json` output says what to do next, so follow it rather than these notes when they differ.
 
+The web app has the story bank, briefs, adjustments and looking back too (Interviews), kept in the same files, so check what's there before starting afresh. Practice interviews are yours.
+
 ## What helps, and what doesn't
 
 - Interviewers score answers that are **relevant, specific and true**, and probe the ones that aren't. Coaching on what the interview assesses and how answers are judged is fair help, and it works.

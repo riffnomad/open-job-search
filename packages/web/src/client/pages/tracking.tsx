@@ -87,7 +87,7 @@ export function When({ id, label, value, set, hint }: { id: string; label: strin
   );
 }
 
-function Day({ id, label, value, set }: { id: string; label: string; value: string; set: (s: string) => void }) {
+export function Day({ id, label, value, set }: { id: string; label: string; value: string; set: (s: string) => void }) {
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
@@ -141,7 +141,7 @@ function Form({ title, busy, error, save, submit = "Save", cancel, children }: {
 // ---- What's due ----
 
 /** What they can do about something due, in one press each. Nothing here sends anything. */
-function DueActions({ d, save, busy, href, write }: { d: Due; save: Save; busy: boolean; href?: string; write?: (w: NoteWanted) => void }) {
+function DueActions({ d, job, save, busy, href, write }: { d: Due; job: number; save: Save; busy: boolean; href?: string; write?: (w: NoteWanted) => void }) {
   const stage = d.stage ? { stage: d.stage.id } : {};
   const button = (label: string, event: Record<string, unknown>, quiet = false) => (
     <button type="button" className={quiet ? "quiet" : "secondary"} disabled={busy} onClick={() => void save(event)}>
@@ -175,7 +175,14 @@ function DueActions({ d, save, busy, href, write }: { d: Due; save: Save; busy: 
         </>
       );
     case "prepare":
-      return button("I know, thanks", { kind: "skip", due: "prepare", ...stage });
+      return (
+        <>
+          <a className="btn" href={`#/interviews/${job}/${d.stage!.id}`}>
+            Get ready
+          </a>
+          {button("I know, thanks", { kind: "skip", due: "prepare", ...stage })}
+        </>
+      );
     case "ask-no-reply":
       return (
         <>
@@ -393,7 +400,7 @@ function ChangeStage({ s, save, busy, error, close }: { s: Stage; save: Save; bu
   );
 }
 
-function Stages({ t, save, busy, error, clear }: { t: TrackView; save: Save; busy: boolean; error: unknown; clear: () => void }) {
+function Stages({ t, job, save, busy, error, clear }: { t: TrackView; job: number; save: Save; busy: boolean; error: unknown; clear: () => void }) {
   const [changing, setChanging] = useState<string>();
   const ended = t.state === "ended";
   return (
@@ -410,6 +417,14 @@ function Stages({ t, save, busy, error, clear }: { t: TrackView; save: Save; bus
                 {(s.status === "booked" && s.on) || s.with || s.format ? <p className="small">{[s.status === "booked" && s.on ? day(s.on) : "", s.format, s.with && `with ${s.with}`].filter(Boolean).join(" · ")}</p> : null}
                 {s.status === "done" && <p className="small">{[s.doneAt && `It was on ${day(s.doneAt)}.`, s.heardBy && `They said you'd hear by ${day(s.heardBy)}.`].filter(Boolean).join(" ")}</p>}
                 {s.note && <p className="small">{s.note}</p>}
+                {(s.doneAt || (!ended && (s.status === "booked" || s.status === "planned"))) && (
+                  <p className="small">
+                    <a href={`#/interviews/${job}/${s.id}`}>
+                      {s.doneAt ? "What you remember of it" : "Get ready for it"}
+                      <span className="visually-hidden">: {s.name}</span>
+                    </a>
+                  </p>
+                )}
               </div>
               {!ended && changing !== s.id && (
                 <div className="buttons">
@@ -502,7 +517,7 @@ export function Track({ who, id, write, onChange, notes }: { who: Who; id: numbe
           {d.kind === "how-did-it-go" && <p className="small">Choose Update beside it, below.</p>}
           {d.kind !== "how-did-it-go" && d.kind !== "offer-deadline" && (
             <div className="actions">
-              <DueActions d={d} save={save} busy={a.busy} write={setWant} />
+              <DueActions d={d} job={id} save={save} busy={a.busy} write={setWant} />
               {d.nobody && (
                 <button type="button" className="secondary" onClick={() => setAdding("contact")}>
                   Add someone
@@ -514,7 +529,7 @@ export function Track({ who, id, write, onChange, notes }: { who: Who; id: numbe
       ))}
       {!adding && <ErrorBox error={a.error} />}
       {notes({ t, save, busy: a.busy, want, setWant })}
-      {t.stages.length > 0 && <Stages t={t} save={save} busy={a.busy} error={undefined} clear={a.clear} />}
+      {t.stages.length > 0 && <Stages t={t} job={id} save={save} busy={a.busy} error={undefined} clear={a.clear} />}
       {adding ? (
         <Record
           key={adding}
@@ -604,7 +619,7 @@ function DueCard({ item, who, onDone }: { item: Item; who: Who; onDone: (said: s
       <DueNote d={item} />
       <ErrorBox error={a.error} />
       <div className="actions">
-        <DueActions d={item} save={save} busy={a.busy} href={`#/applications/${item.roleId}`} />
+        <DueActions d={item} job={item.roleId} save={save} busy={a.busy} href={`#/applications/${item.roleId}`} />
       </div>
     </li>
   );

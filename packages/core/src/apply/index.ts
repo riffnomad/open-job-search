@@ -11,5 +11,6 @@ export * from "./track.ts";
 export * from "./due.ts";
 export * from "./stats.ts";
 export * from "./rules.ts";
+export * from "./names.ts";
 export * from "./note.ts";
 export * from "./write.ts";

@@ -51,7 +51,7 @@ function need(raw: unknown, what: string, max = 300): string {
 }
 
 /** A day from a date field, or a day and time where a stage is booked. */
-function dayOf(raw: unknown, what: string, o: { time?: boolean; past?: boolean } = {}): string | undefined {
+export function dayOf(raw: unknown, what: string, o: { time?: boolean; past?: boolean } = {}): string | undefined {
   const v = words(raw, what, 20);
   if (!v) return undefined;
   const d = new Date(`${v.slice(0, 10)}T00:00:00Z`);
@@ -127,7 +127,7 @@ function eventFrom(raw: unknown, t: Tracked): NewEvent {
 }
 
 /** Core's reasons are written for the terminal: the ones that name a command are said plainly instead. */
-function plainly(e: unknown): never {
+export function plainly(e: unknown): never {
   if (!(e instanceof SourceError)) throw e;
   if (/\bojs\b|--\w/.test(e.message)) throw new HttpError(422, "That doesn't fit with what's recorded so far. Check the days and the stages, then try again.");
   throw new HttpError(422, `${e.message[0]!.toUpperCase()}${e.message.slice(1)}.`);
@@ -151,7 +151,7 @@ const inSearch = (w: Who) => {
   return { env: w.env, person: w.person, search: w.search };
 };
 
-const all = async (w: Who): Promise<Application[]> => (await searchApplications(w.personDir, w.search!, { store: storePath(w.env) })).applications;
+export const searchApps = async (w: Who): Promise<Application[]> => (await searchApplications(w.personDir, w.search!, { store: storePath(w.env) })).applications;
 
 async function appDir(store: Store, w: Who, id: number): Promise<{ roleId: number; dir: string }> {
   const s = inSearch(w);
@@ -161,7 +161,7 @@ async function appDir(store: Store, w: Who, id: number): Promise<{ roleId: numbe
 }
 
 async function trackView(w: Who, a: { roleId: number; dir: string }) {
-  const app = (await all(w)).find((x) => x.roleId === a.roleId);
+  const app = (await searchApps(w)).find((x) => x.roleId === a.roleId);
   const t = app?.tracked ?? (await tracked(a.dir));
   return {
     state: t.state,
@@ -185,7 +185,7 @@ export const trackingRoutes: Routes = async (req, url, { env, store }) => {
   if (path === "/api/follow-ups" && req.method === "GET") {
     const w = whoFromQuery(env, url);
     inSearch(w);
-    const apps = await all(w);
+    const apps = await searchApps(w);
     return Response.json({
       items: apps.flatMap((a) => dueView(a.tracked, a.due).map((x) => ({ ...x, roleId: a.roleId, company: a.company, title: a.title, seen: a.tracked.events.length }))).sort((a, b) => a.on.localeCompare(b.on)),
       open: apps.filter((a) => a.tracked.state !== "drafting" && a.tracked.state !== "ended").length,
