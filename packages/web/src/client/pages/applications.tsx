@@ -10,7 +10,7 @@ import { get, upload } from "../api.ts";
 import type { Who } from "../main.tsx";
 import { Confirm, ErrorBox, Loading, Notice, Tag, Title, useAction, useLoad } from "../ui.tsx";
 import { day as onDay, OUTCOME, type Outcome } from "../words.ts";
-import { type Kind, type FormItem, type Choices, type AppView, type Ctx, NAME, day, costLine, Copy, useTask, send, DraftLines } from "./draft.tsx";
+import { type Kind, type FormItem, type AppView, type Ctx, NAME, day, costLine, Copy, useTask, send, DraftLines, Look, WriteAgain } from "./draft.tsx";
 import { Notes } from "./notes.tsx";
 import { AddSent, type NoteWanted, Track, type TrackView, When } from "./tracking.tsx";
 
@@ -271,113 +271,6 @@ function FormSection({ c }: { c: Ctx }) {
 
 // ---- CV ----
 
-const SHOWN: [string, string][] = [
-  ["nationality", "Nationality"],
-  ["dateOfBirth", "Date of birth"],
-  ["maritalStatus", "Marital status"],
-  ["fullAddress", "Full address"],
-  ["graduationYears", "Years you graduated"],
-];
-
-function Look({ c }: { c: Ctx }) {
-  const was = c.app.choices;
-  const [x, setX] = useState(was);
-  const [saved, setSaved] = useState(false);
-  const a = useAction();
-  const select = (key: "paper" | "font" | "accent" | "headline", label: string, options: [string, string][]) => (
-    <div className="field">
-      <label htmlFor={`look-${key}`}>{label}</label>
-      <select id={`look-${key}`} value={x[key]} onChange={(e) => setX({ ...x, [key]: e.target.value } as Choices)}>
-        {options.map(([v, say]) => (
-          <option key={v} value={v}>
-            {say}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-  return (
-    <details>
-      <summary>Length, language and look</summary>
-      <form
-        className="card"
-        onSubmit={(e) => {
-          e.preventDefault();
-          a.run(() => send(c, "choices", { lang: x.lang.trim(), paper: x.paper, pages: x.pages, font: x.font, accent: x.accent, headline: x.headline, show: SHOWN.map(([k]) => k).filter((k) => x.show[k]) })).then((r) => {
-            if (!r) return;
-            setSaved(true);
-            c.reload();
-          });
-        }}
-      >
-        <div className="fields">
-          <div className="field">
-            <label htmlFor="look-pages">Pages at most</label>
-            <select id="look-pages" value={x.pages} onChange={(e) => setX({ ...x, pages: Number(e.target.value) as 1 | 2 })}>
-              <option value={1}>1</option>
-              <option value={2}>2</option>
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="look-lang">Language</label>
-            <input type="text" id="look-lang" value={x.lang} maxLength={12} aria-describedby="look-lang-hint" onChange={(e) => setX({ ...x, lang: e.target.value })} />
-            <span className="hint" id="look-lang-hint">
-              A short code: en-GB, en-US, de, fr.
-            </span>
-          </div>
-          {select("paper", "Paper", [["a4", "A4"], ["letter", "US Letter"]])}
-          {select("font", "Typeface", [["sans", "Without serifs"], ["serif", "With serifs"]])}
-          {select("accent", "Colour of your name and headings", [["navy", "Navy"], ["black", "Black"]])}
-          {select("headline", "Line under your name", [["job", "This job's title"], ["profile", "Your own headline"], ["off", "Nothing"]])}
-        </div>
-        <fieldset className="rows-field">
-          <legend>Personal details to show</legend>
-          <p className="small">All off to start with. Some countries expect some of them, but none say how well you'd do the job.</p>
-          {SHOWN.map(([k, say]) => (
-            <div className="field check" key={k}>
-              <input type="checkbox" id={`show-${k}`} checked={!!x.show[k]} onChange={(e) => setX({ ...x, show: { ...x.show, [k]: e.target.checked } })} />
-              <label htmlFor={`show-${k}`}>{say}</label>
-            </div>
-          ))}
-        </fieldset>
-        <ErrorBox error={a.error} />
-        <div className="actions">
-          <button type="submit" className="secondary" disabled={a.busy}>
-            Save these
-          </button>
-          <span className="small" aria-live="polite">
-            {saved ? "Saved. A new language or length needs the CV written again; the rest shows in the next file you download." : ""}
-          </span>
-        </div>
-      </form>
-    </details>
-  );
-}
-
-/** Starts again from nothing, once they've said yes: the version they have is kept. */
-function WriteAgain({ what, onYes, disabled }: { what: string; onYes: () => void; disabled: boolean }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button type="button" className="quiet" disabled={disabled} onClick={() => setOpen(true)}>
-        Write it again…
-      </button>
-      <Confirm
-        open={open}
-        title={`Write ${what} again?`}
-        confirm="Write it again"
-        onCancel={() => setOpen(false)}
-        onConfirm={() => {
-          setOpen(false);
-          onYes();
-        }}
-      >
-        <p>The AI starts from nothing, so changes you've made here won't be in the new one, and every line is checked again. This version is kept in your applications folder.</p>
-      </Confirm>
-    </>
-  );
-}
-
 function CvSection({ c }: { c: Ctx }) {
   const draft = c.app.drafts.cv;
   const t = useTask(() => c.reload());
@@ -385,7 +278,7 @@ function CvSection({ c }: { c: Ctx }) {
   return (
     <section className="section">
       <h2>Your CV</h2>
-      <Look c={c} />
+      <Look c={c} choices={c.app.choices} headlines={[["job", "This job's title"], ["profile", "Your own headline"], ["off", "Nothing"]]} />
       {c.app.gaps.length > 0 && (
         <details>
           <summary>What the job asks for that your profile doesn't show ({c.app.gaps.length})</summary>

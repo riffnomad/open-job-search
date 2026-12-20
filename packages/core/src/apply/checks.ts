@@ -168,9 +168,14 @@ const SOLO = /\b(i|me)\b/;
 // ---------------------------------------------------------------------------
 // Names
 
-/** Tokens that name something: capitalised mid-sentence, acronyms, and technical spellings (Node.js, C++, K8s). */
-export function namesIn(text: string): string[] {
+/**
+ * Tokens that name something: capitalised mid-sentence, acronyms, and
+ * technical spellings (Node.js, C++, K8s). German capitalises every noun, so
+ * there a capital says nothing, and a made-up name is the claim check's to find.
+ */
+export function namesIn(text: string, lang = "en"): string[] {
   const out: string[] = [];
+  const capitalsName = !/^de\b/i.test(lang);
   const sentences = text.normalize("NFKC").split(/(?<=[.!?:;])\s+|\s+[–—-]\s+|\n/);
   for (const s of sentences) {
     const words = s.split(/\s+/).filter(Boolean);
@@ -179,7 +184,7 @@ export function namesIn(text: string): string[] {
       if (!w || /^I(['’](m|d|ve|ll))?$/.test(w)) return;
       const technical = /[A-Za-z]/.test(w) && (/\d/.test(w) || /[+#]|\.[a-z]/i.test(w) || /[a-z][A-Z]/.test(w));
       const acronym = /^[A-Z]{2,}s?$/.test(w);
-      const capital = i > 0 && /^\p{Lu}/u.test(w);
+      const capital = capitalsName && i > 0 && /^\p{Lu}/u.test(w);
       if (technical || acronym || capital) out.push(w);
     });
   }
@@ -280,7 +285,7 @@ export function checkDraft(draft: Draft, ctx: CheckContext): CheckResult {
     if (isShortKind(draft.kind) && !line.from.length) {
       const known = tidy([pack.job.company, pack.job.title, pack.facts.name ?? "", ...(ctx.known ?? [])].join(" \n "));
       const signed = i === draft.lines.length - 1 ? signedAs(line.text) : [];
-      const names = [...new Set([...namesIn(line.text), ...signed])].filter((w) => !containsWord(known, w));
+      const names = [...new Set([...namesIn(line.text, pack.choices.lang), ...signed])].filter((w) => !containsWord(known, w));
       if (names.length) at("known", "warn", `${names.map((w) => `"${w}"`).join(", ")}: not a name ojs knows for this application; check it with them`);
       const knownNumbers = numbersIn(known);
       const nums = numbersIn(line.text).filter((n) => !numberIsBacked(n, knownNumbers, new Set()));
@@ -329,7 +334,7 @@ export function checkDraft(draft: Draft, ctx: CheckContext): CheckResult {
     // Names
     const isSkills = line.section.toLowerCase() === "skills";
     if (!isSkills) {
-      const missing = [...new Set(namesIn(line.text))].filter((w) => !containsWord(sourceText, w) && !containsWord(roleText, w) && !containsWord(jobText, w) && !profileSkills.some((s) => containsWord(s, w)));
+      const missing = [...new Set(namesIn(line.text, pack.choices.lang))].filter((w) => !containsWord(sourceText, w) && !containsWord(roleText, w) && !containsWord(jobText, w) && !profileSkills.some((s) => containsWord(s, w)));
       if (missing.length) at("names", "block", `${missing.map((w) => `"${w}"`).join(", ")} ${missing.length === 1 ? "isn't" : "aren't"} in its entries or the profile`);
     } else {
       const listed = line.text.split(/[,;·•|\n]|\band\b/).map((s) => s.trim().replace(/\.$/, "")).filter(Boolean);

@@ -103,7 +103,13 @@ const FORMATS: Record<string, string> = {
 };
 const TASKS = { cv: "apply-write-cv", letter: "apply-write-letter", answers: "apply-write-answers" } as const;
 
-export function searchWho(w: Who): SearchWho {
+/** Whose draft it is. A CV to give out belongs to no search. */
+export type DraftWho = Omit<SearchWho, "search"> & { search?: string };
+/** What a draft is written from, checked against and kept with: an application, or a CV to give out (which says what it's called). */
+export type DraftSetup = Pick<ApplicationSetup, "person" | "dir" | "role" | "pack" | "adText"> & { about?: string };
+const nameOf = (s: DraftSetup) => s.about ?? `${s.role.title} at ${s.role.company}`;
+
+export function searchWho(w: Who | DraftWho): SearchWho {
   if (!w.search) throw new HttpError(400, "Say which search (search).");
   return { env: w.env, person: w.person, search: w.search };
 }
@@ -135,7 +141,7 @@ export async function setupFor(store: Store, w: SearchWho, roleId: number): Prom
 }
 
 /** The latest version, which must be the one the page was looking at: nothing is changed on top of words they haven't seen. */
-export async function versionOn(s: ApplicationSetup, kind: AnyKind, base: unknown): Promise<Version> {
+export async function versionOn(s: Pick<DraftSetup, "dir">, kind: AnyKind, base: unknown): Promise<Version> {
   const v = await latest(s.dir, kind);
   if (!v) throw new HttpError(422, "There's nothing written yet.");
   if (v.version !== base) throw new HttpError(409, "There's a newer version than the one on this page. Reload to see it.", { stale: true });
@@ -143,15 +149,15 @@ export async function versionOn(s: ApplicationSetup, kind: AnyKind, base: unknow
 }
 
 /** What a note about an offer draws on: where the application stands, and the offers recorded. */
-export async function offerFor(store: Store, w: SearchWho, s: ApplicationSetup) {
+export async function offerFor(store: Store, w: SearchWho, s: Pick<DraftSetup, "dir" | "role">) {
   const t = await tracked(s.dir);
   return { tracked: t, offer: await offerDraftContext(personDir(w.env, w.person), join(searchesDir(w.env, w.person), w.search), s.role.roleId, t, { store: storePath(w.env) }) };
 }
 
 /** A changed draft as a new version: checked by code, with the verdicts that still hold. */
-export async function keep(store: Store, w: SearchWho, s: ApplicationSetup, draft: Draft, by: string, from?: Version): Promise<Version> {
+export async function keep(store: Store, w: DraftWho, s: DraftSetup, draft: Draft, by: string, from?: Version): Promise<Version> {
   const claims = from && carryClaims(from, draft);
-  const { findings } = draft.kind === "message" ? await checkMessageFor(store, w, s, draft) : isNoteKind(draft.kind) ? await checkNoteFor(store, w, s, draft) : checkDraft(draft, { pack: s.pack });
+  const { findings } = draft.kind === "message" ? await checkMessageFor(store, searchWho(w), s, draft) : isNoteKind(draft.kind) ? await checkNoteFor(store, searchWho(w), s, draft) : checkDraft(draft, { pack: s.pack });
   const v = await saveVersion(s.dir, { kind: draft.kind, roleId: s.role.roleId, by, draft, findings, ...(claims?.length ? { claims, claimsBy: from!.claimsBy ?? "" } : {}) });
   // Only their own words in it: there's nothing for the claim check to do.
   return v.claims === undefined && !uncheckedLines(v).length ? recordClaims(s.dir, v, [], "code") : v;
@@ -173,6 +179,9 @@ export function costEach(store: Store, person: string, kind: string, count: (res
 export const usageOnly = (t: TaskContext): TaskContext["onEvent"] => (e) => {
   if (e.type === "usage") t.onEvent(e);
 };
+
+/** It cites an entry the profile doesn't have, or not any more. */
+const sourceGone = (f: Finding) => f.check === "cites" && f.level === "block" && f.message.endsWith("isn't an entry in the pack");
 
 /** A finding in words for the person: a note's checks are worded for their agent. */
 function says(f: Finding, kind: string): string {
@@ -204,7 +213,7 @@ function says(f: Finding, kind: string): string {
 }
 
 /** A version as the page shows it: each line beside its entries, with what's wrong with it. */
-export function versionView(store: Store, s: ApplicationSetup, v: Version) {
+export function versionView(store: Store, s: Pick<DraftSetup, "person" | "pack">, v: Version) {
   const byId = new Map(s.pack.entries.map((e) => [e.id, e]));
   const roles = new Map(s.pack.facts.roles.map((r) => [r.role, r.where]));
   const open = new Set(uncheckedLines(v));
@@ -218,7 +227,7 @@ export function versionView(store: Store, s: ApplicationSetup, v: Version) {
     status: versionStatus(v),
     lines: v.draft.lines.map((l, i) => {
       const problems = [
-        ...v.findings.filter((f) => f.line === i && f.level === "block").map((f) => ({ what: CHECKS[f.check], says: says(f, v.kind) })),
+        ...v.findings.filter((f) => f.line === i && f.level === "block").map((f) => (sourceGone(f) ? { what: "out of date", says: "a line of your profile behind it has changed or gone" } : { what: CHECKS[f.check], says: says(f, v.kind) })),
         ...(v.claims ?? []).filter((c) => c.line === i && c.verdict !== "supported").map((c) => ({ what: c.verdict === "overstated" ? "says more than your profile does" : "not found in your profile", says: `${c.claim}${c.why ? ` (${c.why})` : ""}` })),
       ];
       return {
@@ -287,7 +296,7 @@ async function applicationView(store: Store, w: SearchWho, s: ApplicationSetup) 
 const SHOW = ["dateOfBirth", "nationality", "maritalStatus", "fullAddress", "graduationYears"] as const;
 
 /** Their choices, each held to what it can be. */
-function choicesFrom(raw: Record<string, unknown>, was: Partial<Choices>): Partial<Choices> {
+export function choicesFrom(raw: Record<string, unknown>, was: Partial<Choices>): Partial<Choices> {
   const next: Partial<Choices> = { ...was };
   const pick = <T,>(key: string, allowed: readonly T[]): T | undefined => {
     if (raw[key] === undefined) return undefined;
@@ -322,12 +331,13 @@ const fileName = (s: string) => s.normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "-
 const FILE_WORD: Record<AnyKind, string> = { cv: "CV", letter: "Cover-letter", answers: "Form-answers", checkin: "Check-in", thanks: "Thank-you", reply: "Answer", withdraw: "Withdrawal", message: "Message", time: "Time-to-decide", written: "Offer-in-writing", counter: "Asking-for-more", terms: "Offer-terms", accept: "Acceptance", decline: "Declining", extend: "More-time", "counter-offer": "Answer-to-employer" };
 
 /** Starts a piece of AI work for this person's search, to follow from the page. */
-export const taskFor = (store: Store, w: SearchWho) => (kind: string, title: string, run: (t: TaskContext) => Promise<unknown>) => Response.json({ task: startTask(store, { person: w.person, search: w.search, kind, title }, run).id }, { status: 202 });
-export const aiFor = async (w: SearchWho) => resolveProvider(await loadConfig(configPath(w.env)), undefined, w.env);
+export const taskFor = (store: Store, w: DraftWho) => (kind: string, title: string, run: (t: TaskContext) => Promise<unknown>) => Response.json({ task: startTask(store, { person: w.person, ...(w.search ? { search: w.search } : {}), kind, title }, run).id }, { status: 202 });
+export const aiFor = async (w: DraftWho) => resolveProvider(await loadConfig(configPath(w.env)), undefined, w.env);
 
 /** One version's file, made when it's ready. */
-export async function draftFile(s: ApplicationSetup, kind: AnyKind, n: number, ext: FileFormat): Promise<Response> {
-  const v = (await versions(s.dir)).find((x) => x.kind === kind && x.version === n);
+export async function draftFile(s: DraftSetup, kind: AnyKind, n: number, ext: FileFormat, /** Holds it to anything more before it's used. */ hold = (v: Version) => v): Promise<Response> {
+  const kept = (await versions(s.dir)).find((x) => x.kind === kind && x.version === n);
+  const v = kept && hold(kept);
   if (!v) throw new HttpError(404, "There's no such version.");
   if (!isReady(v)) throw new HttpError(422, "It isn't ready yet: every line has to pass its checks first.");
   const made = await renderVersion(s.dir, s.pack, v, [ext]);
@@ -340,8 +350,8 @@ export async function draftFile(s: ApplicationSetup, kind: AnyKind, n: number, e
 }
 
 /** A draft changed a line at a time, by the person or the AI, or held to the profile by the AI. */
-export async function changeDraft({ store, w, s, kind, action, body }: { store: Store; w: SearchWho; s: ApplicationSetup; kind: AnyKind; action: "line" | "rewrite" | "check"; body: Record<string, unknown> }): Promise<Response> {
-  const at = `${s.role.title} at ${s.role.company}`;
+export async function changeDraft({ store, w, s, kind, action, body }: { store: Store; w: DraftWho; s: DraftSetup; kind: AnyKind; action: "line" | "rewrite" | "check"; body: Record<string, unknown> }): Promise<Response> {
+  const at = nameOf(s);
   const task = taskFor(store, w);
   const provider = () => aiFor(w);
 
@@ -371,7 +381,7 @@ export async function changeDraft({ store, w, s, kind, action, body }: { store: 
     return task("apply-rewrite", `Rewriting a line for ${at}`, async (t) => {
       t.step(`${ai.id} is rewriting it`);
       const o = { draft: v.draft, line: body.line as number, ask, pack: s.pack, call: { signal: t.signal, onEvent: usageOnly(t) } };
-      const draft = kind === "message" ? await rewriteMessageLine(ai, { ...o, tracked: await applicationTrack(w, s) }) : isOfferNoteKind(kind) ? await rewriteOfferNoteLine(ai, { ...o, ...(await offerFor(store, w, s)) }) : isNoteKind(kind) ? await rewriteNoteLine(ai, { ...o, tracked: await tracked(s.dir) }) : await rewriteLine(ai, { ...o, adText: s.adText });
+      const draft = kind === "message" ? await rewriteMessageLine(ai, { ...o, tracked: await applicationTrack(searchWho(w), s) }) : isOfferNoteKind(kind) ? await rewriteOfferNoteLine(ai, { ...o, ...(await offerFor(store, searchWho(w), s)) }) : isNoteKind(kind) ? await rewriteNoteLine(ai, { ...o, tracked: await tracked(s.dir) }) : await rewriteLine(ai, { ...o, adText: s.adText });
       return { version: (await keep(store, w, s, draft, ai.id, await versionOn(s, kind, v.version))).version };
     });
   }

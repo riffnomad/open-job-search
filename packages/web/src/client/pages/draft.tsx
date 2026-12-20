@@ -6,7 +6,7 @@
 import { useState, type ReactNode } from "react";
 import { post, query, type Task } from "../api.ts";
 import type { Who } from "../main.tsx";
-import { ErrorBox, Notice, plural, Tag, TaskView, useAction, usageLine } from "../ui.tsx";
+import { Confirm, ErrorBox, Notice, plural, Tag, TaskView, useAction, usageLine } from "../ui.tsx";
 import type { TrackView } from "./tracking.tsx";
 
 export type Kind = "cv" | "letter" | "answers";
@@ -265,7 +265,9 @@ export function LineRow({ c, kind, draft, line, n, busy, rewrite }: { c: DraftCt
             {p.what[0]!.toUpperCase() + p.what.slice(1)}: {p.says}
           </p>
         ))}
-        {line.problems.length > 0 && !line.own && (
+        {line.problems.length > 0 && !line.own && line.sources.some((s) => s.text === null) ? (
+          <p className="small">Have it rewritten from what your profile says now, or drop it.</p>
+        ) : line.problems.length > 0 && !line.own && (
           <p className="small">
             Edit it or drop it. If it's true, <a href="#/profile">add it to your profile</a> in your own words first, then have this line rewritten.
           </p>
@@ -439,6 +441,115 @@ export function DraftLines({ c, kind, draft, finish }: { c: DraftCtx; kind: AnyK
         </div>
       )}
       {draft.ready && <Finish key={draft.version} c={c} kind={kind} draft={draft} more={finish} />}
+    </>
+  );
+}
+
+// ---- A CV's look, and starting again ----
+
+const SHOWN: [string, string][] = [
+  ["nationality", "Nationality"],
+  ["dateOfBirth", "Date of birth"],
+  ["maritalStatus", "Marital status"],
+  ["fullAddress", "Full address"],
+  ["graduationYears", "Years you graduated"],
+];
+
+/** How long a CV is, its language and how it looks. */
+export function Look({ c, choices, headlines }: { c: DraftCtx; choices: Choices; /** What can go under their name. */ headlines: [Choices["headline"], string][] }) {
+  const [x, setX] = useState(choices);
+  const [saved, setSaved] = useState(false);
+  const a = useAction();
+  const select = (key: "paper" | "font" | "accent" | "headline", label: string, options: [string, string][]) => (
+    <div className="field">
+      <label htmlFor={`look-${key}`}>{label}</label>
+      <select id={`look-${key}`} value={x[key]} onChange={(e) => setX({ ...x, [key]: e.target.value } as Choices)}>
+        {options.map(([v, say]) => (
+          <option key={v} value={v}>
+            {say}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+  return (
+    <details>
+      <summary>Length, language and look</summary>
+      <form
+        className="card"
+        onSubmit={(e) => {
+          e.preventDefault();
+          a.run(() => send(c, "choices", { lang: x.lang.trim(), paper: x.paper, pages: x.pages, font: x.font, accent: x.accent, headline: x.headline, show: SHOWN.map(([k]) => k).filter((k) => x.show[k]) })).then((r) => {
+            if (!r) return;
+            setSaved(true);
+            c.reload();
+          });
+        }}
+      >
+        <div className="fields">
+          <div className="field">
+            <label htmlFor="look-pages">Pages at most</label>
+            <select id="look-pages" value={x.pages} onChange={(e) => setX({ ...x, pages: Number(e.target.value) as 1 | 2 })}>
+              <option value={1}>1</option>
+              <option value={2}>2</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="look-lang">Language</label>
+            <input type="text" id="look-lang" value={x.lang} maxLength={12} aria-describedby="look-lang-hint" onChange={(e) => setX({ ...x, lang: e.target.value })} />
+            <span className="hint" id="look-lang-hint">
+              A short code: en-GB, en-US, de, fr.
+            </span>
+          </div>
+          {select("paper", "Paper", [["a4", "A4"], ["letter", "US Letter"]])}
+          {select("font", "Typeface", [["sans", "Without serifs"], ["serif", "With serifs"]])}
+          {select("accent", "Colour of your name and headings", [["navy", "Navy"], ["black", "Black"]])}
+          {select("headline", "Line under your name", headlines)}
+        </div>
+        <fieldset className="rows-field">
+          <legend>Personal details to show</legend>
+          <p className="small">All off to start with. Some countries expect some of them, but none say how well you'd do the job.</p>
+          {SHOWN.map(([k, say]) => (
+            <div className="field check" key={k}>
+              <input type="checkbox" id={`show-${k}`} checked={!!x.show[k]} onChange={(e) => setX({ ...x, show: { ...x.show, [k]: e.target.checked } })} />
+              <label htmlFor={`show-${k}`}>{say}</label>
+            </div>
+          ))}
+        </fieldset>
+        <ErrorBox error={a.error} />
+        <div className="actions">
+          <button type="submit" className="secondary" disabled={a.busy}>
+            Save these
+          </button>
+          <span className="small" aria-live="polite">
+            {saved ? "Saved. A new language or length needs the CV written again; the rest shows in the next file you download." : ""}
+          </span>
+        </div>
+      </form>
+    </details>
+  );
+}
+
+/** Starts again from nothing, once they've said yes: the version they have is kept. */
+export function WriteAgain({ what, onYes, disabled }: { what: string; onYes: () => void; disabled: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="quiet" disabled={disabled} onClick={() => setOpen(true)}>
+        Write it again…
+      </button>
+      <Confirm
+        open={open}
+        title={`Write ${what} again?`}
+        confirm="Write it again"
+        onCancel={() => setOpen(false)}
+        onConfirm={() => {
+          setOpen(false);
+          onYes();
+        }}
+      >
+        <p>The AI starts from nothing, so changes you've made here won't be in the new one, and every line is checked again. This version is kept on this computer.</p>
+      </Confirm>
     </>
   );
 }

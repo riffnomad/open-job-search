@@ -219,7 +219,7 @@ describe("the CV, assembled", () => {
 });
 
 describe("Typst", () => {
-  const fake = (kind: TypstEngine["kind"], version: string): TypstEngine => ({ kind, version, pdf: async () => new Uint8Array() });
+  const fake = (kind: TypstEngine["kind"], version: string): TypstEngine => ({ kind, version, pdf: async () => new Uint8Array(), svg: async () => [] });
 
   test("versions compare by number", () => {
     expect(compareVersions("0.14.2", "0.15.1")).toBeLessThan(0);

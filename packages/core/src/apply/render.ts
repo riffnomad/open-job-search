@@ -28,7 +28,7 @@
  * title on one line with its dates, no garbled characters.
  */
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -341,6 +341,8 @@ export interface TypstEngine {
   version: string;
   /** Compiles the template with these inputs to PDF/UA-1. Throws with Typst's own message when it refuses. */
   pdf(source: string, inputs: Record<string, string>): Promise<Uint8Array>;
+  /** The same pages as pictures, to look at: one SVG with every page down it, or one for each page. Letters are drawn as shapes, so no font is needed. */
+  svg(source: string, inputs: Record<string, string>): Promise<string[]>;
 }
 
 /** Compares "0.14.2" and "0.15.1": negative when a is older. */
@@ -372,6 +374,7 @@ export async function bundledTypst(): Promise<TypstEngine | undefined> {
   type Compiler = {
     compile(a: { mainFileContent: string; inputs?: Record<string, string> }): Compiled;
     pdf(doc: unknown, o?: { pdfStandard?: string; creationTimestamp?: number }): Uint8Array;
+    plainSvg(doc: unknown): string;
     query(a: { mainFileContent: string }, q: { selector: string }): { value?: string }[];
   };
   const c = mod.NodeCompiler.create({ fontArgs: [{ fontPaths: [FONT_DIR] }] }) as Compiler;
@@ -382,14 +385,21 @@ export async function bundledTypst(): Promise<TypstEngine | undefined> {
     return undefined;
   }
   if (!version) return undefined;
+  const compiled = (source: string, inputs: Record<string, string>) => {
+    const r = c.compile({ mainFileContent: source, inputs });
+    if (!r.result) throw new Error(`Typst couldn't compile the CV: ${diagnostics(r.takeDiagnostics())}`);
+    return r.result;
+  };
   return {
     kind: "bundled",
     version,
+    async svg(source, inputs) {
+      return [c.plainSvg(compiled(source, inputs))];
+    },
     async pdf(source, inputs) {
-      const r = c.compile({ mainFileContent: source, inputs });
-      if (!r.result) throw new Error(`Typst couldn't compile the CV: ${diagnostics(r.takeDiagnostics())}`);
+      const doc = compiled(source, inputs);
       try {
-        return new Uint8Array(c.pdf(r.result, { pdfStandard: "ua-1", creationTimestamp: 0 }));
+        return new Uint8Array(c.pdf(doc, { pdfStandard: "ua-1", creationTimestamp: 0 }));
       } catch (e) {
         throw new Error(`Typst refused the accessible PDF: ${diagnostics(e)}`);
       }
@@ -414,21 +424,28 @@ export async function installedTypst(bin = "typst"): Promise<TypstEngine | undef
   const v = await run(bin, ["--version"]);
   const version = v.code === 0 ? /typst (\d+\.\d+\.\d+)/.exec(v.stdout)?.[1] : undefined;
   if (!version) return undefined;
+  async function compile<T>(source: string, inputs: Record<string, string>, output: string[], what: string, read: (dir: string) => Promise<T>): Promise<T> {
+    const dir = await mkdtemp(join(tmpdir(), "ojs-typst-"));
+    try {
+      await writeFile(join(dir, "cv.typ"), source);
+      const args = ["compile", "cv.typ", ...output, "--creation-timestamp", "0", "--font-path", FONT_DIR, "--ignore-system-fonts", ...Object.entries(inputs).flatMap(([k, val]) => ["--input", `${k}=${val}`])];
+      const r = await run(bin, args, { cwd: dir });
+      if (r.code !== 0) throw new Error(`Typst couldn't ${what}: ${r.stderr.trim().split("\n").slice(0, 6).join(" ")}`);
+      return await read(dir);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
   return {
     kind: "installed",
     version,
-    async pdf(source, inputs) {
-      const dir = await mkdtemp(join(tmpdir(), "ojs-typst-"));
-      try {
-        await writeFile(join(dir, "cv.typ"), source);
-        const args = ["compile", "cv.typ", "cv.pdf", "--pdf-standard", "ua-1", "--creation-timestamp", "0", "--font-path", FONT_DIR, "--ignore-system-fonts", ...Object.entries(inputs).flatMap(([k, val]) => ["--input", `${k}=${val}`])];
-        const r = await run(bin, args, { cwd: dir });
-        if (r.code !== 0) throw new Error(`Typst couldn't make the accessible PDF: ${r.stderr.trim().split("\n").slice(0, 6).join(" ")}`);
-        return new Uint8Array(await readFile(join(dir, "cv.pdf")));
-      } finally {
-        await rm(dir, { recursive: true, force: true });
-      }
-    },
+    svg: (source, inputs) =>
+      compile(source, inputs, ["cv-{p}.svg"], "draw the pages", async (dir) => {
+        const page = (f: string) => Number(/^cv-(\d+)\.svg$/.exec(f)?.[1]);
+        const files = (await readdir(dir)).filter((f) => page(f)).sort((a, b) => page(a) - page(b));
+        return Promise.all(files.map((f) => readFile(join(dir, f), "utf8")));
+      }),
+    pdf: (source, inputs) => compile(source, inputs, ["cv.pdf", "--pdf-standard", "ua-1"], "make the accessible PDF", async (dir) => new Uint8Array(await readFile(join(dir, "cv.pdf")))),
   };
 }
 
@@ -456,6 +473,29 @@ export const INSTALL_TYPST = "Install Typst 0.14 or newer for the PDF (https://t
 
 export async function renderPdf(doc: CvDoc, engine: TypstEngine): Promise<Uint8Array> {
   return engine.pdf(CV_TEMPLATE, { cv: JSON.stringify(doc) });
+}
+
+/** A page's height in points. */
+const PAGE_HEIGHT: Record<CvDoc["paper"], number> = { a4: 841.89, "us-letter": 792 };
+
+/** A page's white background, as Typst draws it: the one white shape that starts at the corner. The CV has no other. */
+const BACKGROUND = /<path class="typst-shape" fill="#ffffff"[^>]*? d="M 0 0v [^"]*"\/>/g;
+
+/** The CV as it will look, a picture a page: the PDF's own layout, to look at before downloading it. */
+export async function previewCv(doc: CvDoc, engine: TypstEngine): Promise<string[]> {
+  const height = PAGE_HEIGHT[doc.paper];
+  return (await engine.svg(CV_TEMPLATE, { cv: JSON.stringify(doc) })).flatMap((svg) => {
+    // Every page down one picture: the same picture, with a window on each page in turn.
+    const size = /^<svg[^>]*? viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
+    const pages = size ? Math.max(1, Math.round(Number(size[2]) / height)) : 1;
+    if (!size || pages === 1) return [svg];
+    // Each page's white background is drawn at the top of the picture, so a later page's hides the first: one behind everything instead.
+    const drawn = svg.replace(BACKGROUND, "");
+    return Array.from({ length: pages }, (_, i) => {
+      const y = (i * height).toFixed(2);
+      return drawn.replace(/^<svg[^>]*>/, (tag) => `${tag.replace(/ viewBox="[^"]*"/, ` viewBox="0 ${y} ${size[1]} ${height}"`).replace(/ height="[^"]*"/, ` height="${height}pt"`)}<rect y="${y}" width="100%" height="100%" fill="#ffffff"/>`);
+    });
+  });
 }
 
 export async function renderLetterPdf(doc: LetterDoc, engine: TypstEngine): Promise<Uint8Array> {
