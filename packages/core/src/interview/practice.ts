@@ -45,7 +45,8 @@ export const TECHNICAL_MARKS = {
   correctness: "a sound answer",
   communication: "clear to follow",
 } as const;
-export const MARK_LEVELS = ["present", "partial", "missing"] as const;
+/** unclear: it can't be told from what they said. Neither credit nor something to fix. */
+export const MARK_LEVELS = ["present", "partial", "missing", "unclear"] as const;
 export const STYLES = ["neutral", "friendly", "tough"] as const;
 export const READINESS = ["low", "medium", "high"] as const;
 /** The most fixes per answer: more discourages and gets lost. */
@@ -177,7 +178,7 @@ export function checkSession(s: Session, ctx: { stories: Story[]; pack: Evidence
     if (missing.length || extra.length) add(where, "block", `a ${kind} answer is marked on ${want.join(", ")}${missing.length ? `; missing ${missing.join(", ")}` : ""}${extra.length ? `; not on the list: ${extra.join(", ")}` : ""}`);
     const inHeard = (q: string) => findQuote(heard, q);
     for (const [k, m] of Object.entries(a.marks)) {
-      if (m.level === "missing" || k === "length") continue;
+      if (m.level === "missing" || m.level === "unclear" || k === "length") continue;
       if (!m.quote) add(`${where}, ${k}`, "block", `marked ${m.level}: quote their words that show it`);
       else {
         const f = inHeard(m.quote);
@@ -259,7 +260,8 @@ export async function saveSession(appDir: string, session: Session, o: { stage?:
   const dir = join(appDir, PRACTICE_DIR);
   await mkdir(dir, { recursive: true });
   const prefix = o.stage ?? "general";
-  const n = (await sessionFiles(appDir)).filter((f) => f.startsWith(`${prefix}-`)).length + 1;
+  // One past the highest, not a count: after one is deleted, a count would name one that's still there.
+  const n = Math.max(0, ...(await sessionFiles(appDir)).map((f) => (f.startsWith(`${prefix}-`) ? Number(/^(\d+)\.json$/.exec(f.slice(prefix.length + 1))?.[1] ?? 0) : 0))) + 1;
   const saved: SavedSession = { id: `${prefix}-${n}`, ...(o.stage ? { stage: o.stage } : {}), saved: (o.now ?? new Date()).toISOString(), session };
   const file = join(dir, `${saved.id}.json`);
   await writeAtomic(file, JSON.stringify(saved, null, 2) + "\n");
@@ -286,7 +288,7 @@ export function askedBefore(sessions: SavedSession[], t: Tracked): { practice: s
 export function workOn(sessions: SavedSession[]): { next: string[]; weakest: { mark: string; missing: number }[] } {
   const next = [...sessions].reverse().flatMap((s) => s.session.next);
   const count = new Map<string, number>();
-  for (const s of sessions) for (const q of s.session.questions) for (const [k, m] of Object.entries(q.marks)) if (m.level !== "present") count.set(k, (count.get(k) ?? 0) + 1);
+  for (const s of sessions) for (const q of s.session.questions) for (const [k, m] of Object.entries(q.marks)) if (m.level === "partial" || m.level === "missing") count.set(k, (count.get(k) ?? 0) + 1);
   const weakest = [...count.entries()].map(([mark, missing]) => ({ mark, missing })).sort((a, b) => b.missing - a.missing).slice(0, 3);
   return { next: [...new Set(next)], weakest };
 }
@@ -295,7 +297,7 @@ export function workOn(sessions: SavedSession[]): { next: string[]; weakest: { m
 export function sessionText(s: SavedSession): string[] {
   const lines = [`Practice ${s.id} (${s.saved.slice(0, 10)}, ${s.session.style})`];
   s.session.questions.forEach((q, i) => {
-    const marks = Object.entries(q.marks).map(([k, m]) => `${k} ${m.level === "present" ? "✓" : m.level === "partial" ? "~" : "✗"}`).join(", ");
+    const marks = Object.entries(q.marks).map(([k, m]) => `${k} ${m.level === "present" ? "✓" : m.level === "partial" ? "~" : m.level === "unclear" ? "?" : "✗"}`).join(", ");
     lines.push(`${i + 1}. ${q.q}`, `   ${marks}`);
     if (q.keep) lines.push(`   Keep: ${q.keep.text} ("${q.keep.quote}")`);
     for (const f of q.fixes) lines.push(`   Change: ${f.text} ("${f.quote}")`);
@@ -313,7 +315,7 @@ export const PRACTICE_RULES = `How to run it:
 - Four to six questions from the pack: the job's main requirements, one weak spot, and what earlier sessions said to work on. Don't repeat questions asked before.
 - One question per message, in character. No coaching, hints or praise during the interview.
 - After each answer, one or two follow-ups chosen by what it left out: "what did you do yourself?", "what happened as a result?", "why that way?", "what would you do differently?". At most one curveball in a session.
-- After the last question, the feedback, answer by answer: each mark on the fixed list as present, partial or missing, quoting their words; one thing to keep doing; at most two changes, each about a line of theirs. No overall score, no grades, nothing about them as a person.
+- After the last question, the feedback, answer by answer: each mark on the fixed list as present, partial or missing (unclear when you can't tell), quoting their words; one thing to keep doing; at most two changes, each about a line of theirs. No overall score, no grades, nothing about them as a person.
 - A better shape for an answer only from their stories or profile entries. If it needs a fact they haven't given, ask; never invent one.
 - Offer one redo of the weakest answer, mark it the same way, then stop.
 - A judgment stands unless they give new facts. Be honest and kind, not flattering.

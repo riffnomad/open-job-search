@@ -19,6 +19,8 @@ import {
   needsDebrief,
   type Profile,
   readBrief,
+  readLive,
+  readSessions,
   readStories,
   readTrack,
   recentTasks,
@@ -178,6 +180,7 @@ async function interviewView(store: Store, s: ApplicationSetup, t: Tracked, stag
     debriefs: t.debriefs.filter((d) => d.stage === stage.id),
     earlier: t.debriefs.filter((d) => d.stage !== stage.id).length,
     seen: t.events.length,
+    practice: { live: !!(await readLive(s.dir, stage.id)), sessions: (await readSessions(s.dir)).filter((x) => x.stage === stage.id).length },
     cost: costEach(store, s.person, "interview-brief", () => 1),
   };
 }

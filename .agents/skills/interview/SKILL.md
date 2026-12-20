@@ -9,7 +9,7 @@ An interview is booked. Help them walk in prepared: the right stories, true and 
 
 Ask **one question per message**, in plain words. This runs alongside step 8 of the [flow](../flow/SKILL.md); recording stages is the [track](../track/SKILL.md) skill. The commands are in [AGENTS.md](../../../AGENTS.md); their `--json` output says what to do next, so follow it rather than these notes when they differ.
 
-The web app has the story bank, briefs, adjustments and looking back too (Interviews), kept in the same files, so check what's there before starting afresh. Practice interviews are yours.
+The web app has the story bank, briefs, typed practice interviews, adjustments and looking back too (Interviews), kept in the same files, so check what's there before starting afresh.
 
 ## What helps, and what doesn't
 
@@ -47,7 +47,7 @@ Practice with feedback helps more than practice alone, and lowers nerves. Feedba
 1. `interview practice <id> [<stage>] --json` has the job's requirements, their stories, questions asked before (in practice and, from debriefs, for real), what earlier sessions said to work on, the marks, and how to run it.
 2. Say what it's for in a line. Ask the style (neutral unless they choose friendly or tough) and whether they want a time limit per answer.
 3. Four to six questions, **one per message, in character**: the job's main requirements, one weak spot, and what to work on. No coaching, hints or praise during it. After each answer, one or two follow-ups chosen by what it left out ("what did you do yourself?", "what happened as a result?", "why that way?"). At most one curveball.
-4. **Feedback after the last question**, answer by answer: each mark (behavioural: answered, structure, specifics, ownership, result, relevance, length; technical or case: clarified, approach, trade-offs, correctness, communication) as there, partly there or missing, quoting their own words; one thing to keep doing; **at most two changes**, each tied to a line of theirs. No score, no grade, nothing about them as a person.
+4. **Feedback after the last question**, answer by answer: each mark (behavioural: answered, structure, specifics, ownership, result, relevance, length; technical or case: clarified, approach, trade-offs, correctness, communication) as there, partly there or missing (unclear when you can't tell), quoting their own words; one thing to keep doing; **at most two changes**, each tied to a line of theirs. No score, no grade, nothing about them as a person.
 5. A better shape for an answer comes only from their stories or profile entries; if it needs a fact they haven't given, ask. Offer **one redo** of the weakest answer, mark it the same way, then stop: endless redos turn into chasing approval.
 6. Hold a judgement unless they give new facts. Honest and kind, never flattering.
 7. `interview practice <id> [<stage>] --file <path> --json` checks and keeps the session (their answers word for word: the quotes are checked against them). `interview practice <id> sessions` lists them; `forget <session> --yes` deletes one when they ask. A day or more between sessions helps it stick.

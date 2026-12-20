@@ -589,6 +589,7 @@ interface InterviewView {
   debriefs: Debrief[];
   earlier: number;
   seen: number;
+  practice: { live: boolean; sessions: number };
   cost?: number;
 }
 
@@ -1027,6 +1028,19 @@ export function Interview({ who, id, stage }: { who: Who; id: string; stage: str
               </button>
             </div>
           )}
+        </section>
+      )}
+      {(ready || v.practice.sessions > 0) && (
+        <section className="section">
+          <h2>Practise</h2>
+          <div className="card">
+            <p>{v.practice.live ? "You have a practice interview under way. It's waiting where you left it." : ready ? "Four to six questions for this stage, one at a time, with feedback at the end." : "Your practice for this stage, with its feedback."}</p>
+            <div className="actions">
+              <a className="btn secondary" href={`#/interviews/${v.role.roleId}/${s.id}/practice`}>
+                {v.practice.live ? "Carry on" : v.practice.sessions ? (ready ? "See your feedback, or practise again" : "See your feedback") : "Practise for it"}
+              </a>
+            </div>
+          </div>
         </section>
       )}
       {ready && (
