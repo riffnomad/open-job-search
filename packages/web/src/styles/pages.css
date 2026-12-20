@@ -48,6 +48,7 @@
 .legend { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; font-size: 0.82rem; color: var(--muted); margin: 1.5rem 0 1rem; }
 .section { margin: 0 0 1rem; }
 .actions + .section { margin-top: 1.5rem; }
+.cards + .card { margin-top: 1rem; }
 .section h2 { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0 0 0.6rem; }
 .lines { list-style: none; margin: 0; padding: 0; }
 .lines li { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: 0.65rem 0; border-top: 1px solid var(--border); margin: 0; }
@@ -112,7 +113,7 @@ legend h2 { margin: 0; }
 .draft { list-style: none; margin: 0; padding: 0; }
 .draft-line { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0.5rem 1.25rem; padding: 0.85rem 0; border-top: 1px solid var(--border); margin: 0; }
 .draft-line:first-child { border-top: 0; padding-top: 0.2rem; }
-.draft-text > p { margin: 0 0 0.35rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.draft-text > p, .as-written { margin: 0 0 0.35rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .draft-text .sub { font-weight: 650; }
 .draft-sources { border-left: 3px solid var(--border); padding-left: 0.9rem; }
 .draft-sources p { margin: 0 0 0.25rem; }

@@ -52,6 +52,8 @@ By approach:
 - `chat` (someone doing the job): ask about the work or the team, not for a job.
 - `note` (a recruiter): the job, one line of fit with evidence, and whether they're the right person to talk to.
 
+The web app can draft these too, and keeps them in `data/<person>/messages/<search>/`. If they've written to someone there, don't start the same message again.
+
 **Never send anything.** The person sends it themselves. Suggest one friendly follow-up after a week if there's no reply, then let it go: many messages go unanswered, and it says nothing about them.
 
 ## 4. Before finishing

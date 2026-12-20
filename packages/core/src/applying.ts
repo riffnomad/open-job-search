@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { browserRenderer } from "./apply/browser.ts";
 import { type ClaimResult, claimTasks, verifyClaims, type VerifyOptions } from "./apply/claims.ts";
 import type { CheckResult } from "./apply/checks.ts";
-import { type Draft, type DraftKind, isNoteKind } from "./apply/draft.ts";
+import { type Draft, type DraftKind, isShortKind, shortText } from "./apply/draft.ts";
 import { type Choices, type EvidencePack, evidencePack, yearsWorked } from "./apply/entries.ts";
 import { findForm, type FormLookup, saveForm, workAuthText } from "./apply/form.ts";
 import { assembleCv, assembleLetter, checkPdfText, chooseTypst, cvText, INSTALL_TYPST, letterText, type ParseCheck, renderDocx, renderLetterDocx, renderLetterPdf, renderPdf } from "./apply/render.ts";
@@ -159,9 +159,9 @@ export async function renderVersion(dir: string, pack: EvidencePack, v: Version,
     await put("txt", v.draft.lines.map((l) => `${l.section}\n${l.text}\n`).join("\n"));
     return out;
   }
-  if (isNoteKind(v.kind)) {
+  if (isShortKind(v.kind)) {
     // A note is pasted into an email or a message: plain text, one paragraph per line.
-    await put("txt", `${v.draft.lines.map((l) => l.text).join("\n\n")}\n`);
+    await put("txt", `${shortText(v.draft)}\n`);
     return out;
   }
   const doc = v.kind === "cv" ? assembleCv(v.draft, pack) : assembleLetter(v.draft, pack);

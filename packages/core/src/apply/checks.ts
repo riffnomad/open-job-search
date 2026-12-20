@@ -22,7 +22,7 @@
  */
 import { normaliseForQuote } from "../jobs/quotes.ts";
 import { contentWords, type Entry, type EvidencePack, wordStems } from "./entries.ts";
-import { CV_SECTIONS, type Draft, FILLED_SECTIONS, isNoteKind, LETTER_SECTIONS, type Line } from "./draft.ts";
+import { CV_SECTIONS, type Draft, FILLED_SECTIONS, isShortKind, LETTER_SECTIONS, type Line } from "./draft.ts";
 
 export const CHECKS = {
   cites: "cites entries that exist",
@@ -186,6 +186,13 @@ export function namesIn(text: string): string[] {
   return out;
 }
 
+/** The name a note is signed with, on its own line at the end: "Thanks,\nSam". Its first word starts a line, so namesIn passes over it. */
+function signedAs(text: string): string[] {
+  const parts = text.trim().split("\n");
+  const last = parts.length > 1 ? parts.at(-1)!.trim().replace(/[.!]$/, "").split(/\s+/) : [];
+  return last.length <= 4 && last.every((w) => /^\p{Lu}/u.test(w)) ? last : [];
+}
+
 const containsWord = (hay: string, word: string) => new RegExp(`(^|[^\\p{L}\\p{N}])${escape(tidy(word))}($|[^\\p{L}\\p{N}])`, "u").test(hay);
 
 // ---------------------------------------------------------------------------
@@ -270,9 +277,10 @@ export function checkDraft(draft: Draft, ctx: CheckContext): CheckResult {
 
     // A note's lines about the process itself (the stage, the date, who they met) cite no entry:
     // their names and numbers must be ones code knows, or the person confirms them.
-    if (isNoteKind(draft.kind) && !line.from.length) {
+    if (isShortKind(draft.kind) && !line.from.length) {
       const known = tidy([pack.job.company, pack.job.title, pack.facts.name ?? "", ...(ctx.known ?? [])].join(" \n "));
-      const names = [...new Set(namesIn(line.text))].filter((w) => !containsWord(known, w));
+      const signed = i === draft.lines.length - 1 ? signedAs(line.text) : [];
+      const names = [...new Set([...namesIn(line.text), ...signed])].filter((w) => !containsWord(known, w));
       if (names.length) at("known", "warn", `${names.map((w) => `"${w}"`).join(", ")}: not a name ojs knows for this application; check it with them`);
       const knownNumbers = numbersIn(known);
       const nums = numbersIn(line.text).filter((n) => !numberIsBacked(n, knownNumbers, new Set()));
@@ -369,9 +377,9 @@ export function checkDraft(draft: Draft, ctx: CheckContext): CheckResult {
     if (words > max) add({ check: "length", level: "warn", message: `${words} words: likely over ${pack.choices.pages} page${pack.choices.pages === 1 ? "" : "s"} once rendered` });
     if (!draft.lines.some((l) => l.section === "Experience" || l.section === "Earlier experience")) add({ check: "section", level: "block", message: "a CV needs at least one Experience line" });
   }
-  if (isNoteKind(draft.kind)) {
-    const max = draft.kind === "reply" || draft.kind === "adjustments" || draft.kind === "counter" || draft.kind === "terms" ? 200 : 120;
-    if (words > max) add({ check: "length", level: "warn", message: `${words} words: a ${draft.kind === "checkin" ? "check-in" : draft.kind === "thanks" ? "thank-you" : "note"} reads best under ${max}` });
+  if (isShortKind(draft.kind)) {
+    const max = draft.kind === "message" ? 150 : draft.kind === "reply" || draft.kind === "adjustments" || draft.kind === "counter" || draft.kind === "terms" ? 200 : 120;
+    if (words > max) add({ check: "length", level: "warn", message: `${words} words: a ${draft.kind === "checkin" ? "check-in" : draft.kind === "thanks" ? "thank-you" : draft.kind === "message" ? "message" : "note"} reads best under ${max}` });
     const t = tidy(draft.lines.map((l) => l.text).join(" "));
     const hits = FILLER_PHRASES.filter((p) => new RegExp(`(^|[^\\p{L}])${escape(p)}($|[^\\p{L}])`, "u").test(t));
     if (hits.length) add({ check: "filler", level: "warn", message: `${hits.map((h) => `"${h}"`).join(", ")}: give a reason to write instead (a date they gave, something new since, a question)` });

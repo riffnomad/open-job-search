@@ -57,12 +57,12 @@ ${RULES}`;
 
 /** unanswered: what the company asked that the person said nothing about. Empty when there's nothing. */
 const NoteAnswer = z.object({ lines: z.array(z.object({ text: z.string(), from: z.array(z.string()) })), unanswered: z.array(z.string()) });
-const LineAnswer = z.object({ text: z.string(), from: z.array(z.string()) });
+export const LineAnswer = z.object({ text: z.string(), from: z.array(z.string()) });
 
 const block = (tag: string, text: string) => `<${tag}>\n${text}\n</${tag}>`;
 
 /** "Thursday 24 December 2026, 10:00": the weekday worked out here, never by the AI. */
-function spoken(on: string): string {
+export function spoken(on: string): string {
   const d = new Date(`${on.slice(0, 10)}T00:00:00Z`);
   // Put together by hand: newer ICU data adds a comma after the weekday.
   const part = (o: Intl.DateTimeFormatOptions) => d.toLocaleDateString("en-GB", { timeZone: "UTC", ...o });
@@ -77,7 +77,7 @@ export function noteContext(i: Pick<NoteInput, "kind" | "pack" | "tracked" | "gi
   const facts = [
     `Today: ${spoken(today())}`,
     `The job: ${pack.job.title} at ${pack.job.company}`,
-    pack.facts.name ? `Their name: ${pack.facts.name}` : "",
+    pack.facts.name ? `Their name: ${pack.facts.name}` : "Their name: not given, so sign off without one",
     given.to ? `Writing to: ${given.to}` : "Writing to: no name given",
     t.sent[0] ? `Applied: ${spoken(t.sent[0].at)}` : "",
     ...t.stages.map((s) => `Stage "${s.name}": ${s.status}${s.on && s.status === "booked" ? ` for ${spoken(s.on)}` : ""}${s.doneAt ? `, held ${spoken(s.doneAt)}` : ""}${s.with ? `, with ${s.with}` : ""}${s.format ? `, ${s.format}` : ""}${s.heardBy ? `; they said they'd answer by ${spoken(s.heardBy)}` : ""}`),
@@ -113,7 +113,30 @@ export interface WrittenNoteResult {
   unanswered: string[];
 }
 
-/** Drafts the note, checks it, and asks once more for what the checks question. Keeps whichever try has less to fix. */
+/**
+ * Drafts something short, checks it, and asks once more for what the checks
+ * question. Keeps whichever try has less to fix. `hide` is what the AI may be
+ * shown of a try's own words.
+ */
+export async function draftTwice<T extends { draft: Draft }>(
+  ask: (again?: string) => Promise<T>,
+  o: { what: string; check: (d: Draft) => Promise<CheckResult>; onStep?: (text: string) => void; hide?: (text: string) => string },
+): Promise<T & { check: CheckResult; redone: boolean }> {
+  const hide = o.hide ?? ((x: string) => x);
+  const first = await ask();
+  const check = await o.check(first.draft);
+  const wrong = toFix(check);
+  if (!wrong.length) return { ...first, check, redone: false };
+  o.onStep?.(`The checks questioned ${wrong.length} ${wrong.length === 1 ? "thing" : "things"}: asking for another try`);
+  const { lines } = first.draft;
+  const list = wrong.map((f) => (f.line === undefined ? `- The whole ${o.what}: ${f.message}` : `- "${lines[f.line]!.text}": ${f.message}`)).join("\n");
+  const second = await ask(`\n\nYour last try:\n${hide(JSON.stringify(lines.map(({ text, from }) => ({ text, from }))))}\n\nThe checks questioned:\n${hide(list)}\n\nWrite the whole ${o.what} again with these fixed. Leave something out rather than guess.`);
+  const recheck = await o.check(second.draft);
+  const better = toFix(recheck).length < wrong.length && (check.blocked || !recheck.blocked);
+  return better ? { ...second, check: recheck, redone: true } : { ...first, check, redone: true };
+}
+
+/** Drafts the note, checks it, and has what the checks question tried once more. */
 export async function writeNote(provider: LLMProvider, i: NoteInput): Promise<WrittenNoteResult> {
   const missing = noteNeeds(i);
   if (missing) throw new SourceError(missing);
@@ -124,16 +147,7 @@ export async function writeNote(provider: LLMProvider, i: NoteInput): Promise<Wr
     if (!lines.length) throw new SourceError("the AI wrote nothing: try again");
     return { draft: { kind: i.kind, lines, given: i.given }, unanswered: i.given.message ? a.unanswered.map(tidy).filter(Boolean) : [] };
   };
-  const { draft, unanswered } = await ask();
-  const check = await i.check(draft);
-  const wrong = toFix(check);
-  if (!wrong.length) return { draft, check, redone: false, unanswered };
-  i.onStep?.(`The checks questioned ${wrong.length} ${wrong.length === 1 ? "thing" : "things"}: asking for another try`);
-  const list = wrong.map((f) => (f.line === undefined ? `- The whole note: ${f.message}` : `- "${draft.lines[f.line]!.text}": ${f.message}`)).join("\n");
-  const second = await ask(`\n\nYour last try:\n${JSON.stringify(draft.lines.map(({ text, from }) => ({ text, from })))}\n\nThe checks questioned:\n${list}\n\nWrite the whole note again with these fixed. Leave something out rather than guess.`);
-  const recheck = await i.check(second.draft);
-  const better = toFix(recheck).length < wrong.length && (check.blocked || !recheck.blocked);
-  return better ? { ...second, check: recheck, redone: true } : { draft, check, redone: true, unanswered };
+  return draftTwice(ask, { what: "note", check: i.check, ...(i.onStep ? { onStep: i.onStep } : {}) });
 }
 
 /** One line of a note written again the way they ask. Not checked yet. */

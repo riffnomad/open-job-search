@@ -19,7 +19,9 @@ import {
   carryClaims,
   claimCalls,
   CHECKS,
+  applicationTrack,
   checkDraft,
+  checkMessageFor,
   checkNoteFor,
   type Choices,
   configPath,
@@ -31,6 +33,7 @@ import {
   formChecklist,
   formPay,
   isNoteKind,
+  isShortKind,
   isReady,
   judgeVersion,
   latest,
@@ -47,6 +50,7 @@ import {
   renderVersion,
   resolveProvider,
   rewriteLine,
+  rewriteMessageLine,
   rewriteNoteLine,
   roleWithAds,
   saveChoices,
@@ -76,10 +80,10 @@ import {
 } from "@ojs/core";
 import { HttpError, jsonBody, who, whoFromQuery, type Env, type Routes, type Who } from "../context.ts";
 
-type SearchWho = { env: Env; person: string; search: string };
+export type SearchWho = { env: Env; person: string; search: string };
 type Kind = (typeof SENT_KINDS)[number];
-/** Everything written here: what goes with an application, and the notes after it. */
-type AnyKind = Kind | WrittenNote;
+/** Everything the AI drafts line by line: what goes with an application, the notes after it, and messages to people who could help. */
+type AnyKind = Kind | WrittenNote | "message";
 
 const MAX_PDF = 10 * 1024 * 1024;
 const MAX_FORM_TEXT = 60_000;
@@ -91,7 +95,7 @@ const FORMATS: Record<string, string> = {
 };
 const TASKS = { cv: "apply-write-cv", letter: "apply-write-letter", answers: "apply-write-answers" } as const;
 
-function searchWho(w: Who): SearchWho {
+export function searchWho(w: Who): SearchWho {
   if (!w.search) throw new HttpError(400, "Say which search (search).");
   return { env: w.env, person: w.person, search: w.search };
 }
@@ -105,10 +109,10 @@ const noteOf = (raw: unknown): WrittenNote => {
   return raw as WrittenNote;
 };
 const anyKindOf = (raw: unknown): AnyKind => ((WRITTEN_NOTES as readonly unknown[]).includes(raw) ? (raw as WrittenNote) : kindOf(raw));
-const THE: Record<AnyKind, string> = { cv: "the CV", letter: "the letter", answers: "the answers", checkin: "the check-in", thanks: "the thank-you", reply: "the answer", withdraw: "the note to withdraw" };
+const THE: Record<AnyKind, string> = { cv: "the CV", letter: "the letter", answers: "the answers", checkin: "the check-in", thanks: "the thank-you", reply: "the answer", withdraw: "the note to withdraw", message: "the message" };
 
 /** Words from the page: trimmed, undefined when empty, refused when too long. */
-function words(raw: unknown, max = MAX_TEXT): string | undefined {
+export function words(raw: unknown, max = MAX_TEXT): string | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (typeof raw !== "string") throw new HttpError(400, "That should be text.");
   if (raw.length > max) throw new HttpError(400, `Keep it under ${max.toLocaleString("en-GB")} characters.`);
@@ -116,14 +120,14 @@ function words(raw: unknown, max = MAX_TEXT): string | undefined {
 }
 
 /** The application, for a job this search has found. */
-async function setupFor(store: Store, w: SearchWho, roleId: number): Promise<ApplicationSetup> {
+export async function setupFor(store: Store, w: SearchWho, roleId: number): Promise<ApplicationSetup> {
   const role = roleWithAds(store, roleId);
   if (!role || !(await searchViews(store, w, [role.roleId])).has(role.roleId)) throw new HttpError(404, "This search hasn't found that job.");
   return applicationSetup(store, w, role.roleId);
 }
 
 /** The latest version, which must be the one the page was looking at: nothing is changed on top of words they haven't seen. */
-async function versionOn(s: ApplicationSetup, kind: AnyKind, base: unknown): Promise<Version> {
+export async function versionOn(s: ApplicationSetup, kind: AnyKind, base: unknown): Promise<Version> {
   const v = await latest(s.dir, kind);
   if (!v) throw new HttpError(422, "There's nothing written yet.");
   if (v.version !== base) throw new HttpError(409, "There's a newer version than the one on this page. Reload to see it.", { stale: true });
@@ -131,16 +135,16 @@ async function versionOn(s: ApplicationSetup, kind: AnyKind, base: unknown): Pro
 }
 
 /** A changed draft as a new version: checked by code, with the verdicts that still hold. */
-async function keep(store: Store, w: SearchWho, s: ApplicationSetup, draft: Draft, by: string, from?: Version): Promise<Version> {
+export async function keep(store: Store, w: SearchWho, s: ApplicationSetup, draft: Draft, by: string, from?: Version): Promise<Version> {
   const claims = from && carryClaims(from, draft);
-  const { findings } = isNoteKind(draft.kind) ? await checkNoteFor(store, w, s, draft) : checkDraft(draft, { pack: s.pack });
+  const { findings } = draft.kind === "message" ? await checkMessageFor(store, w, s, draft) : isNoteKind(draft.kind) ? await checkNoteFor(store, w, s, draft) : checkDraft(draft, { pack: s.pack });
   const v = await saveVersion(s.dir, { kind: draft.kind, roleId: s.role.roleId, by, draft, findings, ...(claims?.length ? { claims, claimsBy: from!.claimsBy ?? "" } : {}) });
   // Only their own words in it: there's nothing for the claim check to do.
   return v.claims === undefined && !uncheckedLines(v).length ? recordClaims(s.dir, v, [], "code") : v;
 }
 
 /** What tasks of one kind have cost lately for each thing they did (a draft, a line checked), from those that say. */
-function costEach(store: Store, person: string, kind: string, count: (result: unknown) => number): number | undefined {
+export function costEach(store: Store, person: string, kind: string, count: (result: unknown) => number): number | undefined {
   let cost = 0;
   let n = 0;
   for (const t of recentTasks(store, person, 100)) {
@@ -152,16 +156,16 @@ function costEach(store: Store, person: string, kind: string, count: (result: un
   return n ? cost / n : undefined;
 }
 
-const usageOnly = (t: TaskContext): TaskContext["onEvent"] => (e) => {
+export const usageOnly = (t: TaskContext): TaskContext["onEvent"] => (e) => {
   if (e.type === "usage") t.onEvent(e);
 };
 
 /** A finding in words for the person: a note's checks are worded for their agent. */
 function says(f: Finding, kind: string): string {
-  if (!isNoteKind(kind)) return f.message;
+  if (!isShortKind(kind)) return f.message;
   switch (f.check) {
     case "known":
-      return `${f.message.split(": not a ")[0]}: not recorded for this application, so make sure it's right`;
+      return `${f.message.split(": not a ")[0]}: ${kind === "message" ? "not something you gave for it" : "not recorded for this application"}, so make sure it's right`;
     case "cites":
       return f.level === "warn" ? "it says what you've done, with no line of your profile behind it, so make sure it's true as written" : f.message;
     case "filler":
@@ -176,7 +180,7 @@ function says(f: Finding, kind: string): string {
 }
 
 /** A version as the page shows it: each line beside its entries, with what's wrong with it. */
-function versionView(store: Store, s: ApplicationSetup, v: Version) {
+export function versionView(store: Store, s: ApplicationSetup, v: Version) {
   const byId = new Map(s.pack.entries.map((e) => [e.id, e]));
   const roles = new Map(s.pack.facts.roles.map((r) => [r.role, r.where]));
   const open = new Set(uncheckedLines(v));
@@ -202,7 +206,7 @@ function versionView(store: Store, s: ApplicationSetup, v: Version) {
         sources: l.from.map((id) => ({ id, text: byId.get(id)?.text ?? null, ...(byId.get(id) ? { where: byId.get(id)!.where } : {}) })),
         problems,
         notes: v.findings.filter((f) => f.line === i && f.level === "warn").map((f) => says(f, v.kind)),
-        state: l.own ? "own" : problems.length ? "problem" : isNoteKind(v.kind) && !l.from.length ? "process" : open.has(i) ? "unchecked" : "checked",
+        state: l.own ? "own" : problems.length ? "problem" : isShortKind(v.kind) && !l.from.length ? "process" : open.has(i) ? "unchecked" : "checked",
       };
     }),
     problems: v.findings.filter((f) => f.line === undefined && f.level === "block").map((f) => says(f, v.kind)),
@@ -284,14 +288,82 @@ function choicesFrom(raw: Record<string, unknown>, was: Partial<Choices>): Parti
 }
 
 /** Up to two writing samples, for the voice. One that can't be read is left out. */
-async function samplesFor(w: SearchWho, s: ApplicationSetup): Promise<string[]> {
+export async function samplesFor(w: SearchWho, s: ApplicationSetup): Promise<string[]> {
   const dir = writingSamplesDir(w.env, w.person);
   const read = await Promise.all(s.pack.writingSamples.slice(0, 2).map((f) => extractText(join(dir, f)).then((r) => r.text.slice(0, 3000), () => "")));
   return read.filter(Boolean);
 }
 
 const fileName = (s: string) => s.normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
-const FILE_WORD: Record<AnyKind, string> = { cv: "CV", letter: "Cover-letter", answers: "Form-answers", checkin: "Check-in", thanks: "Thank-you", reply: "Answer", withdraw: "Withdrawal" };
+const FILE_WORD: Record<AnyKind, string> = { cv: "CV", letter: "Cover-letter", answers: "Form-answers", checkin: "Check-in", thanks: "Thank-you", reply: "Answer", withdraw: "Withdrawal", message: "Message" };
+
+/** Starts a piece of AI work for this person's search, to follow from the page. */
+export const taskFor = (store: Store, w: SearchWho) => (kind: string, title: string, run: (t: TaskContext) => Promise<unknown>) => Response.json({ task: startTask(store, { person: w.person, search: w.search, kind, title }, run).id }, { status: 202 });
+export const aiFor = async (w: SearchWho) => resolveProvider(await loadConfig(configPath(w.env)), undefined, w.env);
+
+/** One version's file, made when it's ready. */
+export async function draftFile(s: ApplicationSetup, kind: AnyKind, n: number, ext: FileFormat): Promise<Response> {
+  const v = (await versions(s.dir)).find((x) => x.kind === kind && x.version === n);
+  if (!v) throw new HttpError(404, "There's no such version.");
+  if (!isReady(v)) throw new HttpError(422, "It isn't ready yet: every line has to pass its checks first.");
+  const made = await renderVersion(s.dir, s.pack, v, [ext]);
+  if (!made.files.length) throw new HttpError(422, made.notes.join(" ") || "The file couldn't be made.");
+  if (made.parse && !made.parse.ok) throw new HttpError(422, `The PDF didn't read back as it should, so it isn't safe to send: ${made.parse.problems.join("; ")}. Use the Word file.`);
+  const name = [fileName(s.pack.facts.name ?? ""), FILE_WORD[kind], fileName(s.role.company)].filter(Boolean).join("-");
+  return new Response(new Uint8Array(await readFile(join(s.dir, versionFile(kind, v.version, ext)))), {
+    headers: { "content-type": FORMATS[ext]!, "content-disposition": `attachment; filename="${name}.${ext}"`, ...(made.parse ? { "x-pages": String(made.parse.pages) } : {}) },
+  });
+}
+
+/** A draft changed a line at a time, by the person or the AI, or held to the profile by the AI. */
+export async function changeDraft({ store, w, s, kind, action, body }: { store: Store; w: SearchWho; s: ApplicationSetup; kind: AnyKind; action: "line" | "rewrite" | "check"; body: Record<string, unknown> }): Promise<Response> {
+  const at = `${s.role.title} at ${s.role.company}`;
+  const task = taskFor(store, w);
+  const provider = () => aiFor(w);
+
+  if (action === "line") {
+    const v = await versionOn(s, kind, body.base);
+    const i = body.line as number;
+    const line = Number.isInteger(i) ? v.draft.lines[i] : undefined;
+    if (!line) throw new HttpError(400, "Say which line.");
+    let lines: Line[];
+    if (body.drop === true) lines = v.draft.lines.filter((_, k) => k !== i);
+    else {
+      const text = words(body.text);
+      if (!text) throw new HttpError(400, "Write the line, or drop it.");
+      lines = v.draft.lines.map((l, k) => (k === i ? { ...l, text } : l));
+    }
+    if (!lines.length) throw new HttpError(422, "That's the last line. Write it again instead.");
+    const droppedOwn = body.drop === true && line.own && kind === "letter" && !lines.some((l) => l.own);
+    return Response.json(versionView(store, s, await keep(store, w, s, { ...v.draft, lines, ...(droppedOwn ? { ownSentence: "declined" as const } : {}) }, "person", v)));
+  }
+
+  if (action === "rewrite") {
+    const v = await versionOn(s, kind, body.base);
+    const ask = words(body.ask, 500);
+    if (!ask) throw new HttpError(400, "Say how you'd like it changed.");
+    if (!Number.isInteger(body.line) || !v.draft.lines[body.line as number] || v.draft.lines[body.line as number]!.own) throw new HttpError(400, "Say which line.");
+    const ai = await provider();
+    return task("apply-rewrite", `Rewriting a line for ${at}`, async (t) => {
+      t.step(`${ai.id} is rewriting it`);
+      const o = { draft: v.draft, line: body.line as number, ask, pack: s.pack, call: { signal: t.signal, onEvent: usageOnly(t) } };
+      const draft = kind === "message" ? await rewriteMessageLine(ai, { ...o, tracked: await applicationTrack(w, s) }) : isNoteKind(kind) ? await rewriteNoteLine(ai, { ...o, tracked: await tracked(s.dir) }) : await rewriteLine(ai, { ...o, adText: s.adText });
+      return { version: (await keep(store, w, s, draft, ai.id, await versionOn(s, kind, v.version))).version };
+    });
+  }
+
+  const v = await versionOn(s, kind, body.base);
+  if (v.findings.some((f) => f.level === "block")) throw new HttpError(422, "Fix or drop the lines with problems first.");
+  const n = uncheckedLines(v).length;
+  if (!n) throw new HttpError(422, "Every line has been checked already.");
+  const ai = await provider();
+  return task("apply-check", `Checking ${THE[kind]} for ${at}`, async (t) => {
+    let done = 0;
+    t.step(`Checking ${n} ${n === 1 ? "line" : "lines"} against your profile`);
+    const r = await judgeVersion(ai, s.dir, v, s.pack, { call: { signal: t.signal, onEvent: usageOnly(t) }, onLine: () => t.step(`${++done} of ${n} checked`) });
+    return { lines: n, problems: (r.claims ?? []).filter((c) => c.verdict !== "supported").length };
+  });
+}
 
 export const applicationRoutes: Routes = async (req, url, { env, store }) => {
   const path = url.pathname;
@@ -332,16 +404,7 @@ export const applicationRoutes: Routes = async (req, url, { env, store }) => {
       const ext = url.searchParams.get("format") ?? "";
       if (!(ext in FORMATS) || (kind !== "cv" && kind !== "letter" && ext !== "txt")) throw new HttpError(400, "That isn't a format it comes in.");
       const n = Number(url.searchParams.get("version"));
-      const v = (await versions(s.dir)).find((x) => x.kind === kind && x.version === n);
-      if (!v) throw new HttpError(404, "There's no such version.");
-      if (!isReady(v)) throw new HttpError(422, "It isn't ready yet: every line has to pass its checks first.");
-      const made = await renderVersion(s.dir, s.pack, v, [ext as FileFormat]);
-      if (!made.files.length) throw new HttpError(422, made.notes.join(" ") || "The file couldn't be made.");
-      if (made.parse && !made.parse.ok) throw new HttpError(422, `The PDF didn't read back as it should, so it isn't safe to send: ${made.parse.problems.join("; ")}. Use the Word file.`);
-      const name = [fileName(s.pack.facts.name ?? ""), FILE_WORD[kind], fileName(s.role.company)].filter(Boolean).join("-");
-      return new Response(new Uint8Array(await readFile(join(s.dir, versionFile(kind, v.version, ext)))), {
-        headers: { "content-type": FORMATS[ext]!, "content-disposition": `attachment; filename="${name}.${ext}"`, ...(made.parse ? { "x-pages": String(made.parse.pages) } : {}) },
-      });
+      return draftFile(s, kind, n, ext as FileFormat);
     }
     return undefined;
   }
@@ -377,8 +440,8 @@ export const applicationRoutes: Routes = async (req, url, { env, store }) => {
   const w = searchWho(who(env, body.person, body.search));
   const s = await setupFor(store, w, id);
   const at = `${s.role.title} at ${s.role.company}`;
-  const task = (kind: string, title: string, run: (t: TaskContext) => Promise<unknown>) => Response.json({ task: startTask(store, { person: w.person, search: w.search, kind, title }, run).id }, { status: 202 });
-  const provider = async () => resolveProvider(await loadConfig(configPath(env)), undefined, w.env);
+  const task = taskFor(store, w);
+  const provider = () => aiFor(w);
 
   if (action === "form/find")
     return task("apply-form", `Looking at the form for ${at}`, async (t) => {
@@ -451,23 +514,7 @@ export const applicationRoutes: Routes = async (req, url, { env, store }) => {
     });
   }
 
-  if (action === "line") {
-    const kind = anyKindOf(body.kind);
-    const v = await versionOn(s, kind, body.base);
-    const i = body.line as number;
-    const line = Number.isInteger(i) ? v.draft.lines[i] : undefined;
-    if (!line) throw new HttpError(400, "Say which line.");
-    let lines: Line[];
-    if (body.drop === true) lines = v.draft.lines.filter((_, k) => k !== i);
-    else {
-      const text = words(body.text);
-      if (!text) throw new HttpError(400, "Write the line, or drop it.");
-      lines = v.draft.lines.map((l, k) => (k === i ? { ...l, text } : l));
-    }
-    if (!lines.length) throw new HttpError(422, "That's the last line. Write it again instead.");
-    const droppedOwn = body.drop === true && line.own && kind === "letter" && !lines.some((l) => l.own);
-    return Response.json(versionView(store, s, await keep(store, w, s, { ...v.draft, lines, ...(droppedOwn ? { ownSentence: "declined" as const } : {}) }, "person", v)));
-  }
+  if (action === "line" || action === "rewrite" || action === "check") return changeDraft({ store, w, s, kind: anyKindOf(body.kind), action, body });
 
   // An answer only they can give, or the sentence of their own a letter is waiting for: kept as they wrote it.
   if (action === "own") {
@@ -488,36 +535,6 @@ export const applicationRoutes: Routes = async (req, url, { env, store }) => {
     const line: Line = { section: q.label, text, from: [], own: true, ...(q.limit ? { limit: q.limit } : {}) };
     const lines = [...(was?.draft.lines ?? []).filter((l) => l.section !== q.label), line];
     return Response.json(versionView(store, s, await keep(store, w, s, { kind, lines }, "person", was)));
-  }
-
-  if (action === "rewrite") {
-    const kind = anyKindOf(body.kind);
-    const v = await versionOn(s, kind, body.base);
-    const ask = words(body.ask, 500);
-    if (!ask) throw new HttpError(400, "Say how you'd like it changed.");
-    if (!Number.isInteger(body.line) || !v.draft.lines[body.line as number] || v.draft.lines[body.line as number]!.own) throw new HttpError(400, "Say which line.");
-    const ai = await provider();
-    return task("apply-rewrite", `Rewriting a line for ${at}`, async (t) => {
-      t.step(`${ai.id} is rewriting it`);
-      const o = { draft: v.draft, line: body.line as number, ask, pack: s.pack, call: { signal: t.signal, onEvent: usageOnly(t) } };
-      const draft = isNoteKind(kind) ? await rewriteNoteLine(ai, { ...o, tracked: await tracked(s.dir) }) : await rewriteLine(ai, { ...o, adText: s.adText });
-      return { version: (await keep(store, w, s, draft, ai.id, await versionOn(s, kind, v.version))).version };
-    });
-  }
-
-  if (action === "check") {
-    const kind = anyKindOf(body.kind);
-    const v = await versionOn(s, kind, body.base);
-    if (v.findings.some((f) => f.level === "block")) throw new HttpError(422, "Fix or drop the lines with problems first.");
-    const n = uncheckedLines(v).length;
-    if (!n) throw new HttpError(422, "Every line has been checked already.");
-    const ai = await provider();
-    return task("apply-check", `Checking ${THE[kind]} for ${at}`, async (t) => {
-      let done = 0;
-      t.step(`Checking ${n} ${n === 1 ? "line" : "lines"} against your profile`);
-      const r = await judgeVersion(ai, s.dir, v, s.pack, { call: { signal: t.signal, onEvent: usageOnly(t) }, onLine: () => t.step(`${++done} of ${n} checked`) });
-      return { lines: n, problems: (r.claims ?? []).filter((c) => c.verdict !== "supported").length };
-    });
   }
 
   if (action === "sent") {

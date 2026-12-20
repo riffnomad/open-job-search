@@ -642,7 +642,7 @@ function SentSection({ c }: { c: Ctx }) {
 export function ApplicationPage({ who, id, write }: { who: Who; id: string; /** A note to start on, from a reminder. */ write?: NoteWanted }) {
   const { data, error, reload } = useLoad(() => get<AppView>(`/api/applications/${encodeURIComponent(id)}`, { person: who.person, search: who.search }), [who.person, who.search, id]);
   if (!data) return error ? <ErrorBox error={error} /> : <Loading />;
-  const c: Ctx = { who, app: data, reload };
+  const c: Ctx = { who, app: data, reload, at: `/api/applications/${data.role.roleId}`, pages: data.choices.pages };
   // Once it's out, what happens next comes first.
   const out = data.state !== "drafting";
   const writing = (
