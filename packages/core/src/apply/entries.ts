@@ -307,8 +307,18 @@ export function yearsWorked(p: Profile, now = new Date()): number {
   return months.size / 12;
 }
 
+/** What a CV that isn't for one job is for: a kind of work, or nothing in particular (all-round). */
+export interface PackAim {
+  /** The kind of work they want, in their words or their search's. */
+  work?: string;
+  /** What they'd like to lead with. */
+  leadWith?: string[];
+}
+
 export interface EvidencePack {
   job: { roleId: number; title: string; company: string };
+  /** Set when it's a CV to give out, not one for a job: `job` is then empty. */
+  aim?: PackAim;
   facts: FixedFacts;
   entries: Entry[];
   requirements: MatchedRequirement[];
@@ -321,7 +331,7 @@ export interface EvidencePack {
   writingSamples: string[];
 }
 
-export function evidencePack(p: Profile, job: EvidencePack["job"], o: { facts?: RoleFacts; fit?: SearchFit; choices?: Partial<Choices>; now?: Date } = {}): EvidencePack {
+export function evidencePack(p: Profile, job: EvidencePack["job"], o: { facts?: RoleFacts; fit?: SearchFit; choices?: Partial<Choices>; aim?: PackAim; now?: Date } = {}): EvidencePack {
   const entries = profileEntries(p);
   const { matched, gaps } = matchRequirements(entries, o.facts, o.fit);
   const gates = (o.facts?.requirements ?? [])
@@ -332,12 +342,15 @@ export function evidencePack(p: Profile, job: EvidencePack["job"], o: { facts?: 
     });
   const d = defaultChoices(p, o.now);
   const choices: Choices = { ...d, ...o.choices, show: { ...d.show, ...o.choices?.show } };
-  return { job, facts: fixedFacts(p), entries, requirements: matched, gaps, gates, choices, writingSamples: p.writingSamples };
+  return { job, ...(o.aim ? { aim: o.aim } : {}), facts: fixedFacts(p), entries, requirements: matched, gaps, gates, choices, writingSamples: p.writingSamples };
 }
 
 /** The pack as the writer reads it: entries by role, requirements with their entries, gaps, and the rules. */
 export function packText(pack: EvidencePack): string {
-  const lines: string[] = [`Job ${pack.job.roleId}: ${pack.job.title} at ${pack.job.company}`, ""];
+  const about = !pack.aim
+    ? [`Job ${pack.job.roleId}: ${pack.job.title} at ${pack.job.company}`]
+    : [pack.aim.work ? `The kind of work they want next (not work they've necessarily done): ${pack.aim.work}` : "An all-round CV, for no kind of work in particular", ...(pack.aim.leadWith?.length ? [`What they'd like to lead with: ${pack.aim.leadWith.join("; ")}`] : [])];
+  const lines: string[] = [...about, ""];
   lines.push("## Entries (cite these by id; nothing else may be claimed)");
   for (const r of pack.facts.roles) {
     const es = pack.entries.filter((e) => e.role === r.role);

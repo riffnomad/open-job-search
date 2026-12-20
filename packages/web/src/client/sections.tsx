@@ -37,7 +37,7 @@ export const GROUPS: SectionGroup[] = [
     label: "You",
     sections: [
       { route: "/profile", label: "Profile", icon: "profile", built: true, also: ["/dig"] },
-      { route: "/cv", label: "Your CV", icon: "cv", built: false, step: "step 7", about: "Your CV, made from your profile: a preview beside it, and a PDF or Word file to download.", ask: "make my CV" },
+      { route: "/cv", label: "Your CV", icon: "cv", built: true, step: "step 7", about: "A CV to give to a recruiter, a job board, or someone who offers to pass it on, made from your profile. A job you apply to gets its own CV in Applications.", ask: "make my CV" },
       { route: "/import", label: "Documents", icon: "docs", built: true },
       { route: "/contacts", label: "Contacts", icon: "people", built: true, step: "step 6", about: "The people you've chosen to keep, and how you know them. They're yours across every search.", ask: "show my contacts" },
       { route: "/wants", label: "What you want", icon: "target", built: true, step: "step 4", about: "What you usually want from a job, whatever the search: where and how you work, pay, the kind of company, and what rules a job out. A search can change any of it for itself.", ask: "let's talk about what I want from a job" },

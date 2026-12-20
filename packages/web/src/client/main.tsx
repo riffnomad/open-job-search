@@ -15,6 +15,7 @@ import { FollowUps } from "./pages/tracking.tsx";
 import { Interview, Interviews, Stories } from "./pages/interviews.tsx";
 import { Offer, Offers } from "./pages/offers.tsx";
 import { Practice } from "./pages/practice.tsx";
+import { Cv, Cvs } from "./pages/cv.tsx";
 import { JobPage, Jobs, JobsWhere } from "./pages/jobs.tsx";
 import { Entry, History, Profile } from "./pages/profile.tsx";
 import { HowItsGoing } from "./pages/progress.tsx";
@@ -139,6 +140,8 @@ function App() {
   else if (route.startsWith("/profile/")) page = <Entry who={current} file={route.slice("/profile/".length)} />;
   else if (route === "/dig") page = <DigPick who={current} />;
   else if (route.startsWith("/dig/")) page = <Dig who={current} file={route.slice("/dig/".length)} />;
+  else if (route === "/cv") page = <Cvs who={current} />;
+  else if (/^\/cv\/[a-z0-9-]+$/.test(route)) page = <Cv who={current} id={route.slice("/cv/".length)} />;
   else if (route === "/search") page = <AboutSearch who={current} />;
   else if (route === "/search/talk") page = <SearchTalk who={current} onSearch={opened} />;
   else if (route === "/search/wants") page = <WantsTalk who={current} forSearch />;

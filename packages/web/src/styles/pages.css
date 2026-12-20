@@ -149,3 +149,14 @@ legend h2 { margin: 0; }
 .count-row .count { font-weight: 400; font-variant-numeric: tabular-nums; }
 .count-row ul { margin: 0.5rem 0 0.25rem; font-weight: 400; }
 .count-row li { margin: 0.35rem 0; overflow-wrap: anywhere; }
+
+/* Your CV: its lines, with the pages as they'll look beside them on a wide screen. */
+.cv-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; margin-top: 1rem; }
+.cv-preview img { display: block; width: 100%; max-width: 50rem; height: auto; margin-bottom: 0.75rem; border: 1px solid var(--border); }
+@media (max-width: 1199px) { .cv-size { display: none; } }
+@media (min-width: 1200px) {
+  .cv-page:not(.big) { grid-template-columns: minmax(0, 1fr) minmax(0, 24rem); align-items: start; }
+  .cv-page:not(.big) .cv-preview { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow-y: auto; }
+  .cv-page:not(.big) .draft-line { grid-template-columns: minmax(0, 1fr); }
+  .cv-page.big .cv-preview { order: -1; }
+}
