@@ -12,7 +12,6 @@ type Env = Record<string, string | undefined>;
  * - claude: an alias the CLI keeps pointing at the current Haiku.
  * - codex: GPT-6 Luna, the small model for ChatGPT sign-in.
  * - agy: Gemini 3.8 Flash at low thinking, the lightest it lists (`agy models`).
- * opencode names models per provider (provider/model), so it has no default.
  */
 const LIGHT_MODELS: Record<string, string> = {
   claude: "haiku",
@@ -42,13 +41,20 @@ export interface DetectedProvider {
   reason: string;
 }
 
+/** Agent CLIs found on PATH that ojs won't run by itself, and why. */
+export function refusedClis(env: Env = process.env): { preset: string; why: string }[] {
+  return Object.entries(AGENT_CLI_PRESETS).flatMap(([preset, def]) => (def.refused && which(def.command, env) ? [{ preset, why: def.refused }] : []));
+}
+
 /**
  * Providers we can configure with zero questions: agent CLIs found on PATH,
- * and API keys found in the environment. Nothing is called or sent.
+ * and API keys found in the environment. Nothing is called or sent. CLIs
+ * that ojs won't run are left out; see `refusedClis`.
  */
 export function detectProviders(env: Env = process.env): DetectedProvider[] {
   const found: DetectedProvider[] = [];
   for (const [preset, def] of Object.entries(AGENT_CLI_PRESETS)) {
+    if (def.refused) continue;
     const path = which(def.command, env);
     if (path) {
       found.push({

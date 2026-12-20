@@ -18,6 +18,7 @@ import {
   FlowError,
   SourceError,
   UndoError,
+  refusedClis,
   resolveProvider,
   saveConfig,
   which,
@@ -91,7 +92,7 @@ providers add options:
   --base-url <url>         For openai-compatible (e.g. https://api.deepseek.com/v1)
   --api-key-env <NAME>     Env var holding the API key (keys are never stored in config)
   --light-model <m>        A smaller model for light, frequent jobs like judging job titles
-  --preset <p>             For agent-cli: ${Object.keys(AGENT_CLI_PRESETS).join(", ")}, or custom
+  --preset <p>             For agent-cli: ${Object.entries(AGENT_CLI_PRESETS).flatMap(([name, p]) => (p.refused ? [] : [name])).join(", ")}, or custom
   --command <cmd>          For a custom agent-cli
 
 Documents go in ${documentsRoot()}/<person>/, and what ojs builds goes in ${dataRoot()}/<person>/.
@@ -222,6 +223,7 @@ async function web(): Promise<void> {
 async function init(): Promise<void> {
   const config = await loadConfig();
   const detected = detectProviders();
+  const refused = refusedClis();
   const added: string[] = [];
   const lightened: string[] = [];
   for (const d of detected) {
@@ -243,13 +245,14 @@ async function init(): Promise<void> {
     "",
     detected.length ? "Detected:" : "No agent CLIs or API keys detected.",
     ...detected.map((d) => `  ${d.id.padEnd(16)} ${d.reason}${added.includes(d.id) ? "  (added)" : ""}`),
+    ...refused.flatMap((r) => ["", `Not added: ${r.preset}. ${r.why}`]),
     "",
     ...(lightened.length ? [`Light model for judging job titles: ${lightened.join(", ")}`, ""] : []),
     config.defaultProvider ? `Default provider: ${config.defaultProvider}` : "No default provider yet.",
     "",
     "Next: `ojs ask \"Say hello\"` to test it, or `ojs providers add` to add another.",
   ];
-  out(lines.join("\n"), { configPath: configPath(), detected, added, lightened, defaultProvider: config.defaultProvider ?? null });
+  out(lines.join("\n"), { configPath: configPath(), detected, refused, added, lightened, defaultProvider: config.defaultProvider ?? null });
 }
 
 async function providers(sub: string | undefined, id: string | undefined): Promise<void> {
@@ -274,6 +277,8 @@ async function providers(sub: string | undefined, id: string | undefined): Promi
       command: values.command,
     });
     if (!parsed.success) throw new ConfigError(`invalid provider: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+    const refused = parsed.data.type === "agent-cli" ? AGENT_CLI_PRESETS[parsed.data.preset]?.refused : undefined;
+    if (refused) throw new ConfigError(refused);
     config.providers[id] = parsed.data;
     config.defaultProvider ??= id;
     await saveConfig(config);
@@ -292,6 +297,8 @@ async function providers(sub: string | undefined, id: string | undefined): Promi
     preset: name,
     installed: Boolean(which(p.command)),
     verified: p.verified,
+    limits: p.limits,
+    refused: p.refused,
   }));
   const human = [
     "Configured providers:",
@@ -300,7 +307,7 @@ async function providers(sub: string | undefined, id: string | undefined): Promi
       : ["  none. Run `ojs init`."]),
     "",
     "Agent CLIs:",
-    ...clis.map((c) => `    ${c.preset.padEnd(16)} ${c.installed ? "installed" : "not found"}${c.verified ? "" : "  (unverified preset)"}`),
+    ...clis.map((c) => `    ${c.preset.padEnd(16)} ${c.installed ? "installed" : "not found"}${c.refused ? "  (not run by ojs yet)" : c.verified ? "" : "  (unverified preset)"}`),
   ].join("\n");
   out(human, { configured, agentClis: clis });
 }
