@@ -121,3 +121,15 @@ legend h2 { margin: 0; }
 @media (max-width: 800px) { .draft-line { grid-template-columns: 1fr; } }
 .section > h3 { margin: 1.25rem 0 0.6rem; }
 .section > details, .section > .card { margin-bottom: 1rem; }
+
+/* Keeping track: an application's stages in order, each with its update beside it. */
+.cards.wide { grid-template-columns: repeat(auto-fill, minmax(min(24rem, 100%), 1fr)); }
+.stages { margin: 0; padding-left: 1.4rem; }
+.stages > li { padding: 0.65rem 0 0.65rem 0.2rem; border-top: 1px solid var(--border); margin: 0; }
+.stages > li:first-child { border-top: 0; padding-top: 0.2rem; }
+.stages p { margin: 0 0 0.2rem; }
+.stage { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.stage > .buttons { flex: none; }
+.record { margin: 1.25rem 0; }
+.record legend { margin-bottom: 0.5rem; }
+@media (max-width: 700px) { .stage { flex-direction: column; gap: 0.4rem; } }

@@ -81,6 +81,37 @@ describe("what's due", () => {
     expect(dueFor(await tracked(d))).toEqual([]);
   });
 
+  test("not this time: a check-in left out counts as one of the two, and waiting longer is asked about again later", async () => {
+    const d = await dir();
+    await markSent(d, { how: "the company's site", versions: {}, at: "2026-11-20" });
+    await recordEvent(d, { kind: "contact", who: "Sam" }, at("2026-11-20"));
+    const r = await recordEvent(d, { kind: "skip", due: "checkin" }, at("2026-12-01"));
+    const next = dueFor(r.tracked).find((x) => x.kind === "checkin")!;
+    expect([next.on, next.what.includes("after one check-in")]).toEqual(["2026-12-10", false]);
+    await recordEvent(d, { kind: "skip", due: "checkin" }, at("2026-12-10"));
+    expect(dueFor(await tracked(d)).some((x) => x.kind === "checkin")).toBe(false);
+    expect(await kinds(d, "2027-01-01")).toEqual(["ask-no-reply"]);
+    const t = (await recordEvent(d, { kind: "skip", due: "ask-no-reply" }, at("2027-01-01"))).tracked;
+    expect(dueFor(t).map((x) => [x.kind, x.on])).toEqual([["ask-no-reply", "2027-02-12"]]);
+    // It isn't news: the application is still only sent, and its last activity is the contact they added.
+    expect([t.state, t.lastActivity]).toEqual(["sent", "2026-11-20"]);
+  });
+
+  test("a stage's reminder and thank-you can be left out; booked again for later, the reminder comes back", async () => {
+    const d = await dir();
+    await recordEvent(d, { kind: "stage-add", id: "", name: "Panel" }, at("2026-11-02"));
+    await recordEvent(d, { kind: "stage", id: "panel", status: "booked", on: "2026-11-12" }, at("2026-11-02"));
+    await expect(recordEvent(d, { kind: "skip", due: "prepare" }, at("2026-11-11"))).rejects.toThrow(/which stage/);
+    await recordEvent(d, { kind: "skip", due: "prepare", stage: "s1" }, at("2026-11-11"));
+    expect(await kinds(d, "2026-11-11")).toEqual([]);
+    await recordEvent(d, { kind: "stage", id: "panel", status: "booked", on: "2026-11-19" }, at("2026-11-11"));
+    expect(await kinds(d, "2026-11-18")).toEqual(["prepare"]);
+    await recordEvent(d, { kind: "stage", id: "panel", status: "done", at: "2026-11-19" }, at("2026-11-19"));
+    await recordEvent(d, { kind: "skip", due: "thanks", stage: "s1" }, at("2026-11-19"));
+    expect(await kinds(d, "2026-11-19")).toEqual([]);
+    await expect(recordEvent(d, { kind: "skip", due: "offer-deadline" as never }, at("2026-11-19"))).rejects.toThrow(/left out/);
+  });
+
   test("a thank-you sent is noted against the last stage", async () => {
     const d = await dir();
     await recordEvent(d, { kind: "plan", source: "told", stages: [{ id: "", name: "Screen" }, { id: "", name: "Panel" }] }, at("2026-11-02"));

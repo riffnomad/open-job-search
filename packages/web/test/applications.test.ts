@@ -172,5 +172,11 @@ describe("one application, from saved job to sent", () => {
     const l = await json(call(`/api/applications?${q}`));
     expect(l.applications[0]).toMatchObject({ roleId: id, sent: { how: "their site" } });
     expect((await call(`/api/applications/${other}/sent`, { ...who, how: "x" })).status).toBe(422);
+    // One sent with a CV of their own: the day they say, noted once.
+    const own = (o: Record<string, unknown>) => call(`/api/applications/${other}/sent`, { ...who, how: "email", own: true, ...o });
+    expect((await own({ on: "2999-01-01" })).status).toBe(400);
+    expect((await json(own({ on: "2026-12-01" }))).sent).toMatchObject({ at: "2026-12-01", versions: {} });
+    expect((await own({})).status).toBe(422);
+    expect((await json(call(`/api/applications/${other}?${q}`))).state).toBe("sent");
   });
 });

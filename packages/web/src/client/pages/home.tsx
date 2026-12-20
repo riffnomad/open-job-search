@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { get, post, type Flow, type FlowStep, type Person, type Task } from "../api.ts";
 import type { Who } from "../main.tsx";
+import { dueSays } from "../words.ts";
 import { Confirm, ErrorBox, Loading, Notice, Tag, Title, useAction, useLoad } from "../ui.tsx";
 
 export function Start({ people, who, choose, reload }: { people: Person[]; who?: Who; choose: (w: Who) => void; reload: () => Promise<void> }) {
@@ -112,11 +113,28 @@ function StepAction({ step, hasSearch }: { step: FlowStep; hasSearch: boolean })
         {hasSearch ? "See the jobs" : "Start a search first"}
       </a>
     );
+  if (step.id === "applications")
+    return (
+      <a className="btn" href="#/applications">
+        See your applications
+      </a>
+    );
+  if (step.id === "tracking")
+    return (
+      <>
+        <a className="btn" href="#/follow-ups">
+          See your follow-ups
+        </a>
+        <a className="btn secondary" href="#/applications">
+          Record what's happened
+        </a>
+      </>
+    );
   return null;
 }
 
 /** Steps done on these pages; the rest still say to use the agent. */
-const ON_THE_PAGE = new Set(["experience", "past-lives", "targets", "preferences", "jobs"]);
+const ON_THE_PAGE = new Set(["experience", "past-lives", "targets", "preferences", "jobs", "applications", "tracking"]);
 
 const STATE_TAG = {
   done: <Tag kind="good">Done</Tag>,
@@ -127,9 +145,14 @@ const STATE_TAG = {
 /** Tells the sidebar the steps changed, so its progress follows. */
 export const FLOW_CHANGED = "ojs:flow-changed";
 
+/** The steps' words are for the agent too: commands are left out here. */
+const noCommands = (s: string) => s.replace(/\s*\([^()]*`ojs[^()]*\)/g, "").replace(/:? `ojs [^`]*`/g, "");
+
 /** The banner: the step you're on, what's there, and what to do next. */
 function NextStep({ step, total, who, onChange }: { step: FlowStep; total: number; who: Who; onChange: (f: Flow) => void }) {
   const act = useAction();
+  // What's due has its own place above, with what to do about each.
+  const suggestions = step.id === "tracking" ? [] : step.suggestions;
   return (
     <section className="hero" aria-labelledby="next-h">
       <span className="kicker">
@@ -137,17 +160,17 @@ function NextStep({ step, total, who, onChange }: { step: FlowStep; total: numbe
       </span>
       <h2 id="next-h">{step.title}</h2>
       <p>{step.about}</p>
-      {(step.progress.length > 0 || step.suggestions.length > 0) && (
+      {(step.progress.length > 0 || suggestions.length > 0) && (
         <ul className="checks">
           {step.progress.map((p, i) => (
             <li key={i}>
               <span className="mark-ok" aria-hidden="true">
                 ✓
               </span>
-              {p}
+              {noCommands(p)}
             </li>
           ))}
-          {step.suggestions.map((s, i) => (
+          {suggestions.map((s, i) => (
             <li key={`s${i}`}>
               <span className="mark-todo" aria-hidden="true">
                 ○
@@ -161,7 +184,7 @@ function NextStep({ step, total, who, onChange }: { step: FlowStep; total: numbe
         </ul>
       )}
       {!ON_THE_PAGE.has(step.id) && <p className="step-note">For now, do this step with your agent: open it in this folder and say “let's carry on”. It's coming to this page.</p>}
-      {step.blockers.length > 0 && <p className="step-note">Before this step is done: {step.blockers.join(" ")}</p>}
+      {step.blockers.length > 0 && <p className="step-note">Before this step is done: {noCommands(step.blockers.join(" "))}</p>}
       <ErrorBox error={act.error} />
       <div className="actions">
         <StepAction step={step} hasSearch={Boolean(who.search)} />
@@ -270,7 +293,7 @@ export function Home({ who, person, choose }: { who: Who; person: Person; choose
               <ul className="due">
                 {due.map(({ search, item: d }, i) => (
                   <li key={i}>
-                    {several && search && <Tag>{search.name}</Tag>} {d.company}, {d.title}: {d.what}
+                    {several && search && <Tag>{search.name}</Tag>} {search?.id === who.search ? <a href={`#/applications/${d.roleId}`}>{`${d.title} at ${d.company}`}</a> : `${d.title} at ${d.company}`}: {dueSays(d)}
                     {several && search && search.id !== who.search && (
                       <>
                         {" "}
@@ -282,6 +305,11 @@ export function Home({ who, person, choose }: { who: Who; person: Person; choose
                   </li>
                 ))}
               </ul>
+              {(f.due?.length ?? 0) > 0 && (
+                <p>
+                  <a href="#/follow-ups">See your follow-ups</a>
+                </p>
+              )}
             </Notice>
           )}
           {current && <NextStep step={current} total={f.steps.length} who={who} onChange={changed} />}

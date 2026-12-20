@@ -11,6 +11,7 @@ import { applyAppearance, savedAppearance, saveAppearance, type Appearance, type
 import { FLOW_CHANGED, Home, Start } from "./pages/home.tsx";
 import { ImportStart, ImportTask } from "./pages/import.tsx";
 import { ApplicationPage, Applications } from "./pages/applications.tsx";
+import { FollowUps } from "./pages/tracking.tsx";
 import { JobPage, Jobs, JobsWhere } from "./pages/jobs.tsx";
 import { Entry, History, Profile } from "./pages/profile.tsx";
 import { AboutSearch, Dig, DigPick, NewSearch, SearchTalk, Wants, WantsTalk } from "./pages/search.tsx";
@@ -139,6 +140,7 @@ function App() {
   else if (/^\/jobs\/\d+$/.test(route)) page = <JobPage who={current} id={route.slice("/jobs/".length)} />;
   else if (route === "/applications") page = <Applications who={current} />;
   else if (/^\/applications\/\d+$/.test(route)) page = <ApplicationPage who={current} id={route.slice("/applications/".length)} />;
+  else if (route === "/follow-ups") page = <FollowUps who={current} />;
   else if (route === "/history") page = <History who={current} />;
   else if (route === "/settings") page = <Settings look={look} />;
   else if (sectionOf(route) && !sectionOf(route)!.built) page = <Soon section={sectionOf(route)!} />;

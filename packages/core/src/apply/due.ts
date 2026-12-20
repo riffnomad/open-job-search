@@ -8,7 +8,9 @@
  * a week and a half after sending and at most two, a thank-you after each
  * stage, a check-in a couple of days after a promised answer date or about a
  * week after a stage with none. Each can be changed per person
- * (`reminders` in their usual preferences).
+ * (`reminders` in their usual preferences), and any one of them can be left
+ * out ("not this time"): a check-in left out counts as one of the two, and
+ * "stop waiting?" is asked again only after as long again.
  */
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
@@ -24,7 +26,7 @@ import { knownAt } from "../network/wayin.ts";
 import { REMINDER_DEFAULTS, type Reminders } from "../preferences.ts";
 import { loadUsualPreferences } from "../search.ts";
 import { applications } from "./store.ts";
-import { showDay, today, tracked, type Stage, type Tracked } from "./track.ts";
+import { showDay, type Skippable, today, tracked, type Stage, type Tracked } from "./track.ts";
 
 export type DueKind = "checkin" | "thanks" | "prepare" | "how-did-it-go" | "offer-deadline" | "ask-no-reply" | "apply-by";
 
@@ -97,26 +99,33 @@ export function dueFor(t: Tracked, o: { reminders?: Partial<Reminders>; known?: 
   const out: Due[] = [];
   const of = (s: Stage) => ({ id: s.id, name: s.name });
   const checkin = (on: string, what: string, s?: Stage) => out.push({ kind: "checkin", on, what, note: "checkin", to, ...(s ? { stage: of(s) } : {}), ...(to.length ? {} : { nobody: true }) });
-  const checkins = (from: string, stage?: string) => t.notesSent.filter((n) => n.note === "checkin" && n.at.slice(0, 10) >= from && (stage ? n.stage === stage : !n.stage));
+  // Check-ins sent, or left out on their word.
+  const checkins = (from: string, stage?: string) =>
+    [...t.notesSent.filter((n) => n.note === "checkin").map((n) => ({ ...n, sent: true })), ...t.skipped.filter((x) => x.due === "checkin").map((x) => ({ ...x, sent: false }))]
+      .filter((n) => n.at.slice(0, 10) >= from && (stage ? n.stage === stage : !n.stage))
+      .sort((a, b) => a.at.localeCompare(b.at));
+  const left = (due: Skippable, stage?: string) => t.skipped.filter((x) => x.due === due && x.stage === stage).map((x) => x.at.slice(0, 10)).sort().at(-1);
 
   const sentDay = t.sent[0]?.at.slice(0, 10);
   if (t.state === "sent" && sentDay) {
     const done = checkins(sentDay);
     if (R.checkin && !done.length) checkin(addWorkingDays(sentDay, R.checkin), `no reply ${R.checkin} working days after sending: a short check-in`);
-    else if (R.checkin && R.secondCheckin && done.length === 1) checkin(addWorkingDays(done[0]!.at, R.secondCheckin), "still no reply after one check-in: one more, then stop");
+    else if (R.checkin && R.secondCheckin && done.length === 1) checkin(addWorkingDays(done[0]!.at, R.secondCheckin), done[0]!.sent ? "still no reply after one check-in: one more, then stop" : "still no reply: a short check-in, then stop");
     if (R.askNoReply) {
       const weeks = R.askNoReply % 7 ? `${R.askNoReply} days` : `${R.askNoReply / 7} weeks`;
-      out.push({ kind: "ask-no-reply", on: addDays(sentDay, R.askNoReply), what: `${weeks} with no reply: ask whether they'd like to stop waiting (only on their word: end no-reply)`, to: [] });
+      const waiting = left("ask-no-reply");
+      out.push({ kind: "ask-no-reply", on: addDays(waiting ?? sentDay, R.askNoReply), what: `${weeks} ${waiting ? "more " : ""}with no reply: ask whether they'd like to stop waiting (only on their word: end no-reply)`, to: [] });
     }
   }
 
   for (const s of t.stages) {
     if (s.status === "booked" && s.on) {
       const d = s.on.slice(0, 10);
-      if (R.dayBefore) out.push({ kind: "prepare", on: addDays(d, -1), until: d, stage: of(s), what: `${s.name} is on ${showDay(s.on)}: time to prepare, and to check the time and how to join`, to: [] });
+      // Booked again for a later day, it's worth saying again.
+      if (R.dayBefore && (left("prepare", s.id) ?? "") < addDays(d, -1)) out.push({ kind: "prepare", on: addDays(d, -1), until: d, stage: of(s), what: `${s.name} is on ${showDay(s.on)}: time to prepare, and to check the time and how to join`, to: [] });
       out.push({ kind: "how-did-it-go", on: addDays(d, 1), stage: of(s), what: `${s.name} was booked for ${showDay(s.on)}: ask how it went, then record it`, to: [] });
     }
-    if (s.doneAt && (s.status === "done" || s.status === "passed") && R.thanks && !t.notesSent.some((n) => n.note === "thanks" && n.stage === s.id))
+    if (s.doneAt && (s.status === "done" || s.status === "passed") && R.thanks && !t.notesSent.some((n) => n.note === "thanks" && n.stage === s.id) && !left("thanks", s.id))
       out.push({ kind: "thanks", on: s.doneAt, until: addWorkingDays(s.doneAt, 2), stage: of(s), note: "thanks", what: `a thank-you after ${s.name}${s.with ? ` (with ${s.with})` : ""}, if they'd like to send one`, to });
     if (s.status === "done" && s.doneAt) {
       const heard = t.replies.some((r) => r.at.slice(0, 10) > s.doneAt!);

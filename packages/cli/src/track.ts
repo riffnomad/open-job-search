@@ -1,4 +1,5 @@
 import {
+  addApplication,
   AD_PLAN_YAML_EXAMPLE,
   answerOutcomeNudge,
   checkAdPlan,
@@ -22,26 +23,22 @@ import {
   reminderSettings,
   searchApplications,
   searchDir,
-  type Job,
-  markSent,
   type NewEvent,
   openStore,
   OUTCOME_TEXT,
   OUTCOMES,
   type Outcome,
-  parseDay,
   parsePlan,
   personDir,
   PLAN_YAML_EXAMPLE,
   recordEvent,
   roleWithAds,
-  saveJobs,
-  setRoleState,
   showDay,
-  sightingOf,
   SourceError,
   STAGE_STATUSES,
   STAGE_TYPES,
+  SKIPPABLE,
+  type Skippable,
   type StageStatus,
   type StageType,
   storePath,
@@ -107,6 +104,7 @@ export const TRACK_HELP = `Tracking (where each application stands after it's se
   track <id> sent-note --note ${NOTE_KINDS.join("|")} [--stage <stage>] [--to …]
                                   They sent a note themselves (drafted with apply draft <id> --kind <note>; the
                                   latest ready version of it is noted)
+  track <id> skip checkin|thanks|prepare|ask-no-reply [--stage <stage>]   "Not this time": leaves out what's due
   track add --company … --title … [--link …] [--sent <date> --how "…"]   An application made outside ojs
   track undo <id> [--yes]         Take back the last thing recorded (shows it first)
   track stats                     How this search's applications went: replies, stages, offers, by band, where the
@@ -217,13 +215,18 @@ function eventFor(sub: string, more: string[], f: Flags): NewEvent {
       if (!whom) throw new SourceError('usage: ojs track <id> contact "<who>" (a name and how to reach them, as they give it)');
       return { kind: "contact", ...at, who: whom };
     }
+    case "skip": {
+      const due = pick<Skippable>(more[0], SKIPPABLE, "skip");
+      if (!due) throw new SourceError(`what are they leaving out? ojs track <id> skip ${SKIPPABLE.join("|")} [--stage <stage>]`);
+      return { kind: "skip", ...at, due, ...(f.stage ? { stage: f.stage } : {}) };
+    }
     case "sent-note": {
       const note = pick<NoteKind>(f.note, NOTE_KINDS, "--note");
       if (!note) throw new SourceError(`which note did they send? --note ${NOTE_KINDS.join("|")}`);
       return { kind: "note-sent", ...at, note, ...(f.stage ? { stage: f.stage } : {}), ...(f.to ? { to: f.to } : {}) };
     }
     default:
-      throw new SourceError(`unknown "track <id> ${sub}". It takes reply, stages, stage, offer, end, reopen, note, contact or sent-note`);
+      throw new SourceError(`unknown "track <id> ${sub}". It takes reply, stages, stage, offer, end, reopen, note, contact, sent-note or skip`);
   }
 }
 
@@ -277,7 +280,8 @@ function dueLine(d: Due, roleId: number): string {
     : d.kind === "ask-no-reply" ? `only if they say so: ojs track ${roleId} end no-reply`
     : d.kind === "apply-by" ? `still open? ojs jobs check ${roleId}; once sent: ojs apply sent ${roleId}`
     : "";
-  return `${d.what}${how ? `\n      ${how}` : ""}`;
+  const skip = (SKIPPABLE as readonly string[]).includes(d.kind) ? `; ${d.kind === "ask-no-reply" ? "to keep waiting" : d.kind === "prepare" ? "once they know" : "not this time"}: ojs track ${roleId} skip ${d.kind}${d.stage ? ` --stage ${d.stage.id}` : ""}` : "";
+  return `${d.what}${how ? `\n      ${how}${skip}` : ""}`;
 }
 
 /** What's coming on one application, due or not. */
@@ -401,22 +405,14 @@ async function nudgeCommand(args: string[], f: Flags, out: Out): Promise<void> {
   out(`Noted: ${answer === "changed" ? "they'll change how they apply" : "they'll keep going as they are"}. Asked again only after ${ASK_AGAIN_AFTER} more applications.`, { search: w, id, answer, based: s.based });
 }
 
-async function withStore<T>(fn: (store: ReturnType<typeof openStore>) => T): Promise<T> {
+async function withStore<T>(fn: (store: ReturnType<typeof openStore>) => T | Promise<T>): Promise<T> {
   const store = openStore(storePath());
   try {
-    return fn(store);
+    return await fn(store);
   } finally {
     store.close();
   }
 }
-
-const slug = (s: string) =>
-  s
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
 
 /** An application made outside ojs: a job with a company and title, saved to this search. */
 async function addCommand(f: Flags, out: Out): Promise<void> {
@@ -424,30 +420,10 @@ async function addCommand(f: Flags, out: Out): Promise<void> {
   const company = f.company?.[0]?.trim();
   const title = f.title?.trim();
   if (!company || !title) throw new SourceError('usage: ojs track add --company "…" --title "…" [--link …] [--sent <date> --how "…"]');
-  if (f.link && !/^https?:\/\//i.test(f.link.trim())) throw new SourceError("--link takes the ad's web address (https://…)");
-  const sentOn = f.sent ? parseDay(f.sent, { what: "--sent" }) : undefined;
-  if (sentOn && sentOn > today()) throw new SourceError(`${sentOn} hasn't happened yet`);
-  const job: Job = { id: `self:${slug(company)}:${slug(title)}`, source: "self", board: "self", company, title, locations: [], url: f.link?.trim() ?? "", pay: [] };
-  const seenAt = new Date().toISOString();
-  const store = openStore(storePath());
-  let roleId: number;
-  let dir: string;
-  let known: string;
-  try {
-    const saved = saveJobs(store, [job], { seenAt, sighting: (j) => sightingOf(j, new Set(), seenAt), search: w });
-    roleId = saved.byJob.get(job.id)!.roleId;
-    // They applied: keep it in jobs list with the jobs they chose.
-    setRoleState(store, { ...w, roleId, state: "saved", why: "applied outside ojs", by: "person" });
-    const r = roleWithAds(store, roleId)!;
-    known = r.company;
-    dir = applicationDir(personDir(undefined, w.person), w.search, roleId, r.company);
-  } finally {
-    store.close();
-  }
-  const sent = sentOn ? await markSent(dir, { how: f.how?.trim() || "on their own", versions: {}, at: sentOn }) : undefined;
+  const { roleId, company: known, dir, sent } = await withStore((store) => addApplication(store, { env: process.env, ...w }, { company, title, ...(f.link ? { link: f.link } : {}), ...(f.sent ? { sent: f.sent } : {}), ...(f.how ? { how: f.how } : {}) }));
   const t = await tracked(dir);
   const human = [
-    `Added: ${known}, ${title} (${roleId}).${sent ? ` Sent ${sentOn} (${sent.how}).` : ""}`,
+    `Added: ${known}, ${title} (${roleId}).${sent ? ` Sent ${sent.at} (${sent.how}).` : ""}`,
     ...(sent ? [] : [`When they've sent it: ojs apply sent ${roleId} --how "…" (or drafts first: ojs apply pack ${roleId}).`]),
     `Record what happens next with ojs track ${roleId} reply / stages / stage …`,
   ];

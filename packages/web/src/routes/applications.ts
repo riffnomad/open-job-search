@@ -51,9 +51,12 @@ import {
   SENT_KINDS,
   sendApplication,
   SourceError,
+  sentOnTheirOwn,
   startTask,
   type Store,
   type TaskContext,
+  today,
+  tracked,
   uncheckedLines,
   type Version,
   versionFile,
@@ -197,6 +200,7 @@ async function applicationView(store: Store, w: SearchWho, s: ApplicationSetup) 
     drafts,
     writeCost,
     sent: await readSent(s.dir),
+    state: (await tracked(s.dir)).state,
   };
 }
 
@@ -246,6 +250,7 @@ export const applicationRoutes: Routes = async (req, url, { env, store }) => {
     const apps = await applications(whoFromQuery(env, url).personDir, w.search);
     const views = await searchViews(store, w);
     const started = new Set(apps.map((a) => a.roleId));
+    const standing = new Map(await Promise.all(apps.map(async (a) => [a.roleId, await tracked(a.dir)] as const)));
     return Response.json({
       applications: apps.map((a) => {
         const role = roleWithAds(store, a.roleId);
@@ -254,7 +259,8 @@ export const applicationRoutes: Routes = async (req, url, { env, store }) => {
           return v ? [{ kind: k, ready: v.ready }] : [];
         });
         const sent = a.sent.at(-1);
-        return { roleId: a.roleId, title: role?.title ?? a.folder, company: role?.company ?? "", closed: !!role?.ads.length && role.ads.every((x) => x.closedAt), parts, ...(sent ? { sent: { at: sent.at, how: sent.how } } : {}) };
+        const t = standing.get(a.roleId)!;
+        return { roleId: a.roleId, title: role?.title ?? a.folder, company: role?.company ?? "", closed: !!role?.ads.length && role.ads.every((x) => x.closedAt), parts, state: t.state, ...(t.next && t.state !== "offer" ? { next: { name: t.next.name, ...(t.next.on ? { on: t.next.on } : {}) } } : {}), ...(t.ended ? { outcome: t.ended.outcome } : {}), ...(sent ? { sent: { at: sent.at, how: sent.how } } : {}) };
       }),
       toStart: [...views.values()].filter((v) => v.state.state === "saved" && v.open && !started.has(v.roleId)).map((v) => ({ roleId: v.roleId, title: v.title, company: v.company, ...(v.closesAt ? { closesAt: v.closesAt } : {}) })),
     });
@@ -443,8 +449,12 @@ export const applicationRoutes: Routes = async (req, url, { env, store }) => {
   if (action === "sent") {
     const how = words(body.how, 300);
     if (!how) throw new HttpError(400, "Say how you sent it.");
-    const sent = await sendApplication(s.dir, how).catch((e) => {
-      throw e instanceof SourceError ? new HttpError(422, "Nothing here is ready to have been sent yet.") : e;
+    const on = words(body.on, 20);
+    if (on && (!/^\d{4}-\d{2}-\d{2}$/.test(on) || Number.isNaN(Date.parse(on)))) throw new HttpError(400, "The day you sent it isn't a real date.");
+    if (on && on > today()) throw new HttpError(400, "The day you sent it hasn't come yet.");
+    // With a CV of their own, nothing written here went with it.
+    const sent = await (body.own === true ? sentOnTheirOwn(s.dir, on ?? today(), how) : sendApplication(s.dir, how, {}, on === today() ? undefined : on)).catch((e) => {
+      throw e instanceof SourceError ? new HttpError(422, body.own === true ? `${e.message[0]!.toUpperCase()}${e.message.slice(1)}.` : "Nothing here is ready to have been sent yet.") : e;
     });
     return Response.json({ sent });
   }

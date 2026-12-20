@@ -68,7 +68,18 @@ export interface Flow {
   current?: string;
   steps: FlowStep[];
   complete: boolean;
-  due?: { company: string; title: string; what: string }[];
+  due?: (DueItem & { roleId: number; company: string; title: string })[];
+}
+
+/** Something due, or coming, on an application. */
+export interface DueItem {
+  kind: "checkin" | "thanks" | "prepare" | "how-did-it-go" | "offer-deadline" | "ask-no-reply" | "apply-by";
+  on: string;
+  until?: string;
+  stage?: { id: string; name: string };
+  /** Who they could write to. */
+  to: string[];
+  nobody?: boolean;
 }
 
 export interface Depth {
