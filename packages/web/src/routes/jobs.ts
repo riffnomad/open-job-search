@@ -9,6 +9,7 @@ import {
   addPlanItem,
   answerNudge,
   capPerCompany,
+  checkNewTitles,
   companyNames,
   compareEvaluations,
   configPath,
@@ -27,11 +28,13 @@ import {
   judgingContext,
   judgingTodo,
   lastWorkerRun,
+  leftOutByTitle,
   LIST_LIMIT,
   loadConfig,
   loadSearch,
   markSeen,
   newSinceLooked,
+  newTitles,
   PLAN_EVERY_HOURS,
   planFor,
   ProviderAbortError,
@@ -55,11 +58,14 @@ import {
   todoFor,
   type TitleTag,
   titleTags,
+  withBoardPay,
 } from "@ojs/core";
 import { HttpError, jsonBody, who, whoFromQuery, type Routes, type Who } from "../context.ts";
 
 /** The most jobs one judging task takes on. */
 const MAX_BATCH = 25;
+/** "HG50RP" as people write it, "HG5 0RP": Reed gives UK postcodes with no space. */
+const sayPlace = (l: string) => l.replace(/^([A-Z]{1,2}\d[A-Z\d]?)(\d[A-Z]{2})$/, "$1 $2");
 const EVERY_CHOICES = [24, 48, 168];
 
 /** A reason as the page says it, to the person: "not your kind of work", not "their". */
@@ -78,6 +84,7 @@ function searchWho(w: Who): SearchWho {
 function listItem(v: RoleView, tag: TitleTag) {
   const e = v.current?.evaluation;
   const todo = todoFor(v);
+  const pay = v.pay ?? v.board.pay;
   const notes: string[] = [];
   if (!v.open) notes.push(`The ad closed${v.closedAt ? ` on ${v.closedAt.slice(0, 10)}` : ""}.`);
   else if (v.closesAt) notes.push(v.closesAt < new Date().toISOString().slice(0, 10) ? `The closing date (${v.closesAt}) has passed.` : `Closes ${v.closesAt}.`);
@@ -92,6 +99,10 @@ function listItem(v: RoleView, tag: TitleTag) {
     ...(v.state.why ? { why: v.state.why } : {}),
     open: v.open,
     tag,
+    ...(leftOutByTitle(v, tag) ? { leftOut: true } : {}),
+    places: v.board.places.map(sayPlace),
+    ...(v.board.remote ? { remote: true } : {}),
+    ...(pay ? { pay } : {}),
     ...(e
       ? {
           band: e.band,
@@ -99,6 +110,7 @@ function listItem(v: RoleView, tag: TitleTag) {
           confidence: e.confidence.level,
           ...(e.fit ? { fitSays: sayFitCounts(e.fit, v.current!.fit) } : {}),
           ...(e.ruledOutBy[0] ? { blocker: `Ruled out: ${e.ruledOutBy[0].rule}` } : e.cantApplyBy[0] ? { blocker: `Can't apply: ${e.cantApplyBy[0].text}` } : e.checkFirst[0] ? { blocker: `Check first: ${e.checkFirst[0].text}` } : {}),
+          ...(e.tooFar ? { tooFar: e.tooFar.why } : {}),
         }
       : {}),
     ...(todo ? { todo: todo.why } : {}),
@@ -190,7 +202,7 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
     const w = searchWho(whoFromQuery(env, url));
     const views = await searchViews(store, w);
     const tagOf = await titleTags(w, [...views.values()].map((v) => v.title));
-    const groups: Record<"saved" | "strong" | "good" | "notJudged" | "maybe" | "weak" | "ruledOut" | "dismissed", { item: Item; v: RoleView }[]> = {
+    const groups: Record<"saved" | "strong" | "good" | "notJudged" | "maybe" | "weak" | "ruledOut" | "different" | "dismissed", { item: Item; v: RoleView }[]> = {
       saved: [],
       strong: [],
       good: [],
@@ -198,10 +210,10 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
       maybe: [],
       weak: [],
       ruledOut: [],
+      different: [],
       dismissed: [],
     };
     let closed = 0;
-    let differentTitles = 0;
     for (const v of views.values()) {
       const tag = tagOf(v.title);
       const x = { item: listItem(v, tag), v };
@@ -211,7 +223,7 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
       else if (!v.open) closed++;
       else if (e && e.status !== "listed") groups.ruledOut.push(x);
       else if (e) groups[e.band].push(x);
-      else if (tag === "different" || tag === "excluded") differentTitles++;
+      else if (leftOutByTitle(v, tag)) groups.different.push(x);
       else groups.notJudged.push(x);
     }
     const todo = await judgingTodo(store, w, views);
@@ -221,7 +233,7 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
     const c = await judgingContext(w);
     const search = await loadSearch(who(env, w.person, w.search).searchDir!);
     return Response.json({
-      newSince: newSinceLooked(views.values()),
+      newSince: newSinceLooked([...views.values()].filter((v) => !leftOutByTitle(v, tagOf(v.title)))),
       groups: {
         saved: ordered(groups.saved),
         strong: ordered(groups.strong),
@@ -230,9 +242,10 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
         maybe: ordered(groups.maybe),
         weak: ordered(groups.weak),
         ruledOut: ordered(groups.ruledOut),
+        different: groups.different.map((x) => x.item).sort((a, b) => b.firstSeen.localeCompare(a.firstSeen)),
         dismissed: ordered(groups.dismissed),
       },
-      counts: { closed, differentTitles, total: views.size },
+      counts: { closed, total: views.size },
       todo: todo.length,
       pageSize: LIST_LIMIT,
       nudges: nudgesFor(store, w),
@@ -263,7 +276,7 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
       ads: role.ads.map((a) => ({ source: a.job.source, url: a.job.url, locations: a.job.locations, ...(a.job.remote ? { remote: true } : {}), firstSeen: a.firstSeen, ...(a.closedAt ? { closedAt: a.closedAt } : {}) })),
       ...(ad?.job.description ? { adText: ad.job.description, fullText: hasFullText(ad.job) } : {}),
       factsState: v.facts,
-      ...(facts && v.facts === "current" ? { facts: facts.facts } : {}),
+      ...(facts && v.facts === "current" ? { facts: withBoardPay(facts.facts, v.board) } : {}),
       fitState: v.fit,
       ...(v.fitWhy.length ? { fitWhy: v.fitWhy } : {}),
       ...(v.current ? { evaluation: v.current.evaluation, fit: v.current.fit } : {}),
@@ -318,6 +331,8 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
       todo: todo.length,
       batch: n,
       max: MAX_BATCH,
+      // Checked first, cheaply: some may turn out to be different kinds of job, and are then left out.
+      newTitles: (await newTitles(store, w)).length,
       jobs: todo.slice(0, n).map((t) => ({ roleId: t.roleId, title: t.title, company: t.company, why: t.why })),
       // Each job: reading the ad (once), then judging the fit (three runs when it's borderline).
       calls: { least: todo.slice(0, n).reduce((k, t) => k + (t.need === "facts" ? 2 : 1), 0), most: n * 4 },
@@ -334,6 +349,7 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
     models();
     let items: { roleId: number; title: string; company: string }[];
     const again = body.again === true;
+    const batch = body.roleIds === undefined;
     if (body.roleIds !== undefined) {
       const ids = idsFrom(body.roleIds);
       if (ids.length > MAX_BATCH) throw new HttpError(400, `At most ${MAX_BATCH} at a time.`);
@@ -366,6 +382,16 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
         t.step(`${items[0]!.title} at ${items[0]!.company}`);
         const r = await judgeRole(store, w, items[0]!.roleId, { ...opts, again: true });
         return [{ roleId: r.roleId, title: r.title, company: r.company, band: r.band, status: r.status }];
+      }
+      if (batch) {
+        try {
+          await checkNewTitles(store, w, () => models().light, { call: opts.call, onStep: opts.onStep });
+        } catch (e) {
+          // Judging goes on without: it only means some different kinds of job are judged too.
+          if (t.signal.aborted || e instanceof ProviderAbortError) throw e;
+          t.step(`The job titles couldn't be checked first: ${(e as Error).message}`);
+        }
+        items = (await judgingTodo(store, w)).slice(0, items.length);
       }
       return judgeBatch(store, w, items, { ...opts, onItem: (i, x) => t.step(`${i + 1} of ${items.length}: ${x.title} at ${x.company}`) });
     });
@@ -417,7 +443,21 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
       t.step(`Looking on ${plan.items.length === 1 ? "1 job board" : `${plan.items.length} job boards`}`);
       const { runs } = await runWorkspacePlans({ env: w.env, only: { person: w.person, search: w.search } });
       const run = runs[0];
+      // The one part that uses their AI, and only its light model. The jobs are saved already, so without it they just wait unchecked.
+      let titles: Record<string, unknown> = {};
+      try {
+        const config = await loadConfig(configPath(w.env));
+        const onEvent: typeof t.onEvent = (e) => {
+          if (e.type === "usage") t.onEvent(e);
+        };
+        const checked = await checkNewTitles(store, w, () => resolveProvider(config, undefined, w.env, { light: true }), { call: { signal: t.signal, onEvent }, onStep: t.step });
+        if (checked.checked) titles = { titles: checked };
+      } catch (e) {
+        if (t.signal.aborted || e instanceof ProviderAbortError) throw e;
+        titles = { titlesError: (e as Error).message };
+      }
       return {
+        ...titles,
         newJobs: run?.newToSearch ?? 0,
         items: (run?.items ?? []).map((i) => ({ label: i.label, ok: i.ok, ads: i.ads, newToSearch: i.newToSearch, ...(i.error ? { error: i.error } : {}) })),
       };

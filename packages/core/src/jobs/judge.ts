@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { generateObject } from "../llm/structured.ts";
-import type { LLMProvider } from "../llm/types.ts";
+import type { GenerateRequest, LLMProvider } from "../llm/types.ts";
 import { matchTitle, type Titles } from "../titles.ts";
 import { SourceError } from "./source.ts";
 import { writeAtomic } from "../files.ts";
@@ -185,6 +185,7 @@ export interface JudgeOptions {
   /** AI calls at once. */
   concurrency?: number;
   onProgress?: (done: number, total: number) => void;
+  call?: Pick<GenerateRequest, "signal" | "onEvent">;
 }
 
 /** Everything known, then the person's AI for the rest. Every answer is stored as it comes. */
@@ -201,7 +202,7 @@ export async function judgeTitles(adTitles: string[], t: Titles, dir: string, pr
   let saving: Promise<void> = Promise.resolve();
 
   const run = async (batch: string[]) => {
-    const out = await generateObject(provider, { system: SYSTEM, prompt: prompt(t, batch), schema: AiResults, name: "title_judgments", maxTokens: 8000 });
+    const out = await generateObject(provider, { ...opts.call, system: SYSTEM, prompt: prompt(t, batch), schema: AiResults, name: "title_judgments", maxTokens: 8000 });
     const at = new Date().toISOString();
     const got: [string, TitleCall][] = [];
     for (const r of out.results) {

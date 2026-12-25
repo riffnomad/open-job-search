@@ -16,7 +16,9 @@
  *
  * The band is the lower of the two: a job is worth an evening only if they
  * want it and could get it. A gate the brief doesn't settle (a registration,
- * a clearance) holds it at maybe until they check.
+ * a clearance) holds it at maybe until they check, and so does a job clearly
+ * too far away: shown with the reason, never hidden, since only they know
+ * how far is too far for the right job.
  * People see bands and the parts behind them, never a percentage: a number
  * like 73% promises a precision nobody has.
  *
@@ -149,6 +151,8 @@ export interface Evaluation {
   cantApplyBy: { id: string; text: string; quote?: string; profile?: string; why?: string }[];
   /** Gates the brief doesn't settle: the band is held at maybe until they check. */
   checkFirst: { id: string; text: string; quote?: string }[];
+  /** Set when it's clearly out of reach from where they'd work, which holds the band at maybe. */
+  tooFar?: { why: string; places: string[] };
   confidence: { level: "low" | "medium" | "high"; why: string[] };
 }
 
@@ -249,7 +253,8 @@ export function combine({ facts, fit, preferences, fullText }: CombineInput): Ev
   const mustGate = new Set(facts.requirements.filter((r) => r.kind === "gate" && r.importance === "must").map((r) => r.id));
   const gates = fit.gates.filter((g) => mustGate.has(g.id));
   const checkFirst = gates.filter((g) => g.verdict === "unknown").map((g) => ({ id: g.id, text: g.text, ...(g.quote ? { quote: g.quote } : {}) }));
-  if (checkFirst.length && bandIndex(band) > bandIndex("maybe")) band = "maybe";
+  const tooFar = fit.reach?.verdict === "no" ? { why: fit.reach.why ?? "", places: fit.reach.places } : undefined;
+  if ((checkFirst.length || tooFar) && bandIndex(band) > bandIndex("maybe")) band = "maybe";
 
   const ruledOutBy = fit.hardRules.filter((r) => r.verdict === "breaks").map((r) => ({ rule: r.rule, ...(r.quote ? { quote: r.quote } : {}), ...(r.why ? { why: r.why } : {}) }));
   const cantApplyBy = gates
@@ -272,7 +277,7 @@ export function combine({ facts, fit, preferences, fullText }: CombineInput): Ev
   if (unsure) why.push(`${unsure} requirement${unsure === 1 ? "" : "s"} judged differently on repeated runs`);
   if (level === "high" && (unknownMust || unknownRules || unsure)) level = "medium";
 
-  return { status, band, ...(want ? { want } : {}), ...(fitOut ? { fit: fitOut } : {}), pay, level: fit.level, ruledOutBy, cantApplyBy, checkFirst, confidence: { level, why } };
+  return { status, band, ...(want ? { want } : {}), ...(fitOut ? { fit: fitOut } : {}), pay, level: fit.level, ruledOutBy, cantApplyBy, checkFirst, ...(tooFar ? { tooFar } : {}), confidence: { level, why } };
 }
 
 /** Starting number: an ad first seen longer ago than this is likely filled or stale. */

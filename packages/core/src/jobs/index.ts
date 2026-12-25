@@ -36,6 +36,7 @@ export * from "./same.ts";
 export * from "./adtext.ts";
 export * from "./quotes.ts";
 export * from "./facts.ts";
+export * from "./boardsays.ts";
 export * from "./fit.ts";
 export * from "./combine.ts";
 export * from "./rolefacts.ts";

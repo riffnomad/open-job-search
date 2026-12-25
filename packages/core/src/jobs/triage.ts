@@ -14,7 +14,9 @@
 import type { Preferences } from "../preferences.ts";
 import { briefHash } from "../profile/brief.ts";
 import { fullestAd, hasFullText, roleWithAds } from "./adtext.ts";
+import { type BoardSays, boardSays, withBoardPay } from "./boardsays.ts";
 import { adAge, combine, type Evaluation } from "./combine.ts";
+import type { AdPay } from "./facts.ts";
 import type { SearchFit } from "./fit.ts";
 import { factsAreCurrent, savedFacts } from "./rolefacts.ts";
 import { factsHash, fitNow, fitState, prefsHash, savedFit, type FitState } from "./searchfit.ts";
@@ -171,6 +173,10 @@ export interface RoleView {
   newPriorities: string[];
   /** The ad the role is read from has its whole text. */
   fullText: boolean;
+  /** The place and pay its job boards give. */
+  board: BoardSays;
+  /** The pay as read from the ad, when its facts are current and it gives one; the board's is in `board`. */
+  pay?: AdPay;
   /** Added by hand for an application made outside ojs (`track add`), with no ad text to read. */
   handAdded: boolean;
   /** The saved fit as it stands today, and what it makes, when there's a fit that isn't stale. */
@@ -234,15 +240,17 @@ export function roleViews(store: Store, o: ViewOptions): Map<number, RoleView> {
     const closesAt = role.ads.filter((a) => !a.closedAt).map((a) => a.job.closesAt).filter((d): d is string => !!d).sort()[0];
     const lastSeen = role.ads.map((a) => a.lastSeen).sort().at(-1)!;
     const facts = savedFacts(store, role.roleId);
+    const board = boardSays(role.ads);
     const factsState = !facts ? "none" : factsAreCurrent(facts, text) ? "current" : "stale";
     const saved = savedFit(store, o.person, o.search, id) ?? (role.roleId !== id ? savedFit(store, o.person, o.search, role.roleId) : undefined);
     let fit: FitState = { state: "none", why: [], newPriorities: [] };
     let current: RoleView["current"];
     if (factsState === "current" && facts) {
-      fit = fitState(saved, { facts: factsHash(facts), ...hashes }, o.preferences);
+      fit = fitState(saved, { facts: factsHash(facts), ...hashes, places: board.places }, o.preferences);
       if (saved && fit.state !== "stale") {
-        const f = fitNow(saved.fit, facts.facts, o.preferences);
-        current = { fit: f, evaluation: combine({ facts: facts.facts, fit: f, preferences: o.preferences, fullText: !!ad && hasFullText(ad.job) }) };
+        const all = withBoardPay(facts.facts, board);
+        const f = fitNow(saved.fit, all, o.preferences);
+        current = { fit: f, evaluation: combine({ facts: all, fit: f, preferences: o.preferences, fullText: !!ad && hasFullText(ad.job) }) };
       }
     } else if (saved) fit = { state: "stale", why: [factsState === "stale" ? "the job's facts have changed" : "the job's facts are missing"], newPriorities: [] };
     out.set(id, {
@@ -262,6 +270,8 @@ export function roleViews(store: Store, o: ViewOptions): Map<number, RoleView> {
       fitWhy: fit.why,
       newPriorities: fit.newPriorities,
       fullText: !!ad && hasFullText(ad.job),
+      board,
+      ...(factsState === "current" && facts?.facts.pay ? { pay: facts.facts.pay.value } : {}),
       handAdded: !text && role.ads.every((a) => a.job.source === "self"),
       ...(current ? { current } : {}),
       ...(saved && !current ? { oldBand: saved.band } : {}),

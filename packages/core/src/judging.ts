@@ -5,10 +5,11 @@
  * Every call names the person and search; nothing reads active.json.
  */
 import { join } from "node:path";
+import { boardSays, withBoardPay } from "./jobs/boardsays.ts";
 import { combine, type Evaluation } from "./jobs/combine.ts";
 import { readFullAd } from "./jobs/adtext.ts";
 import { type AdDetails, isOwnBoard } from "./jobs/index.ts";
-import { knownCalls, type TitleCall } from "./jobs/judge.ts";
+import { judgeTitles, knownCalls, type TitleCall } from "./jobs/judge.ts";
 import { factsAreCurrent, readFacts, type SavedFacts, saveFacts, savedFacts } from "./jobs/rolefacts.ts";
 import { type FitContext, type FitHashes, factsHash, fitNow, fitState, mergePriorities, prefsHash, readFit, saveFit, savedFit } from "./jobs/searchfit.ts";
 import type { SearchFit } from "./jobs/fit.ts";
@@ -52,7 +53,11 @@ export type TitleTag = TitleCall["verdict"] | "unjudged";
 
 /** A title's tag, for each of these titles. Every one "unjudged" when the search has no titles yet. */
 export async function titleTags(w: SearchWho, adTitles: string[]): Promise<(title: string) => TitleTag> {
-  const dir = join(searchesDir(w.env, w.person), w.search);
+  return titleTagsIn(join(searchesDir(w.env, w.person), w.search), adTitles);
+}
+
+/** The same, for a search's folder. */
+export async function titleTagsIn(dir: string, adTitles: string[]): Promise<(title: string) => TitleTag> {
   const titles = (await loadSearch(dir)).titles;
   if (!titles || titlesEmpty(titles)) return () => "unjudged";
   const { calls } = await knownCalls(adTitles, titles, dir);
@@ -61,6 +66,9 @@ export async function titleTags(w: SearchWho, adTitles: string[]): Promise<(titl
 
 /** The order jobs are read and judged in: the ones like theirs by title first. 9: not worth judging. */
 export const TODO_ORDER: Record<TitleTag, number> = { core: 0, related: 1, open: 2, unjudged: 3, different: 9, excluded: 9 };
+
+/** A job left out by its title alone: a different kind of job, not judged and not one they've saved or applied to. */
+export const leftOutByTitle = (v: RoleView, tag: TitleTag): boolean => TODO_ORDER[tag] === 9 && !v.current && v.state.state !== "saved" && v.state.state !== "applied";
 
 export interface TodoEntry extends TodoItem {
   tag: TitleTag;
@@ -72,9 +80,41 @@ export async function judgingTodo(store: Store, w: SearchWho, views?: Map<number
   const tagOf = await titleTags(w, [...all.values()].map((v) => v.title));
   return [...all.values()]
     .map((v) => ({ v, tag: tagOf(v.title), todo: todoFor(v) }))
-    .filter((x): x is { v: RoleView; tag: TitleTag; todo: TodoItem } => !!x.todo && TODO_ORDER[x.tag] < 9)
+    .filter((x): x is { v: RoleView; tag: TitleTag; todo: TodoItem } => !!x.todo && !leftOutByTitle(x.v, x.tag))
     .sort((a, b) => TODO_ORDER[a.tag] - TODO_ORDER[b.tag] || b.v.firstSeen.localeCompare(a.v.firstSeen))
     .map((x) => ({ ...x.todo, tag: x.tag }));
+}
+
+/** The titles of jobs still to judge that nobody has checked against the search's titles yet. None when the search has no titles. */
+export async function newTitles(store: Store, w: SearchWho): Promise<string[]> {
+  const dir = join(searchesDir(w.env, w.person), w.search);
+  const titles = (await loadSearch(dir)).titles;
+  if (!titles || titlesEmpty(titles)) return [];
+  const waiting = [...(await searchViews(store, w)).values()].filter((v) => todoFor(v) && v.state.state !== "saved" && v.state.state !== "applied");
+  return (await knownCalls(waiting.map((v) => v.title), titles, dir)).unjudged;
+}
+
+export interface TitleCheck {
+  /** Titles the AI was asked about. */
+  checked: number;
+  /** How many of those are a different kind of job. */
+  different: number;
+}
+
+/**
+ * Has the light model say what kind of job each new title is, so a payroll
+ * job found by a warehouse search is never read and judged in full. Nothing
+ * is asked when every title is known; the answers are remembered.
+ */
+export async function checkNewTitles(store: Store, w: SearchWho, light: () => LLMProvider, o: { call?: ProviderCall; onStep?: (text: string) => void } = {}): Promise<TitleCheck> {
+  const fresh = await newTitles(store, w);
+  if (!fresh.length) return { checked: 0, different: 0 };
+  const provider = light();
+  o.onStep?.(`Checking ${fresh.length === 1 ? "1 new job title" : `${fresh.length} new job titles`} with ${provider.id}`);
+  const dir = join(searchesDir(w.env, w.person), w.search);
+  const { calls } = await judgeTitles(fresh, (await loadSearch(dir)).titles!, dir, provider, o.call ? { call: o.call } : {});
+  const got = fresh.map((t) => calls.get(t)).filter((c) => !!c);
+  return { checked: got.length, different: got.filter((c) => c.verdict === "different").length };
 }
 
 /** The models a job is judged with: the light one reads the ad, the strong one judges the fit. */
@@ -128,7 +168,8 @@ export async function fitSetup(store: Store, w: SearchWho, roleId: number, o: Se
     facts = saveFacts(store, { roleId: r.role.roleId, adId: r.ad.job.id, text, check: got.check, by: "ai", model: got.model });
     read = true;
   }
-  const ctx: FitContext = { title: r.role.title, company: r.role.company, facts: facts!.facts, adText: text, brief: c.brief, preferences: c.preferences };
+  const board = boardSays(r.role.ads);
+  const ctx: FitContext = { title: r.role.title, company: r.role.company, facts: withBoardPay(facts!.facts, board), adText: text, brief: c.brief, preferences: c.preferences, board };
   return {
     person: w.person,
     search: w.search,
@@ -137,7 +178,7 @@ export async function fitSetup(store: Store, w: SearchWho, roleId: number, o: Se
     facts: facts!,
     readFacts: read,
     ctx,
-    hashes: { facts: factsHash(facts!), profile: briefHash(c.brief), prefs: prefsHash(c.preferences) },
+    hashes: { facts: factsHash(facts!), profile: briefHash(c.brief), prefs: prefsHash(c.preferences), places: board.places },
   };
 }
 

@@ -127,7 +127,8 @@ export interface RoleFacts {
   contract?: Quoted<"permanent" | "contract" | "freelance" | "temporary" | "internship">;
   hours?: Quoted<string>;
   start?: Quoted<string>;
-  pay?: Quoted<AdPay>;
+  /** `from: "board"` when the ad's words give no pay and the job board does (boardsays.ts): never saved, filled in each time. */
+  pay?: Quoted<AdPay> & { from?: "board" };
   level?: { years?: Quoted<number>; scope?: Quoted<string>; leads?: Quoted<number>; reportsTo?: Quoted<string>; mixed?: Quoted<string> };
   visa?: Quoted<"yes" | "no">;
   languages?: Quoted<string[]>;
