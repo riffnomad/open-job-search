@@ -50,6 +50,8 @@ interface PlanItem {
   words?: string;
   /** A search for one company's ads: `words` is its name. */
   oneCompany?: boolean;
+  /** The kept company it's for, by its own board or a search. */
+  company?: string;
   where?: string;
   country?: string;
   lastRun?: string;
@@ -69,8 +71,8 @@ interface PlanView {
 
 /** "on Reed and Adzuna, and for 3 companies you kept". */
 function looksOn(plan: PlanView): string {
-  const names = [...new Set(plan.items.filter((i) => !i.oneCompany).map((i) => i.name))];
-  const companies = new Set(plan.items.filter((i) => i.oneCompany).map((i) => i.words)).size;
+  const names = [...new Set(plan.items.filter((i) => !i.company).map((i) => i.name))];
+  const companies = new Set(plan.items.filter((i) => i.company).map((i) => i.company)).size;
   const kept = companies ? `for ${companies === 1 ? "1 company" : `${companies} companies`} you kept` : "";
   return [names.length ? `on ${names.join(", ")}` : "", kept].filter(Boolean).join(", and ");
 }
@@ -1037,7 +1039,7 @@ export function JobsWhere({ who }: { who: Who }) {
             {p.items.map((i) => (
               <li className="card" key={i.id}>
                 <h3>{i.name}</h3>
-                <p className="small">{[i.oneCompany ? `Ads by ${i.words}` : i.words ? `“${i.words}”` : "This search's titles", i.where ? `near ${i.where}` : "", i.country ? i.country.toUpperCase() : ""].filter(Boolean).join(" · ")}</p>
+                <p className="small">{[i.oneCompany ? `Ads by ${i.words}` : i.kind === "board" ? (i.company ? `${i.company}'s own board` : "A company's own board") : i.words ? `“${i.words}”` : "This search's titles", i.where ? `near ${i.where}` : "", i.country ? i.country.toUpperCase() : ""].filter(Boolean).join(" · ")}</p>
                 {i.lastRun && <p className="small">Last looked {ago(i.lastRun)}{i.lastNew !== undefined ? `: ${plural(i.lastNew, "new job")}` : ""}.</p>}
                 {i.lastError && <p className="error-text">Last time it failed: {i.lastError}</p>}
                 <div className="actions">
@@ -1069,6 +1071,9 @@ export function JobsWhere({ who }: { who: Who }) {
 
       <section className="section">
         <h2>Job boards</h2>
+        <p>
+          To look for one employer's jobs, keep it in <a href="#/companies">Companies</a>.
+        </p>
         <ul className="cards">
           {data.sources.map((s) => (
             <li className="card" key={s.id}>

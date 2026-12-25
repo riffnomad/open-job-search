@@ -33,6 +33,14 @@ interface Pair {
   workedThere: boolean;
 }
 
+interface CompanyLine {
+  id: number;
+  company: string;
+  people: string[];
+  worked: boolean;
+  toSettle: number;
+}
+
 interface JobLine {
   roleId: number;
   title: string;
@@ -46,13 +54,17 @@ interface JobLine {
 
 type LinkKind = "known" | "recruiters" | "friends-of" | "peers" | "company-people";
 
-interface JobWayIn extends Omit<JobLine, "people" | "worked" | "toSettle"> {
+/** What's shown for a job, and for a company with no job yet. */
+interface Way {
+  company: string;
   people: (ContactItem & { approach: Approach })[];
   worked: { employer: string; years: string; titles: string[] }[];
   toSettle: Pair[];
   links: { kind: LinkKind; url: string }[];
   limits: { note: number; freeNotesAMonth: number };
 }
+
+type JobWayIn = Omit<JobLine, "people" | "worked" | "toSettle"> & Way;
 
 const CLOSE: Record<Closeness, { say: string; pick: string; hint: string }> = {
   close: { say: "Would happily help", pick: "They'd happily help", hint: "A friend, or someone you've worked closely with" },
@@ -64,6 +76,13 @@ const CLOSE: Record<Closeness, { say: string; pick: string; hint: string }> = {
 const APPROACH: Record<Approach, string> = {
   ask: "You can ask them directly to refer you: give the job's link and one line on why it fits, and make it easy to say no.",
   reconnect: "Get back in touch first, and ask for a short chat about the team. Ask about a referral only if that goes well.",
+  "ask-first": "Say how well you know them, and this will suggest how to write to them.",
+};
+
+/** The same, for a company with no job in view. */
+const APPROACH_NO_JOB: Record<Approach, string> = {
+  ask: "Ask what it's like to work there, and whether they'd tell you if something suitable comes up. Make it easy to say no.",
+  reconnect: "Get back in touch first, and ask for a short chat about what it's like there.",
   "ask-first": "Say how well you know them, and this will suggest how to write to them.",
 };
 
@@ -144,7 +163,7 @@ function ContactForm({ who, was, start, company = "", onSaved, onCancel }: { who
 // ---- One job ----
 
 /** Two names that may be one company: asked once, and the answer can be turned round straight away. */
-function SameCompany({ who, pairs, onDone }: { who: Who; pairs: Pair[]; onDone: () => void }) {
+export function SameCompany({ who, pairs, onDone }: { who: Who; pairs: Pair[]; onDone: () => void }) {
   const act = useAction();
   const [last, setLast] = useState<{ a: string; b: string; verdict: "same" | "different" }>();
   const answer = async (p: { a: string; b: string }, verdict: "same" | "different") => {
@@ -193,12 +212,46 @@ function SameCompany({ who, pairs, onDone }: { who: Who; pairs: Pair[]; onDone: 
 
 export function WayIn({ who, id }: { who: Who; id: string }) {
   const { data: job, error, reload } = useLoad(() => get<JobWayIn>(`/api/ways-in/${encodeURIComponent(id)}`, { person: who.person, search: who.search }), [who.person, who.search, id]);
+  if (error) return <ErrorBox error={error} />;
+  if (!job) return <Loading />;
+  return (
+    <>
+      <a className="crumb" href="#/ways-in">
+        ← Back to all ways in
+      </a>
+      <Title>A way in to {job.company}</Title>
+      <p className="lead">
+        For <a href={`#/jobs/${job.roleId}`}>{job.title}</a>. Knowing someone there never changes how the job is judged.
+      </p>
+      <WayThere who={who} way={job} roleId={job.roleId} reload={reload} />
+    </>
+  );
+}
+
+/** A company they've kept, whether or not it has a job advertised. */
+export function CompanyWayIn({ who, id }: { who: Who; id: string }) {
+  const { data, error, reload } = useLoad(() => get<Way>(`/api/ways-in/company/${encodeURIComponent(id)}`, { person: who.person, search: who.search }), [who.person, who.search, id]);
+  if (error) return <ErrorBox error={error} />;
+  if (!data) return <Loading />;
+  return (
+    <>
+      <a className="crumb" href="#/companies">
+        ← Back to companies
+      </a>
+      <Title>A way in to {data.company}</Title>
+      <p className="lead">You kept this company for this search. Getting to know someone there can help you hear about a job early.</p>
+      <WayThere who={who} way={data} reload={reload} />
+      <p className="small">Messages are drafted for a particular job, so for now you'd write these yourself. Once a job here is saved, it gets its own page with help writing.</p>
+    </>
+  );
+}
+
+/** Who they might know there, and who they do. With a job, messages can be drafted too. */
+function WayThere({ who, way: job, roleId, reload }: { who: Who; way: Way; roleId?: number; reload: () => void }) {
   const [form, setForm] = useState<"add" | string>();
   const [saved, setSaved] = useState<string>();
   const [want, setWant] = useState<MessageWanted>();
   const [keeping, setKeeping] = useState<{ name: string; position: string }>();
-  if (error) return <ErrorBox error={error} />;
-  if (!job) return <Loading />;
   const link = (kind: LinkKind) => job.links.find((l) => l.kind === kind)?.url;
   const more: [LinkKind, string, string][] = [
     ["friends-of", "People your connections know there", "Ask the person you both know whether they'd be happy to introduce you."],
@@ -217,14 +270,6 @@ export function WayIn({ who, id }: { who: Who; id: string }) {
   };
   return (
     <>
-      <a className="crumb" href="#/ways-in">
-        ← Back to all ways in
-      </a>
-      <Title>A way in to {job.company}</Title>
-      <p className="lead">
-        For <a href={`#/jobs/${job.roleId}`}>{job.title}</a>. Knowing someone there never changes how the job is judged.
-      </p>
-
       <SameCompany who={who} pairs={job.toSettle} onDone={reload} />
 
       {job.worked.map((b) => (
@@ -250,14 +295,16 @@ export function WayIn({ who, id }: { who: Who; id: string }) {
           </li>
           <li className="card">
             <h3>Recruiters</h3>
-            <p>Send a short note: the job, one line on why you fit, and whether they're the right person to ask. Some may work for an agency instead.</p>
+            <p>{roleId !== undefined ? "Send a short note: the job, one line on why you fit, and whether they're the right person to ask." : "Send a short note: the kind of work you do, and whether they're the right person to ask about it."} Some may work for an agency instead.</p>
             <div className="actions">
               <Out className="btn secondary" href={link("recruiters")!}>
                 Search for recruiters
               </Out>
-              <button type="button" className="secondary" onClick={() => setWant({ purpose: "recruiter" })}>
-                Write to one
-              </button>
+              {roleId !== undefined && (
+                <button type="button" className="secondary" onClick={() => setWant({ purpose: "recruiter" })}>
+                  Write to one
+                </button>
+              )}
             </div>
           </li>
         </ul>
@@ -272,7 +319,7 @@ export function WayIn({ who, id }: { who: Who; id: string }) {
               .map(([kind, label, about]) => (
                 <li key={kind}>
                   <Out href={link(kind)!}>{label}</Out>. <span className="small">{about}</span>{" "}
-                  {(kind === "friends-of" || kind === "peers") && (
+                  {roleId !== undefined && (kind === "friends-of" || kind === "peers") && (
                     <button type="button" className="link" onClick={() => setWant({ purpose: kind === "peers" ? "chat" : "intro" })}>
                       {kind === "peers" ? "Write to one of them" : "Ask for an introduction"}
                     </button>
@@ -296,9 +343,9 @@ export function WayIn({ who, id }: { who: Who; id: string }) {
             {job.people.map((p) => (
               <li className="card" key={p.id}>
                 <ContactCard c={p} />
-                <p>{APPROACH[p.approach]}</p>
+                <p>{(roleId !== undefined ? APPROACH : APPROACH_NO_JOB)[p.approach]}</p>
                 <div className="actions">
-                  {p.approach !== "ask-first" && (
+                  {roleId !== undefined && p.approach !== "ask-first" && (
                     <button type="button" onClick={() => setWant({ purpose: p.approach === "ask" ? "ask" : "reconnect", contact: p })}>
                       Write to {p.name}
                     </button>
@@ -322,7 +369,7 @@ export function WayIn({ who, id }: { who: Who; id: string }) {
         )}
       </section>
 
-      <Messages who={who} roleId={job.roleId} known={job.people} want={want} setWant={setWant} keep={(p) => open("add", p)} />
+      {roleId !== undefined && <Messages who={who} roleId={roleId} known={job.people} want={want} setWant={setWant} keep={(p) => open("add", p)} />}
     </>
   );
 }
@@ -366,7 +413,7 @@ export function WayInLine({ who, id }: { who: Who; id: number }) {
 // ---- Every job worth one ----
 
 export function WaysIn({ who }: { who: Who }) {
-  const { data, error } = useLoad(() => (who.search ? get<{ jobs: JobLine[]; contacts: number }>("/api/ways-in", { person: who.person, search: who.search }) : Promise.resolve({ jobs: [], contacts: 0 })), [who.person, who.search]);
+  const { data, error } = useLoad(() => (who.search ? get<{ jobs: JobLine[]; companies: CompanyLine[]; contacts: number }>("/api/ways-in", { person: who.person, search: who.search }) : Promise.resolve({ jobs: [], companies: [], contacts: 0 })), [who.person, who.search]);
   const saved = data?.jobs.filter((j) => j.saved) ?? [];
   const rest = data?.jobs.filter((j) => !j.saved) ?? [];
   const list = (jobs: JobLine[]) => (
@@ -396,7 +443,7 @@ export function WaysIn({ who }: { who: Who }) {
       <MessagesDue who={who} />
       <ErrorBox error={error} />
       {!data && !error && <Loading />}
-      {data && !data.jobs.length && (
+      {data && !data.jobs.length && !data.companies.length && (
         <Notice>
           <p>
             No jobs here yet. Save the ones you'd apply to, and they'll be here. <a href="#/jobs">See your jobs</a>
@@ -413,6 +460,24 @@ export function WaysIn({ who }: { who: Who }) {
         <section className="section">
           <h2>Other strong and good jobs</h2>
           {list(rest)}
+        </section>
+      )}
+      {data && data.companies.length > 0 && (
+        <section className="section">
+          <h2>Companies you've kept</h2>
+          <p>None of their jobs is saved, strong or good yet, but you can still see who you might know there.</p>
+          <ul className="cards">
+            {data.companies.map((c) => (
+              <li className="card" key={c.id}>
+                <h3>
+                  <a href={`#/ways-in/company/${c.id}`}>{c.company}</a>
+                </h3>
+                <p>{c.people.length ? `You know ${names(c.people)}.` : "No one saved there yet."}</p>
+                {c.worked && <p>You've worked there before.</p>}
+                {c.toSettle > 0 && <p>{plural(c.toSettle, "company name")} to check.</p>}
+              </li>
+            ))}
+          </ul>
         </section>
       )}
       {data && data.contacts > 0 && (

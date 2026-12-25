@@ -143,6 +143,8 @@ const { values, positionals } = parseArgs({
     where: { type: "string" },
     company: { type: "string", multiple: true },
     country: { type: "string" },
+    board: { type: "string" },
+    "not-board": { type: "string" },
     to: { type: "string" },
     source: { type: "string" },
     text: { type: "string", multiple: true },

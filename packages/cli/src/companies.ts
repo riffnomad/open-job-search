@@ -15,8 +15,7 @@ import {
   findCompanies,
   itemLabel,
   loadConfig,
-  nameVerdicts,
-  namePairKey,
+  maybeSameCompany,
   openStore,
   parseSuggestions,
   type PlanItem,
@@ -29,6 +28,7 @@ import {
   type SearchCompany,
   searchCompanies,
   searchCompany,
+  settleBoard,
   SEARCH_SOURCES,
   type SearchWho,
   SourceError,
@@ -57,6 +57,7 @@ export const COMPANIES_HELP = `Companies (a profile for every company the job so
   companies keep <name>           Keep one (on the list or not): looks for its own job board, else searches job boards
                                   for its name, and puts that in the plan. [--link <website>] [--why "…"]
                                   [--where <place>] [--country <code>]
+                                  --board or --not-board <source>:<board> answers "is this its board?"
   companies drop <name>           Not for them: stops looking for its jobs, and it's never suggested again
                                   (--no-fetch with suggest or keep opens no websites)
 `;
@@ -72,6 +73,8 @@ interface Flags {
   why?: string[];
   where?: string;
   country?: string;
+  board?: string;
+  "not-board"?: string;
   "no-fetch"?: boolean;
 }
 
@@ -203,15 +206,10 @@ const SITE = { found: "website found", unchecked: "website not checked", mismatc
 
 const sourceName = (i: PlanItem) => (i.kind === "board" ? BOARD_SOURCES[i.source]?.name : SEARCH_SOURCES[i.source]?.name) ?? i.source;
 
-/** Names seen at the last look that may be this company, less the ones settled since. */
-function stillMaybe(store: Store, c: SearchCompany, items: PlanItem[]): string[] {
-  const settled = nameVerdicts(store);
-  return [...new Set(items.flatMap((i) => i.maybe ?? []))].filter((n) => !settled.has(namePairKey(c.name, n).join("\u0000")));
-}
-
 function companyView(store: Store, c: SearchCompany, items: PlanItem[]) {
   const mine = items.filter((i) => c.companyId !== undefined && i.companyId === c.companyId);
-  const maybe = stillMaybe(store, c, mine);
+  const maybe = maybeSameCompany(store, c, mine);
+  const kept = c.status === "kept" ? c.reached : undefined;
   return {
     name: c.name,
     status: c.status,
@@ -219,7 +217,10 @@ function companyView(store: Store, c: SearchCompany, items: PlanItem[]) {
     ...(c.why ? { why: c.why } : {}),
     ...(c.website ? { website: c.website } : {}),
     ...(c.site ? { site: c.site } : {}),
-    ...(c.status === "kept" ? { looksOn: mine.map((i) => ({ item: i.id, label: itemLabel(i, sourceName(i)), ...(i.lastRun ? { lastRun: i.lastRun } : {}), ...(i.lastNew !== undefined ? { lastNew: i.lastNew } : {}), ...(i.lastError ? { lastError: i.lastError } : {}) })) } : {}),
+    ...(c.status === "kept" ? { looksOn: mine.map((i) => ({ item: i.id, label: itemLabel(i, sourceName(i)), ...(i.lastRun ? { lastRun: i.lastRun } : {}), ...(i.lastNew !== undefined ? { lastNew: i.lastNew } : {}), ...(i.lastCounts ? { lastCounts: i.lastCounts } : {}), ...(i.lastError ? { lastError: i.lastError } : {}) })) } : {}),
+    ...(kept?.maybeBoards.length ? { maybeBoards: kept.maybeBoards.map((b) => ({ ...b, addWith: boardAnswer(c.name, b, true), notWith: boardAnswer(c.name, b, false) })) } : {}),
+    ...(kept?.careersPage ? { careersPage: kept.careersPage } : {}),
+    ...(kept?.needs ? { needs: kept.needs } : {}),
     ...(maybe.length ? { maybeSame: maybe.map((n) => ({ name: n, same: `ojs contacts same "${c.name}" "${n}"`, different: `ojs contacts different "${c.name}" "${n}"` })) } : {}),
   };
 }
@@ -281,6 +282,7 @@ function forSearch(_f: Flags, out: Out): void {
           ...views.kept.flatMap((c) => [
             `  ${c.name}`,
             ...(c.looksOn!.length ? c.looksOn!.map((l) => `      ${l.label}${l.lastError ? `  (failed: ${l.lastError})` : l.lastRun ? `  (${l.lastNew ?? 0} new)` : "  (not looked yet)"}`) : [`      No way to its jobs yet${c.website ? `: look at ${c.website}` : ""}`]),
+            ...(c.maybeBoards ?? []).map((b) => `      Is this its board? ${b.company} on ${b.source}, ${b.jobs} job${b.jobs === 1 ? "" : "s"}. ${b.addWith}, or ${b.notWith}`),
             ...(c.maybeSame ?? []).map((m) => `      Is "${m.name}" the same company? ${m.same}, or ${m.different}`),
           ]),
           ...(views.suggested.length ? ["", "Suggested, not checked:"] : []),
@@ -295,13 +297,16 @@ function forSearch(_f: Flags, out: Out): void {
   }
 }
 
+const boardAnswer = (name: string, b: { source: string; board: string }, theirs: boolean) => `ojs companies keep "${name}" ${theirs ? "--board" : "--not-board"} ${b.source}:${b.board}`;
+
 function reachedLines(r: Reached): string[] {
   const c = r.company;
   return [
     r.how === "none" ? `Kept ${c.name}. There's no way to look for its jobs by itself yet${r.careersPage || c.website ? `: ${r.careersPage ?? c.website}` : "."}` : `Kept ${c.name}. The plan now looks for its jobs:`,
     ...(r.how === "none" ? [] : r.items.map((i) => `  ${itemLabel(i, sourceName(i))}`)),
-    ...r.maybeBoards.map((b) => `  Is this its board? ${b.company} on ${b.source}, ${b.jobs} job${b.jobs === 1 ? "" : "s"}. If so: ojs jobs plan add board ${b.source} ${b.board}`),
+    ...r.maybeBoards.map((b) => `  Is this its board? ${b.company} on ${b.source}, ${b.jobs} job${b.jobs === 1 ? "" : "s"}. If so: ${boardAnswer(c.name, b, true)}. If not: ${boardAnswer(c.name, b, false)}`),
     ...r.notes.map((n) => `  ${n}`),
+    ...(r.needs ? [`  Say which with: ojs companies keep "${c.name}" --country <code, like gb>`] : []),
   ];
 }
 
@@ -318,6 +323,14 @@ async function keep(name: string, f: Flags, out: Out): Promise<void> {
     const on = (await loadConfig()).jobBoardsOn;
     const more = { ...(website ? { website } : {}), ...(why ? { why } : {}) };
     let entry = searchCompany(store, w, name);
+    const answer = f.board ?? f["not-board"];
+    if (answer !== undefined) {
+      const at = answer.indexOf(":");
+      if (at < 1) throw new SourceError("--board and --not-board take <source>:<board>, like greenhouse:acme");
+      if (!entry) throw new SourceError(`"${name}" isn't on this search's list: ojs companies list`);
+      const c = await settleBoard(store, w, entry, { source: answer.slice(0, at), board: answer.slice(at + 1) }, f.board !== undefined);
+      return out(f.board !== undefined ? `Noted. The plan now reads that board for ${c.name}'s jobs.` : `Noted: that isn't ${c.name}'s board. It won't be asked about again.`, { company: companyView(store, c, planFor(store, w)?.items ?? []) });
+    }
     if (entry) {
       // Their own address for it: they know it from somewhere other than an ad.
       updateSearchCompany(store, entry.id, { ...more, ...(website ? { origin: "person" } : {}) });
@@ -329,7 +342,7 @@ async function keep(name: string, f: Flags, out: Out): Promise<void> {
       company: companyView(store, r.company, items),
       how: r.how,
       looksOn: r.items.map((i) => ({ item: i.id, label: itemLabel(i, sourceName(i)) })),
-      maybeBoards: r.maybeBoards.map((b) => ({ ...b, addWith: `ojs jobs plan add board ${b.source} ${b.board}` })),
+      maybeBoards: r.maybeBoards.map((b) => ({ ...b, addWith: boardAnswer(r.company.name, b, true), notWith: boardAnswer(r.company.name, b, false) })),
       ...(r.careersPage ? { careersPage: r.careersPage } : {}),
       ...(r.needs ? { needs: r.needs } : {}),
       notes: r.notes,

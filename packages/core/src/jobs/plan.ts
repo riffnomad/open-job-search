@@ -52,7 +52,18 @@ export interface PlanItem {
   lastRun?: string;
   /** Jobs new to the search at the last run. */
   lastNew?: number;
+  /** What the last run that worked read, and left out. */
+  lastCounts?: ItemCounts;
   lastError?: string;
+}
+
+export interface ItemCounts {
+  /** Ads kept. */
+  ads: number;
+  /** As in ItemRun. */
+  elsewhere?: number;
+  noPlace?: number;
+  boardHas?: number;
 }
 
 export interface Plan {
@@ -66,7 +77,7 @@ export interface Plan {
   items: PlanItem[];
 }
 
-type ItemRow = { id: number; kind: "search" | "board"; source: string; board: string; words: string; place: string; country: string; added_at: string; last_run: string | null; last_new: number | null; last_error: string | null; company_id: number | null; maybe: string | null };
+type ItemRow = { id: number; kind: "search" | "board"; source: string; board: string; words: string; place: string; country: string; added_at: string; last_run: string | null; last_new: number | null; last_error: string | null; company_id: number | null; maybe: string | null; last_counts: string | null };
 
 const itemOf = (r: ItemRow): PlanItem => ({
   id: r.id,
@@ -81,6 +92,7 @@ const itemOf = (r: ItemRow): PlanItem => ({
   addedAt: r.added_at,
   ...(r.last_run ? { lastRun: r.last_run } : {}),
   ...(r.last_new != null ? { lastNew: r.last_new } : {}),
+  ...(r.last_counts ? { lastCounts: JSON.parse(r.last_counts) as ItemCounts } : {}),
   ...(r.last_error ? { lastError: r.last_error } : {}),
 });
 
@@ -340,7 +352,10 @@ export async function runPlans(store: Store, plans: Plan[], o: RunOptions): Prom
       } catch (e) {
         run.error = (e as Error).message;
       }
-      store.db.prepare("UPDATE plan_items SET last_run = ?, last_new = ?, last_error = ?, maybe = ? WHERE id = ?").run(now.toISOString(), run.ok ? run.newToSearch : null, run.error ?? null, run.maybe ? JSON.stringify(run.maybe) : null, item.id);
+      const counts: ItemCounts = { ads: run.ads, ...(run.elsewhere ? { elsewhere: run.elsewhere } : {}), ...(run.noPlace ? { noPlace: run.noPlace } : {}), ...(run.boardHas ? { boardHas: run.boardHas } : {}) };
+      store.db
+        .prepare("UPDATE plan_items SET last_run = ?, last_new = ?, last_error = ?, maybe = ?, last_counts = ? WHERE id = ?")
+        .run(now.toISOString(), run.ok ? run.newToSearch : null, run.error ?? null, run.maybe ? JSON.stringify(run.maybe) : null, run.ok ? JSON.stringify(counts) : null, item.id);
       items.push(run);
     }
     store.db.prepare("UPDATE plans SET last_run = ? WHERE person = ? AND search = ?").run(now.toISOString(), plan.person, plan.search);

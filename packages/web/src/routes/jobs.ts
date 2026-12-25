@@ -16,6 +16,7 @@ import {
   dismissNudges,
   type DismissReason,
   fullestAd,
+  getCompany,
   hasFullText,
   isOwnBoard,
   isSwitchedOn,
@@ -166,6 +167,7 @@ async function planView(store: Store, w: SearchWho) {
       name: i.kind === "board" ? `${i.board} on ${i.source}` : (sources[i.source] ?? i.source),
       // A job board searched for one company's ads: `words` is the company, and the board itself isn't "added".
       ...(i.kind === "search" && i.companyId !== undefined ? { oneCompany: true } : {}),
+      ...(i.companyId !== undefined ? { company: getCompany(store, i.companyId)?.name ?? i.words ?? i.board } : {}),
       ...(i.words ? { words: i.words } : {}),
       ...(i.where ? { where: i.where } : {}),
       ...(i.country ? { country: i.country } : {}),
