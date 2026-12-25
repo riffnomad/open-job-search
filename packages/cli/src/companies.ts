@@ -1,4 +1,46 @@
-import { allCompanies, BOARD_SOURCES, type Company, companyHiring, companyJobs, findCompanies, openStore, SourceError, storePath } from "@ojs/core";
+import { readFile } from "node:fs/promises";
+import {
+  activePerson,
+  activeSearch,
+  addSearchCompany,
+  allCompanies,
+  askForCompanies,
+  BOARD_SOURCES,
+  companiesMet,
+  type Company,
+  companyHiring,
+  companyJobs,
+  companyNameKey,
+  dropSearchCompany,
+  findCompanies,
+  itemLabel,
+  loadConfig,
+  nameVerdicts,
+  namePairKey,
+  openStore,
+  parseSuggestions,
+  type PlanItem,
+  planFor,
+  publicWebsite,
+  reachCompany,
+  type Reached,
+  resolveProvider,
+  saveSuggestions,
+  type SearchCompany,
+  searchCompanies,
+  searchCompany,
+  SEARCH_SOURCES,
+  type SearchWho,
+  SourceError,
+  sourcesNaming,
+  type Store,
+  storePath,
+  suggestContext,
+  suggestPrompt,
+  SUGGEST_RULES,
+  SUGGEST_YAML_EXAMPLE,
+  updateSearchCompany,
+} from "@ojs/core";
 
 type Out = (human: string, data: unknown) => void;
 
@@ -8,11 +50,29 @@ export const COMPANIES_HELP = `Companies (a profile for every company the job so
   company <name>                  One company: the names it goes by, its boards and pages, when it was first
                                   and last seen, and its jobs (--closed adds the ones that have closed).
                                   Its own board can then be read directly with jobs fetch
+  companies suggest               Companies worth looking at for this search, whether or not they've advertised:
+                                  the question for your agent. --yaml '<list>' or --file <path> saves its answer;
+                                  --judge has the configured AI answer (its light model)
+  companies list                  This search's companies: suggested, kept and dropped, and how each one's jobs are reached
+  companies keep <name>           Keep one (on the list or not): looks for its own job board, else searches job boards
+                                  for its name, and puts that in the plan. [--link <website>] [--why "…"]
+                                  [--where <place>] [--country <code>]
+  companies drop <name>           Not for them: stops looking for its jobs, and it's never suggested again
+                                  (--no-fetch with suggest or keep opens no websites)
 `;
 
 interface Flags {
   limit?: string;
   closed?: boolean;
+  yaml?: string;
+  file?: string;
+  judge?: boolean;
+  provider?: string;
+  link?: string;
+  why?: string[];
+  where?: string;
+  country?: string;
+  "no-fetch"?: boolean;
 }
 
 /** The pages a company's keys stand for, and how to read its boards. */
@@ -109,5 +169,185 @@ async function companyShow(name: string | undefined, f: Flags, out: Out): Promis
 }
 
 export async function companiesCommand(cmd: "companies" | "company", rest: string[], f: Flags, out: Out): Promise<void> {
-  return cmd === "companies" ? companiesList(f, out) : companyShow(rest.join(" "), f, out);
+  if (cmd === "company") return companyShow(rest.join(" "), f, out);
+  const [sub, ...args] = rest;
+  switch (sub) {
+    case undefined:
+      return companiesList(f, out);
+    case "suggest":
+      return suggest(f, out);
+    case "list":
+      return forSearch(f, out);
+    case "keep":
+      return keep(args.join(" "), f, out);
+    case "drop":
+      return drop(args.join(" "), out);
+    default:
+      throw new SourceError(`unknown subcommand "companies ${sub}". One company: ojs company ${rest.join(" ")}. Run \`ojs help\`.`);
+  }
+}
+
+function who(): SearchWho {
+  let person: string;
+  try {
+    person = activePerson();
+  } catch {
+    throw new SourceError("no one is set up in this workspace yet: `ojs person add <name>`");
+  }
+  const search = activeSearch(undefined, person);
+  if (!search) throw new SourceError("which search? Companies are listed per search: `ojs search use <name>`, or --search");
+  return { env: process.env, person, search };
+}
+
+const SITE = { found: "website found", unchecked: "website not checked", mismatch: "its website doesn't name it" } as const;
+
+const sourceName = (i: PlanItem) => (i.kind === "board" ? BOARD_SOURCES[i.source]?.name : SEARCH_SOURCES[i.source]?.name) ?? i.source;
+
+/** Names seen at the last look that may be this company, less the ones settled since. */
+function stillMaybe(store: Store, c: SearchCompany, items: PlanItem[]): string[] {
+  const settled = nameVerdicts(store);
+  return [...new Set(items.flatMap((i) => i.maybe ?? []))].filter((n) => !settled.has(namePairKey(c.name, n).join("\u0000")));
+}
+
+function companyView(store: Store, c: SearchCompany, items: PlanItem[]) {
+  const mine = items.filter((i) => c.companyId !== undefined && i.companyId === c.companyId);
+  const maybe = stillMaybe(store, c, mine);
+  return {
+    name: c.name,
+    status: c.status,
+    from: c.origin,
+    ...(c.why ? { why: c.why } : {}),
+    ...(c.website ? { website: c.website } : {}),
+    ...(c.site ? { site: c.site } : {}),
+    ...(c.status === "kept" ? { looksOn: mine.map((i) => ({ item: i.id, label: itemLabel(i, sourceName(i)), ...(i.lastRun ? { lastRun: i.lastRun } : {}), ...(i.lastNew !== undefined ? { lastNew: i.lastNew } : {}), ...(i.lastError ? { lastError: i.lastError } : {}) })) } : {}),
+    ...(maybe.length ? { maybeSame: maybe.map((n) => ({ name: n, same: `ojs contacts same "${c.name}" "${n}"`, different: `ojs contacts different "${c.name}" "${n}"` })) } : {}),
+  };
+}
+
+const suggestedLines = (cs: SearchCompany[]) => cs.flatMap((c) => [`  ${c.name}  (${SITE[c.site ?? "unchecked"]})${c.website ? `  ${c.website}` : ""}`, ...(c.why ? [`      ${c.why}`] : [])]);
+
+async function suggest(f: Flags, out: Out): Promise<void> {
+  const w = who();
+  const store = openStore(storePath());
+  try {
+    const c = await suggestContext(store, w);
+    const answer = f.yaml ?? (f.file ? await readFile(f.file, "utf8").catch(() => { throw new SourceError(`couldn't read ${f.file}`); }) : undefined);
+    const met = companiesMet(store, w);
+    if (answer === undefined && !f.judge) {
+      const prompt = suggestPrompt(c);
+      return out(
+        ["For your agent to answer (or --judge has the configured AI do it):", "", SUGGEST_RULES, "", prompt, "", "Save the answer: ojs companies suggest --yaml '<list>'", SUGGEST_YAML_EXAMPLE].join("\n"),
+        { question: SUGGEST_RULES, prompt, yamlExample: SUGGEST_YAML_EXAMPLE, saveWith: "ojs companies suggest --file <path>", met },
+      );
+    }
+    let by = "agent";
+    let list;
+    if (answer !== undefined) list = parseSuggestions(answer);
+    else {
+      const ai = resolveProvider(await loadConfig(), f.provider, process.env, { light: true });
+      by = ai.id;
+      process.stderr.write(`Asking ${ai.id} for companies…\n`);
+      list = await askForCompanies(ai, c);
+    }
+    const r = await saveSuggestions(store, w, list, { read: !f["no-fetch"] });
+    out(
+      [
+        r.added.length ? `${r.added.length} suggested. These are ideas, not checked facts: whether each one is really there and hiring is still to find out.` : "Nothing new to suggest.",
+        "",
+        ...suggestedLines(r.added),
+        ...(r.already.length ? ["", `On the list already: ${r.already.join(", ")}`] : []),
+        ...(r.added.length ? ["", "Keep or drop each one: ojs companies keep <name>, ojs companies drop <name>"] : []),
+      ].join("\n").trimEnd(),
+      { by, checked: false, added: r.added.map((x) => companyView(store, x, [])), already: r.already, met },
+    );
+  } finally {
+    store.close();
+  }
+}
+
+function forSearch(_f: Flags, out: Out): void {
+  const w = who();
+  const store = openStore(storePath());
+  try {
+    const items = planFor(store, w)?.items ?? [];
+    const all = searchCompanies(store, w);
+    const of = (s: SearchCompany["status"]) => all.filter((c) => c.status === s);
+    const views = Object.fromEntries((["kept", "suggested", "dropped"] as const).map((s) => [s, of(s).map((c) => companyView(store, c, items))])) as Record<SearchCompany["status"], ReturnType<typeof companyView>[]>;
+    const met = companiesMet(store, w);
+    const human = all.length
+      ? [
+          `${w.person}'s "${w.search}" companies`,
+          ...(views.kept.length ? ["", "Kept:"] : []),
+          ...views.kept.flatMap((c) => [
+            `  ${c.name}`,
+            ...(c.looksOn!.length ? c.looksOn!.map((l) => `      ${l.label}${l.lastError ? `  (failed: ${l.lastError})` : l.lastRun ? `  (${l.lastNew ?? 0} new)` : "  (not looked yet)"}`) : [`      No way to its jobs yet${c.website ? `: look at ${c.website}` : ""}`]),
+            ...(c.maybeSame ?? []).map((m) => `      Is "${m.name}" the same company? ${m.same}, or ${m.different}`),
+          ]),
+          ...(views.suggested.length ? ["", "Suggested, not checked:"] : []),
+          ...suggestedLines(of("suggested")),
+          ...(views.dropped.length ? ["", `Dropped: ${views.dropped.map((c) => c.name).join(", ")}`] : []),
+        ]
+      : ["No companies for this search yet: ojs companies suggest, or ojs companies keep <name>."];
+    if (met.length) human.push("", `Met in job ads, not on the list: ${met.map((m) => `${m.name} (${m.jobs})`).join(", ")}`);
+    out(human.join("\n"), { ...views, met });
+  } finally {
+    store.close();
+  }
+}
+
+function reachedLines(r: Reached): string[] {
+  const c = r.company;
+  return [
+    r.how === "none" ? `Kept ${c.name}. There's no way to look for its jobs by itself yet${r.careersPage || c.website ? `: ${r.careersPage ?? c.website}` : "."}` : `Kept ${c.name}. The plan now looks for its jobs:`,
+    ...(r.how === "none" ? [] : r.items.map((i) => `  ${itemLabel(i, sourceName(i))}`)),
+    ...r.maybeBoards.map((b) => `  Is this its board? ${b.company} on ${b.source}, ${b.jobs} job${b.jobs === 1 ? "" : "s"}. If so: ojs jobs plan add board ${b.source} ${b.board}`),
+    ...r.notes.map((n) => `  ${n}`),
+  ];
+}
+
+async function keep(name: string, f: Flags, out: Out): Promise<void> {
+  if (!companyNameKey(name)) throw new SourceError('usage: ojs companies keep <name> [--link <website>] [--why "…"] [--where <place>] [--country <code>]');
+  const w = who();
+  const website = f.link ? publicWebsite(f.link) : undefined;
+  if (f.link && !website) throw new SourceError(`"${f.link}" isn't a public web address`);
+  const country = f.country?.trim().toLowerCase();
+  if (country && !/^[a-z]{2}$/.test(country)) throw new SourceError("--country takes a two-letter code, like gb");
+  const why = f.why?.join(" ").trim();
+  const store = openStore(storePath());
+  try {
+    const on = (await loadConfig()).jobBoardsOn;
+    const more = { ...(website ? { website } : {}), ...(why ? { why } : {}) };
+    let entry = searchCompany(store, w, name);
+    if (entry) {
+      // Their own address for it: they know it from somewhere other than an ad.
+      updateSearchCompany(store, entry.id, { ...more, ...(website ? { origin: "person" } : {}) });
+      entry = searchCompany(store, w, name)!;
+    } else entry = addSearchCompany(store, w, { name, origin: !website && sourcesNaming(store, name).length ? "ads" : "person", ...more }).entry;
+    const r = await reachCompany(store, w, entry, { on, read: !f["no-fetch"], ...(f.where ? { where: f.where } : {}), ...(country ? { country } : {}) });
+    const items = planFor(store, w)?.items ?? [];
+    out(reachedLines(r).join("\n"), {
+      company: companyView(store, r.company, items),
+      how: r.how,
+      looksOn: r.items.map((i) => ({ item: i.id, label: itemLabel(i, sourceName(i)) })),
+      maybeBoards: r.maybeBoards.map((b) => ({ ...b, addWith: `ojs jobs plan add board ${b.source} ${b.board}` })),
+      ...(r.careersPage ? { careersPage: r.careersPage } : {}),
+      ...(r.needs ? { needs: r.needs } : {}),
+      notes: r.notes,
+    });
+  } finally {
+    store.close();
+  }
+}
+
+function drop(name: string, out: Out): void {
+  const w = who();
+  const store = openStore(storePath());
+  try {
+    const entry = name.trim() ? searchCompany(store, w, name) : undefined;
+    if (!entry) throw new SourceError(name.trim() ? `"${name}" isn't on this search's list: ojs companies list` : "usage: ojs companies drop <name>");
+    const r = dropSearchCompany(store, w, entry.id);
+    out(`Dropped ${entry.name}. It won't be suggested again${r.planItemsRemoved ? ", and the plan no longer looks for its jobs" : ""}. Jobs already found stay. To bring it back: ojs companies keep ${entry.name}`, { dropped: entry.name, planItemsRemoved: r.planItemsRemoved });
+  } finally {
+    store.close();
+  }
 }

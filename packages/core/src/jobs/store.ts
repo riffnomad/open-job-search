@@ -215,6 +215,26 @@ const MIGRATIONS: string[] = [
      at TEXT NOT NULL,
      PRIMARY KEY (task_id, seq)
    );`,
+  // 10: the companies each search is interested in: suggested, kept or dropped. What a person thinks of a company
+  // stays in their search; company_id is set once it's kept. A plan item for one company keeps only that company's
+  // ads, and `maybe` holds names seen that may or may not be it.
+  `CREATE TABLE search_companies (
+     id INTEGER PRIMARY KEY,
+     person TEXT NOT NULL,
+     search TEXT NOT NULL,
+     name TEXT NOT NULL,
+     name_key TEXT NOT NULL,
+     status TEXT NOT NULL CHECK (status IN ('suggested', 'kept', 'dropped')),
+     origin TEXT NOT NULL CHECK (origin IN ('suggested', 'person', 'ads')),
+     why TEXT,
+     website TEXT,
+     site TEXT CHECK (site IN ('found', 'unchecked', 'mismatch')),
+     company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL,
+     added_at TEXT NOT NULL,
+     UNIQUE (person, search, name_key)
+   );
+   ALTER TABLE plan_items ADD COLUMN company_id INTEGER REFERENCES companies(id) ON DELETE CASCADE;
+   ALTER TABLE plan_items ADD COLUMN maybe TEXT;`,
 ];
 
 export const STORE_VERSION = MIGRATIONS.length;

@@ -146,7 +146,7 @@ async function search(query: SearchQuery, opts: SearchOptions = {}): Promise<Sea
   for (let page = 1; seen < limit; page++) {
     if (page > 1 && pause > 0) await sleep(pause);
     const params = new URLSearchParams({ app_id: appId, app_key: appKey, results_per_page: String(perPage) });
-    if (query.what.trim()) params.set("what", query.what.trim());
+    if (query.what.trim()) params.set(query.phrase ? "what_phrase" : "what", query.what.trim());
     if (query.where?.trim()) params.set("where", query.where.trim());
     params.set("content-type", "application/json");
     let raw: unknown;
@@ -189,5 +189,9 @@ export const adzuna: SearchSource = {
   credit: "Jobs by Adzuna (https://www.adzuna.co.uk)",
   // The terms want every ad labelled "Adzuna", linking to Adzuna; each job's link is its Adzuna page.
   creditEach: "Adzuna",
+  // By phrase: the API's own `company` filter answers 400 for any name it doesn't know, even firms with many ads (checked December 2026).
+  byCompany: true,
+  // "You must not contact advertisers or other content providers to obtain their listings or traffic directly" (their API terms).
+  advertisersOffLimits: true,
   search,
 };

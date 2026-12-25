@@ -13,8 +13,9 @@
  * long ago, that no search saved, applied to or dismissed, is deleted.
  */
 import { checkRoles, type CheckOptions, type RoleCheck } from "./check.ts";
-import type { CompanySighting } from "./companies.ts";
+import { type CompanySighting, getCompany } from "./companies.ts";
 import type { BoardResult, Job } from "./job.ts";
+import { adsBy } from "./searchcompanies.ts";
 import { saveJobs } from "./saved.ts";
 import type { BoardSource, SearchQuery, SearchResult, SearchSource } from "./source.ts";
 import type { Store } from "./store.ts";
@@ -27,6 +28,8 @@ export const PLAN_MIN_HOURS = 6;
 const DUE_SLACK_HOURS = 1;
 /** Most titles one search item looks for when it has no words of its own (the search's core titles). */
 export const MAX_TITLE_QUERIES = 5;
+/** A kept company's board with more jobs than this is often worldwide: only the search's places are kept from it. */
+export const BIG_BOARD = 200;
 /** Closed jobs nobody kept are deleted this long after their last ad closed. */
 export const PRUNE_AFTER_DAYS = 90;
 
@@ -41,6 +44,10 @@ export interface PlanItem {
   words?: string;
   where?: string;
   country?: string;
+  /** The one company it's for: a search keeps only this company's ads. */
+  companyId?: number;
+  /** Names that advertised at the last run and may or may not be that company: the person says (settleNames). */
+  maybe?: string[];
   addedAt: string;
   lastRun?: string;
   /** Jobs new to the search at the last run. */
@@ -59,7 +66,7 @@ export interface Plan {
   items: PlanItem[];
 }
 
-type ItemRow = { id: number; kind: "search" | "board"; source: string; board: string; words: string; place: string; country: string; added_at: string; last_run: string | null; last_new: number | null; last_error: string | null };
+type ItemRow = { id: number; kind: "search" | "board"; source: string; board: string; words: string; place: string; country: string; added_at: string; last_run: string | null; last_new: number | null; last_error: string | null; company_id: number | null; maybe: string | null };
 
 const itemOf = (r: ItemRow): PlanItem => ({
   id: r.id,
@@ -69,6 +76,8 @@ const itemOf = (r: ItemRow): PlanItem => ({
   ...(r.words ? { words: r.words } : {}),
   ...(r.place ? { where: r.place } : {}),
   ...(r.country ? { country: r.country } : {}),
+  ...(r.company_id != null ? { companyId: r.company_id } : {}),
+  ...(r.maybe ? { maybe: JSON.parse(r.maybe) as string[] } : {}),
   addedAt: r.added_at,
   ...(r.last_run ? { lastRun: r.last_run } : {}),
   ...(r.last_new != null ? { lastNew: r.last_new } : {}),
@@ -102,6 +111,7 @@ export interface NewPlanItem {
   words?: string;
   where?: string;
   country?: string;
+  companyId?: number;
 }
 
 /** Adds one thing to look at again. The same thing twice is kept once. */
@@ -109,7 +119,7 @@ export function addPlanItem(store: Store, who: { person: string; search: string 
   return store.tx(() => {
     ensurePlan(store, who.person, who.search);
     const vals = [who.person, who.search, item.kind, item.source, item.board ?? "", item.words?.trim() ?? "", item.where?.trim() ?? "", item.country ?? ""];
-    const r = store.db.prepare("INSERT INTO plan_items (person, search, kind, source, board, words, place, country, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING").run(...vals, now.toISOString());
+    const r = store.db.prepare("INSERT INTO plan_items (person, search, kind, source, board, words, place, country, added_at, company_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING").run(...vals, now.toISOString(), item.companyId ?? null);
     const row = store.db.prepare("SELECT * FROM plan_items WHERE person = ? AND search = ? AND kind = ? AND source = ? AND board = ? AND words = ? AND place = ? AND country = ?").get(...vals) as ItemRow;
     return { item: itemOf(row), added: Number(r.changes) > 0 };
   });
@@ -166,6 +176,14 @@ export interface ItemRun {
   newToSearch: number;
   /** Ads gone from a board read to the end. */
   closed: number;
+  /** For a kept company's big board: jobs left out because they're somewhere else. */
+  elsewhere?: number;
+  /** The same, for jobs whose list doesn't say where they are: they could be anywhere the company is. */
+  noPlace?: number;
+  /** Set when the board has more jobs than one read brings back: how many it says it has. */
+  boardHas?: number;
+  /** For one company's search: names that may or may not be it, left out until the person says. */
+  maybe?: string[];
   error?: string;
 }
 
@@ -193,12 +211,51 @@ export interface RunOptions {
   sighting: (job: Job, seenAt: string) => CompanySighting;
   env?: Record<string, string | undefined>;
   now?: Date;
+  /** How long to wait between searches for one company each. Tests set 0. */
+  companyPauseMs?: number;
 }
 
-export function itemLabel(i: Pick<PlanItem, "kind" | "source" | "board" | "words" | "where" | "country">, name = i.source): string {
-  if (i.kind === "board") return `${i.board} on ${name}`;
+/** Job boards refuse quick bursts (Adzuna did at a few a second), and one plan can search for many companies in a row. */
+const COMPANY_PAUSE_MS = 2500;
+
+export function itemLabel(i: Pick<PlanItem, "kind" | "source" | "board" | "words" | "where" | "country" | "companyId">, name = i.source): string {
+  if (i.kind === "board") return `${i.board} on ${name}${i.where ? ` near ${i.where}` : ""}`;
+  if (i.companyId !== undefined) return `${name}${i.country ? ` (${i.country})` : ""}: ads by ${i.words}${i.where ? ` near ${i.where}` : ""}`;
   return `${name}${i.country ? ` (${i.country})` : ""}: ${i.words ? `"${i.words}"` : "the search's core titles"}${i.where ? ` near ${i.where}` : ""}`;
 }
+
+const plain = (s: string) => ` ${s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+
+const countryNames = (() => {
+  let names: Set<string> | undefined;
+  return () => {
+    if (names) return names;
+    names = new Set(["uk", "usa", "us", "eu", "europe", "england", "scotland", "wales"].map(plain));
+    const say = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" });
+    for (let a = 65; a <= 90; a++)
+      for (let b = 65; b <= 90; b++) {
+        const n = say.of(String.fromCharCode(a, b));
+        if (n) names.add(plain(n));
+      }
+    return names;
+  };
+})();
+
+/**
+ * The jobs of a big board that are in one of these places ("Leeds; York") or
+ * remote. Matched on the words of the ad's own locations, so a job in the
+ * next town over is left out, and so is one that doesn't say where ("3
+ * Locations"): the run says how many of each. A whole country can't be matched
+ * that way (ads name towns), so then every job is kept.
+ */
+export function jobsNear(places: string, jobs: readonly Job[]): Job[] {
+  const wanted = places.split(";").map((p) => plain(p.split(",")[0]!)).filter((p) => p.trim());
+  if (!wanted.length || wanted.some((p) => countryNames().has(p))) return [...jobs];
+  return jobs.filter((j) => j.remote || j.locations.some((l) => wanted.some((p) => plain(l).includes(p))));
+}
+
+/** The ad says where the job is, not only in how many places. */
+const saysWhere = (j: Job) => j.locations.some((l) => l.trim() && !/^\d+\s+\p{L}+$/u.test(l.trim()));
 
 /**
  * Runs plans: each item fetched and saved for its search, then the search's
@@ -216,9 +273,16 @@ export async function runPlans(store: Store, plans: Plan[], o: RunOptions): Prom
     return boardReads.get(k)!;
   };
   const readSearch = (s: SearchSource, q: SearchQuery) => {
-    const k = JSON.stringify([s.id, q.what.toLowerCase(), q.where?.toLowerCase() ?? "", q.country ?? ""]);
+    const k = JSON.stringify([s.id, q.what.toLowerCase(), q.where?.toLowerCase() ?? "", q.country ?? "", !!q.phrase]);
     if (!searchReads.has(k)) searchReads.set(k, s.search(q, opts));
     return searchReads.get(k)!;
+  };
+  const lastCompanySearch = new Map<string, number>();
+  const pace = async (source: string) => {
+    const last = lastCompanySearch.get(source);
+    const wait = last === undefined ? 0 : last + (o.companyPauseMs ?? COMPANY_PAUSE_MS) - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    lastCompanySearch.set(source, Date.now());
   };
 
   const out: PlanRun[] = [];
@@ -233,23 +297,41 @@ export async function runPlans(store: Store, plans: Plan[], o: RunOptions): Prom
           if (!s) throw new Error(`no hiring system called "${item.source}" any more`);
           run.label = itemLabel(item, s.name);
           const r = await readBoard(s, item.board!);
-          const whole = !r.totalAds;
-          const saved = saveJobs(store, r.jobs, { seenAt: r.fetchedAt, sighting: (j) => o.sighting(j, r.fetchedAt), search: who, ...(whole ? { wholeBoard: { source: r.source, board: r.board } } : {}) });
-          Object.assign(run, { ads: r.jobs.length, newToSearch: saved.counts.newToSearch, closed: saved.counts.closed });
+          const near = item.companyId !== undefined && item.where && r.jobs.length > BIG_BOARD ? jobsNear(item.where, r.jobs) : r.jobs;
+          if (near.length < r.jobs.length) {
+            const kept = new Set(near);
+            const out = r.jobs.filter((j) => !kept.has(j));
+            const noPlace = out.filter((j) => !saysWhere(j)).length;
+            if (noPlace) run.noPlace = noPlace;
+            if (out.length > noPlace) run.elsewhere = out.length - noPlace;
+          }
+          if (r.totalAds) run.boardHas = r.totalAds;
+          // Only a list read to the end, with nothing left out, can say an ad has closed.
+          const whole = !r.totalAds && near.length === r.jobs.length;
+          const saved = saveJobs(store, near, { seenAt: r.fetchedAt, sighting: (j) => o.sighting(j, r.fetchedAt), search: who, ...(whole ? { wholeBoard: { source: r.source, board: r.board } } : {}) });
+          Object.assign(run, { ads: near.length, newToSearch: saved.counts.newToSearch, closed: saved.counts.closed });
         } else {
           const s = o.searchFor(item.source);
           if (!s) throw new Error(`no job board called "${item.source}" any more`);
           run.label = itemLabel(item, s.name);
           const why = o.blocked?.(s);
           if (why) throw new Error(why);
+          const company = item.companyId === undefined ? undefined : getCompany(store, item.companyId);
+          if (company) await pace(s.id);
           const queries = item.words ? [item.words] : (await o.coreTitles(plan.person, plan.search)).slice(0, MAX_TITLE_QUERIES);
           if (!queries.length) throw new Error("no words, and the search has no core titles to look for");
           const jobs = new Map<string, Job>();
           let fetchedAt = now.toISOString();
           for (const what of queries) {
-            const r = await readSearch(s, { what, ...(item.where ? { where: item.where } : {}), ...(item.country ? { country: item.country } : {}) });
+            const r = await readSearch(s, { what, ...(company ? { phrase: true } : {}), ...(item.where ? { where: item.where } : {}), ...(item.country ? { country: item.country } : {}) });
             fetchedAt = r.fetchedAt;
             for (const j of r.jobs) if (!jobs.has(j.id)) jobs.set(j.id, j);
+          }
+          if (company) {
+            const by = adsBy(store, company.names, [...jobs.values()]);
+            jobs.clear();
+            for (const j of by.theirs) jobs.set(j.id, j);
+            if (by.maybe.length) run.maybe = by.maybe;
           }
           const saved = saveJobs(store, [...jobs.values()], { seenAt: fetchedAt, sighting: (j) => o.sighting(j, fetchedAt), search: who });
           Object.assign(run, { ads: jobs.size, newToSearch: saved.counts.newToSearch });
@@ -258,7 +340,7 @@ export async function runPlans(store: Store, plans: Plan[], o: RunOptions): Prom
       } catch (e) {
         run.error = (e as Error).message;
       }
-      store.db.prepare("UPDATE plan_items SET last_run = ?, last_new = ?, last_error = ? WHERE id = ?").run(now.toISOString(), run.ok ? run.newToSearch : null, run.error ?? null, item.id);
+      store.db.prepare("UPDATE plan_items SET last_run = ?, last_new = ?, last_error = ?, maybe = ? WHERE id = ?").run(now.toISOString(), run.ok ? run.newToSearch : null, run.error ?? null, run.maybe ? JSON.stringify(run.maybe) : null, item.id);
       items.push(run);
     }
     store.db.prepare("UPDATE plans SET last_run = ? WHERE person = ? AND search = ?").run(now.toISOString(), plan.person, plan.search);

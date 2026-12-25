@@ -164,6 +164,8 @@ async function planView(store: Store, w: SearchWho) {
       kind: i.kind,
       source: i.source,
       name: i.kind === "board" ? `${i.board} on ${i.source}` : (sources[i.source] ?? i.source),
+      // A job board searched for one company's ads: `words` is the company, and the board itself isn't "added".
+      ...(i.kind === "search" && i.companyId !== undefined ? { oneCompany: true } : {}),
       ...(i.words ? { words: i.words } : {}),
       ...(i.where ? { where: i.where } : {}),
       ...(i.country ? { country: i.country } : {}),

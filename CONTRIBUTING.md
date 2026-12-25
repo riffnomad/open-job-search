@@ -50,7 +50,7 @@ One folder per skill in `.agents/skills/<name>/SKILL.md`, with `name` and `descr
 
 Hiring systems (ATS) live in `packages/core/src/jobs/sources/`, one file each, implementing `BoardSource` from `jobs/source.ts`: read any company's public board on that system, given the board's name or a link, and return jobs in the `Job` shape (`jobs/job.ts`). Leave out what the source doesn't say; never guess. Register it in `BOARD_SOURCES` (`jobs/index.ts`) and test it with a made-up board and a fake `fetch` (see `greenhouse.test.ts`).
 
-Job boards and aggregators, searched across many companies by words and place, implement `SearchSource` instead and go in `SEARCH_SOURCES`. Say whether the board can search by place (`places`) and which countries it covers. Name any keys it needs by environment variable only (`keys`), and read them from `opts.env`, never `process.env`. Put the credit its terms ask for in `credit`; `ojs jobs search` shows it next to the jobs.
+Job boards and aggregators, searched across many companies by words and place, implement `SearchSource` instead and go in `SEARCH_SOURCES`. Say whether the board can search by place (`places`) and which countries it covers. Name any keys it needs by environment variable only (`keys`), and read them from `opts.env`, never `process.env`. Put the credit its terms ask for in `credit`; `ojs jobs search` shows it next to the jobs. Set `byCompany` if searching for a company's name finds that company's ads, and `advertisersOffLimits` if its terms say not to go to its advertisers for their listings.
 
 Rules for sources: no module for a single company's careers site; only documented or public endpoints a site's terms allow; use `getJson` (it sends our User-Agent, times out, and words errors plainly).
 

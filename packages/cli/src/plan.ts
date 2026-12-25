@@ -94,7 +94,7 @@ async function planLines(plan: Plan | undefined, w: { person: string; search: st
 
 function runLines(r: PlanRun): string[] {
   const lines = [`${r.person}'s "${r.search}": ${r.newToSearch} new job${r.newToSearch === 1 ? "" : "s"}`];
-  for (const i of r.items) lines.push(`  ${i.ok ? `${i.label}: ${i.ads} ads, ${i.newToSearch} new${i.closed ? `, ${i.closed} closed` : ""}` : `${i.label}: failed (${i.error})`}`);
+  for (const i of r.items) lines.push(`  ${i.ok ? `${i.label}: ${i.ads} ads, ${i.newToSearch} new${i.closed ? `, ${i.closed} closed` : ""}${i.elsewhere ? `, ${i.elsewhere} elsewhere left out` : ""}${i.noPlace ? `, ${i.noPlace} that don't say where left out` : ""}${i.boardHas ? ` (the board has ${i.boardHas}, more than one look reads)` : ""}${i.noPlace || i.boardHas ? ": worth a look at its own careers page too" : ""}${i.maybe?.length ? ` (also seen, maybe the same company: ${i.maybe.join(", ")}: ojs companies list says how to settle it)` : ""}` : `${i.label}: failed (${i.error})`}`);
   if (r.checked.length) {
     const closed = r.checked.filter((c) => c.outcome === "closed");
     lines.push(`  Checked ${r.checked.length} saved job${r.checked.length === 1 ? "" : "s"} and applications: ${closed.length ? `${closed.length} closed (${closed.map((c) => `${c.title} at ${c.company}`).join("; ")}): ojs jobs check says what to do` : "none closed"}`);

@@ -48,6 +48,8 @@ interface PlanItem {
   source: string;
   name: string;
   words?: string;
+  /** A search for one company's ads: `words` is its name. */
+  oneCompany?: boolean;
   where?: string;
   country?: string;
   lastRun?: string;
@@ -63,6 +65,14 @@ interface PlanView {
   due?: boolean;
   items: PlanItem[];
   worker?: { at: string };
+}
+
+/** "on Reed and Adzuna, and for 3 companies you kept". */
+function looksOn(plan: PlanView): string {
+  const names = [...new Set(plan.items.filter((i) => !i.oneCompany).map((i) => i.name))];
+  const companies = new Set(plan.items.filter((i) => i.oneCompany).map((i) => i.words)).size;
+  const kept = companies ? `for ${companies === 1 ? "1 company" : `${companies} companies`} you kept` : "";
+  return [names.length ? `on ${names.join(", ")}` : "", kept].filter(Boolean).join(", and ");
 }
 
 type GroupId = "saved" | "strong" | "good" | "notJudged" | "maybe" | "weak" | "ruledOut" | "dismissed";
@@ -480,7 +490,7 @@ function LookPanel({ who, plan, onDone }: { who: Who; plan: PlanView; onDone: ()
         </Notice>
       )}
       <p>
-        Looks on {plan.items.map((i) => i.name).join(", ")}, {plan.every}. {plan.lastRun ? `Last looked ${ago(plan.lastRun)}.` : "It hasn't looked yet."}{" "}
+        Looks {looksOn(plan)}, {plan.every}. {plan.lastRun ? `Last looked ${ago(plan.lastRun)}.` : "It hasn't looked yet."}{" "}
         {plan.nextAt && plan.lastRun && (plan.due ? "It's due to look again." : `Next due ${day(plan.nextAt)}.`)}
       </p>
       <p className="small">{plan.worker ? `The background worker last ran ${ago(plan.worker.at)}.` : "Nothing looks by itself yet: press Look now when you come back, or set up the background worker in a terminal (ojs worker setup)."} Looking costs nothing: it doesn't use your AI.</p>
@@ -997,7 +1007,7 @@ export function JobsWhere({ who }: { who: Who }) {
   const p = plan ?? data.plan;
   const remove = (id: number) => a.run(() => post<{ plan: PlanView }>("/api/jobs/plan/remove", { person: who.person, search: who.search, id })).then((r) => r && setPlan(r.plan));
   const every = (hours: number) => a.run(() => post<{ plan: PlanView }>("/api/jobs/plan/every", { person: who.person, search: who.search, hours })).then((r) => r && setPlan(r.plan));
-  const inPlan = new Set(p.items.map((i) => i.source));
+  const inPlan = new Set(p.items.filter((i) => !i.oneCompany).map((i) => i.source));
 
   return (
     <>
@@ -1027,7 +1037,7 @@ export function JobsWhere({ who }: { who: Who }) {
             {p.items.map((i) => (
               <li className="card" key={i.id}>
                 <h3>{i.name}</h3>
-                <p className="small">{[i.words ? `“${i.words}”` : "This search's titles", i.where ? `near ${i.where}` : "", i.country ? i.country.toUpperCase() : ""].filter(Boolean).join(" · ")}</p>
+                <p className="small">{[i.oneCompany ? `Ads by ${i.words}` : i.words ? `“${i.words}”` : "This search's titles", i.where ? `near ${i.where}` : "", i.country ? i.country.toUpperCase() : ""].filter(Boolean).join(" · ")}</p>
                 {i.lastRun && <p className="small">Last looked {ago(i.lastRun)}{i.lastNew !== undefined ? `: ${plural(i.lastNew, "new job")}` : ""}.</p>}
                 {i.lastError && <p className="error-text">Last time it failed: {i.lastError}</p>}
                 <div className="actions">
