@@ -64,7 +64,7 @@ Name each search in their words ("Software engineering", "Engineering leadership
 
 For each search, turn the roles they named into the titles job ads actually use. Their words stay in `targetRoles`; the titles are what later steps search for and match against. Four lists:
 
-- **core**: the titles they'd call the job, as ads write them. "Senior backend roles" becomes `Senior Backend Engineer`, `Senior Software Engineer, Backend`.
+- **core**: the titles they'd call the job, as ads write them. "Senior backend roles" becomes `Senior Backend Engineer`, `Senior Software Engineer, Backend`. Nothing in brackets: titles are typed into job boards, so a condition ("at a smaller site") goes in an open title's `if`, or in the reasons.
 - **related**: other titles the profile backs, each with why, in the words of the evidence: "Your billing work fits `Payments Engineer` too." Suggest a few, keep only the ones they want.
 - **open**: titles that don't show seniority. A title is one clue to level, not the test: flat companies call everyone `Member of Technical Staff`, startups say `Engineer` for any level, and some companies inflate titles. Ask: "Some companies don't use titles like Principal. Would you look at a flat title like Member of Technical Staff if the pay and the work were right?" Save each with the condition, in plain words (`if: pay at or above target`, `if: the ad describes setting technical direction`), and why. Pay and other numbers come in step 4; the condition can point at them.
 - **exclude**: words that rule an ad out by its title alone (`Junior`, `Graduate`, `Intern`). Keep it short: a word here hides every ad with it. Never exclude a word that's in one of their own titles.

@@ -26,8 +26,6 @@ export const PLAN_EVERY_HOURS = 48;
 export const PLAN_MIN_HOURS = 6;
 /** A plan run this close to its time counts as due, so an hourly scheduler doesn't push it back an hour each time. */
 const DUE_SLACK_HOURS = 1;
-/** Most titles one search item looks for when it has no words of its own (the search's core titles). */
-export const MAX_TITLE_QUERIES = 5;
 /** A kept company's board with more jobs than this is often worldwide: only the search's places are kept from it. */
 export const BIG_BOARD = 200;
 /** Closed jobs nobody kept are deleted this long after their last ad closed. */
@@ -40,7 +38,7 @@ export interface PlanItem {
   source: string;
   /** The company's board (kind board). */
   board?: string;
-  /** What to search for; none means the search's core titles at run time. */
+  /** What to search for; none means the search's own titles at run time. */
   words?: string;
   where?: string;
   country?: string;
@@ -214,8 +212,8 @@ export interface RunOptions {
   searchFor: (source: string) => SearchSource | undefined;
   /** Why a job board may not be used now (switched off, say), or undefined when it may. */
   blocked?: (source: SearchSource) => string | undefined;
-  /** The search's core titles, for search items with no words. */
-  coreTitles: (person: string, search: string) => Promise<string[]>;
+  /** What to look for when an item has no words: the search's titles (titles.ts `titleQueries`). */
+  titleQueries: (person: string, search: string) => Promise<string[]>;
   /** The roles to check after fetching: saved, and those with applications. */
   toCheck: (person: string, search: string) => Promise<number[]>;
   /** Passed to the check (boardFor, detailsFor…). */
@@ -233,7 +231,7 @@ const COMPANY_PAUSE_MS = 2500;
 export function itemLabel(i: Pick<PlanItem, "kind" | "source" | "board" | "words" | "where" | "country" | "companyId">, name = i.source): string {
   if (i.kind === "board") return `${i.board} on ${name}${i.where ? ` near ${i.where}` : ""}`;
   if (i.companyId !== undefined) return `${name}${i.country ? ` (${i.country})` : ""}: ads by ${i.words}${i.where ? ` near ${i.where}` : ""}`;
-  return `${name}${i.country ? ` (${i.country})` : ""}: ${i.words ? `"${i.words}"` : "the search's core titles"}${i.where ? ` near ${i.where}` : ""}`;
+  return `${name}${i.country ? ` (${i.country})` : ""}: ${i.words ? `"${i.words}"` : "the search's titles"}${i.where ? ` near ${i.where}` : ""}`;
 }
 
 const plain = (s: string) => ` ${s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
@@ -330,7 +328,7 @@ export async function runPlans(store: Store, plans: Plan[], o: RunOptions): Prom
           if (why) throw new Error(why);
           const company = item.companyId === undefined ? undefined : getCompany(store, item.companyId);
           if (company) await pace(s.id);
-          const queries = item.words ? [item.words] : (await o.coreTitles(plan.person, plan.search)).slice(0, MAX_TITLE_QUERIES);
+          const queries = item.words ? [item.words] : await o.titleQueries(plan.person, plan.search);
           if (!queries.length) throw new Error("no words, and the search has no core titles to look for");
           const jobs = new Map<string, Job>();
           let fetchedAt = now.toISOString();

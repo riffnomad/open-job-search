@@ -57,6 +57,36 @@ function searched(t: Titles): { list: Exclude<TitleList, "exclude">; title: stri
   ];
 }
 
+/** Most titles looked for at once on a job board: each is a search of its own, and boards are read gently. */
+export const MAX_TITLE_QUERIES = 6;
+/** Of those, the most that are core titles while there are related or open ones to look for too. */
+const MAX_CORE_QUERIES = 5;
+
+/** A title as job ads write it: "Operations Manager (smaller site)" is advertised as "Operations Manager". */
+export const plainTitle = (t: string): string => t.replace(/\s*[([][^()[\]]*[)\]]\s*/g, " ").replace(/\s+/g, " ").trim() || t.trim();
+
+/**
+ * What to type into a job board for these titles: core first, then related,
+ * then open, each written plainly and once. Whatever is in brackets is a
+ * condition no ad's title carries; the lists keep it, for judging the titles
+ * that come back. None without core titles.
+ */
+export function titleQueries(t: Titles | undefined, max = MAX_TITLE_QUERIES): string[] {
+  if (!t?.core.length) return [];
+  const seen = new Set<string>();
+  const plain = (list: string[]) =>
+    list.map(plainTitle).filter((x) => {
+      const k = words(x);
+      if (seen.has(k) || t.exclude.some((w) => has(x, w))) return false;
+      seen.add(k);
+      return true;
+    });
+  const core = plain(t.core);
+  const others = plain([...t.related, ...t.open].map((x) => x.title));
+  const first = others.length ? core.slice(0, Math.min(MAX_CORE_QUERIES, max)) : core;
+  return [...first, ...others].slice(0, max);
+}
+
 /** Things in the lists that don't fit together. */
 export function checkTitles(t: Titles): string[] {
   const out: string[] = [];

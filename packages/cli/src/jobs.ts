@@ -18,6 +18,7 @@ import {
   parseHandedJobs,
   type Job,
   judgeTitles,
+  titleQueries,
   type JobGroup,
   knownCalls,
   isSwitchedOn,
@@ -141,7 +142,7 @@ export const JOBS_HELP = `Jobs (fetching job ads from the sources):
                                   --all also shows different and ruled-out jobs, --limit <n> caps the list,
                                   --full adds the ad text. Without titles: the newest 20.
   jobs search <job board> [words] Search a job board across many companies, e.g. \`jobs search adzuna "data engineer"\`
-                                  Without words, searches for each of the search's core titles.
+                                  Without words, searches for the search's titles (up to 6).
                                   --where <place> near a place, --country <code> for boards split by
                                   country (gb, us…). Jobs are judged and shown as with fetch.
   jobs from <source> --yaml "<list>" | --file <path>
@@ -545,7 +546,6 @@ async function showJobs(r: Read, limit: number | undefined, f: Flags, out: Out):
 
 
 /** Most queries one search runs when it searches for each core title, so a long list doesn't use up a board's daily allowance. */
-const MAX_QUERIES = 5;
 
 async function searchCommand(args: string[], f: Flags, out: Out): Promise<void> {
   const [id, ...words] = args;
@@ -573,8 +573,9 @@ async function searchCommand(args: string[], f: Flags, out: Out): Promise<void> 
     const st = await searchTitles();
     if (!("titles" in st) || !st.titles.core.length)
       throw new SourceError(`what should we look for? Give words (ojs jobs search ${source.id} "data engineer"), or add core titles to the search (${"titles" in st ? "step 3: `ojs search titles`" : st.why}).`);
-    queries = st.titles.core.slice(0, MAX_QUERIES);
-    if (st.titles.core.length > MAX_QUERIES) notes.push(`Searched for the first ${MAX_QUERIES} of ${st.titles.core.length} core titles; give words to search for another.`);
+    queries = titleQueries(st.titles);
+    const all = titleQueries(st.titles, Infinity);
+    if (all.length > queries.length) notes.push(`Searched for ${queries.length} of the search's ${all.length} titles; give words to search for another: ${all.filter((t) => !queries.includes(t)).join(", ")}.`);
   }
 
   // Boards split by country search the first one they list unless told otherwise.

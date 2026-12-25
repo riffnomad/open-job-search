@@ -15,6 +15,7 @@ import { openStore, storePath } from "./jobs/store.ts";
 import { configPath, dataRoot, personDir, personIds, searchesDir, searchIds } from "./paths.ts";
 import { loadSearch } from "./search.ts";
 import { refreshSponsorLists } from "./sponsors.ts";
+import { titleQueries } from "./titles.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -44,7 +45,7 @@ export async function runWorkspacePlans(o: { env?: Env; now?: Date; only?: { per
       boardFor: (s) => BOARD_SOURCES[s],
       searchFor: (s) => SEARCH_SOURCES[s],
       blocked: (s) => (isSwitchedOn(s, on) ? undefined : `${s.name} is switched off (ojs jobs on ${s.id})`),
-      coreTitles: async (person, search) => (await loadSearch(join(searchesDir(env, person), search))).titles?.core ?? [],
+      titleQueries: async (person, search) => titleQueries((await loadSearch(join(searchesDir(env, person), search))).titles),
       toCheck: async (person, search) => {
         const apps = await applications(personDir(env, person), search);
         return [...new Set([...watchedRoles(store, person, search), ...apps.map((a) => a.roleId)])];

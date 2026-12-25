@@ -996,7 +996,8 @@ interface Source {
 interface WhereView {
   sources: Source[];
   plan: PlanView;
-  coreTitles: string[];
+  /** The titles typed into each job board. */
+  looksFor: string[];
   everyChoices: { hours: number; says: string }[];
 }
 
@@ -1077,9 +1078,9 @@ export function JobsWhere({ who }: { who: Who }) {
       <Title>Where to look</Title>
       <p className="lead">
         Choose the job boards that fit where and how you want to work. Each one is searched for this search's job titles
-        {data.coreTitles.length ? `: ${data.coreTitles.slice(0, 5).join(", ")}` : ""}.
+        {data.looksFor.length ? `: ${data.looksFor.join(", ")}` : ""}.
       </p>
-      {!data.coreTitles.length && (
+      {!data.looksFor.length && (
         <Notice kind="warning">
           <p>
             This search has no job titles yet, so there's nothing to search for. <a href="#/search/talk">Talk about the roles to aim for</a> first.
