@@ -12,7 +12,8 @@ Ask **one question per message**, in plain words. This is step 5 of the [flow](.
 ## 1. Find jobs
 
 - `bun run ojs jobs sources --json` lists the job boards. Pick the ones that fit where and how they want to work (country, remote, the field) and say which and why in a sentence. A board that needs a key or is switched off: tell them what it would add and let them choose.
-- `bun run ojs jobs search <board> --json` searches the search's own titles. A company they want to work for: `jobs fetch <link to its careers page>`.
+- `bun run ojs jobs search <board> --json` searches the search's own titles. A company they want to work for: `companies keep <name>` finds a way to its jobs and adds it to the plan (a link to its job board: `jobs fetch <link>`).
+- Offer to look beyond the ads: "Shall I suggest some employers round there who hire for this, even if they aren't advertising?" On their yes, `companies suggest --json`, then go through them a few at a time: the name, why it might suit them, and that these are ideas you haven't confirmed (one may have closed or moved). `companies keep` or `drop` each on their word. For one with no way to its jobs, offer to read its careers page with them, or give them the link.
 - `bun run ojs jobs list --json` shows what's been found, by band. It's also the answer to "what's new?" without searching again.
 
 ## 2. Read and judge
@@ -58,7 +59,7 @@ People who make a concrete plan send more applications and get more offers, with
 - how often to look again (new ads get most of their applicants in the first few days, so every day or two for a busy search, weekly for a narrow one);
 - what to do with saved jobs, and by when.
 
-Save the boards in the plan so it can run again without you: `jobs plan add search <job board> "<words>" --where <place>` for each job board search, `jobs plan add board <source> <board>` for each company to check directly, and `jobs plan every 2d` (or `1d`, `1w`). `jobs plan --json` shows it. To have it run by itself, offer `ojs worker setup`: it prints a scheduler file for their computer, with how to install and remove it. They install it themselves, and ojs never changes their system. The worker only fetches and saves, so it costs nothing and never uses their AI. New jobs wait as `new` until the next session.
+Save the boards in the plan so it can run again without you: `jobs plan add search <job board> "<words>" --where <place>` for each job board search, `jobs plan add board <source> <board>` for each company to check directly (companies they kept are in it already), and `jobs plan every 2d` (or `1d`, `1w`). `jobs plan --json` shows it. To have it run by itself, offer `ojs worker setup`: it prints a scheduler file for their computer, with how to install and remove it. They install it themselves, and ojs never changes their system. The worker only fetches and saves, so it costs nothing and never uses their AI. New jobs wait as `new` until the next session.
 
 Write it back to them so they can keep it. Then, when they're happy, `bun run ojs flow done jobs --json`. Step 6 ([warm-paths](../warm-paths/SKILL.md)) finds a way in to the jobs they saved.
 

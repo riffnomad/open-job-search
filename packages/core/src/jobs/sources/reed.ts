@@ -230,6 +230,8 @@ export const reed: SearchSource = {
   keys: { env: [KEY_ENV], signup: SIGNUP },
   // Reed asks for no credit that we could find; we name it anyway, and each job links to its Reed page.
   credit: "Jobs by reed.co.uk (https://www.reed.co.uk)",
+  // Reed filters by employer id, not name, so a name goes in as keywords.
+  byCompany: true,
   search,
   details,
 };

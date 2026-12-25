@@ -55,6 +55,8 @@ export interface SearchQuery {
   where?: string;
   /** ISO 3166 two-letter code, lower case ("gb"), for sources split by country. */
   country?: string;
+  /** Look for `what` as an exact phrase, where the source can: a company's name rather than a job title. */
+  phrase?: boolean;
   /** The most jobs to bring back. Each source has its own default and ceiling. */
   limit?: number;
 }
@@ -93,6 +95,13 @@ export interface SearchSource {
    * it goes against the site's terms: why, in plain words, shown before they do.
    */
   optIn?: string;
+  /** Searching for a company's name finds that company's ads (among others, so the caller checks whose each one is). */
+  byCompany?: true;
+  /**
+   * Its terms say not to go to its advertisers directly for their listings: a company known only from
+   * its ads is never looked up elsewhere (its website, its own board).
+   */
+  advertisersOffLimits?: true;
   /** Reads one of its ads in full, for a board whose search sends only part of the ad, or none. */
   details?: AdDetails;
   search(query: SearchQuery, opts?: SearchOptions): Promise<SearchResult>;
