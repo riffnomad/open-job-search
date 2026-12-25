@@ -265,7 +265,7 @@ export interface SponsorAnswer {
   /** The employers it matched, or may be. At most five for `on`; `total` has them all. */
   employers: OnRegister[];
   total: number;
-  /** Too many names start the same way to ask about each. */
+  /** This many more names are similar: too many to ask about each. */
   alike?: number;
   /** Names the person has said aren't this company. */
   notThem?: string[];
@@ -276,6 +276,64 @@ export interface SponsorAnswer {
 }
 
 type NameRow = { name: string; town: string; can: CanSponsor; trading: number };
+
+/** A word without the "s" people add or drop: "Morrisons" and "Morrison", "Sainsbury's" and "Sainsbury". */
+const plainWord = (w: string) => (w.length >= 5 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w);
+/** A name's words, spelling aside. The lone "s" is what's left of "'s". */
+const plainWords = (key: string) => key.split(" ").filter((w, i) => !(w === "s" && i > 0)).map(plainWord);
+
+interface WordIndex {
+  published: string;
+  rows: (NameRow & { words: string[] })[];
+  /** Which rows have each word. */
+  at: Map<string, number[]>;
+}
+/** Built the first time a name isn't found as written, then kept while the list stays the same. */
+const wordIndexes = new WeakMap<Store, Map<string, WordIndex>>();
+
+function wordIndex(store: Store, list: SponsorList): WordIndex {
+  const mine = wordIndexes.get(store) ?? new Map<string, WordIndex>();
+  wordIndexes.set(store, mine);
+  const had = mine.get(list.country);
+  if (had?.published === list.published) return had;
+  const found = store.db.prepare("SELECT key, name, town, can, trading FROM sponsor_names WHERE country = ?").all(list.country) as unknown as (NameRow & { key: string })[];
+  const at = new Map<string, number[]>();
+  const rows = found.map(({ key, ...r }, i) => {
+    const words = plainWords(key);
+    for (const w of new Set(words)) {
+      const have = at.get(w);
+      if (have) have.push(i);
+      else at.set(w, [i]);
+    }
+    return { ...r, words };
+  });
+  const index = { published: list.published, rows, at };
+  mine.set(list.country, index);
+  return index;
+}
+
+/**
+ * Names that are the same but for spelling, closest first: the same words ("J Sainsbury" for "Sainsbury's"),
+ * names that begin with them ("WM Morrison Supermarkets" for "WM Morrisons"), then names with them anywhere
+ * ("Ove Example" for "Example"). Initials in front don't count.
+ */
+function spelledAlike(index: WordIndex, key: string): NameRow[][] {
+  const words = plainWords(looseKey(key));
+  // Only initials ("B&Q") would match far too much.
+  if (!words.some((w) => w.length >= 4)) return [];
+  const lists = words.map((w) => index.at.get(w) ?? []);
+  const fewest = lists.reduce((a, b) => (b.length < a.length ? b : a));
+  const groups: NameRow[][] = [[], [], []];
+  for (const i of fewest) {
+    const row = index.rows[i]!;
+    const start = row.words.findIndex((_, n) => words.every((w, m) => row.words[n + m] === w));
+    if (start < 0) continue;
+    const front = row.words.slice(0, start).every((w) => w.length <= 2);
+    const after = looseKey(row.words.slice(start).join(" ")).split(" ").length - words.length;
+    groups[!front ? 2 : after > 0 ? 1 : 0]!.push(row);
+  }
+  return groups;
+}
 
 function together(rows: NameRow[], settled: ReadonlySet<string>): OnRegister[] {
   const byName = new Map<string, OnRegister>();
@@ -305,8 +363,8 @@ function say(r: SponsorRegister, a: Omit<SponsorAnswer, "says">): string {
     if (a.total === 1) return `On ${where} as ${e!.name}${e!.towns.length ? ` (${e!.towns.slice(0, 3).join(", ")})` : ""}. ${MEANS[e!.can]}`;
     return `${a.total} employers on ${where} go by this name, each with its own licence. Check which one is hiring, and ask whether it sponsors.`;
   }
-  if (a.state === "ask") return `Not on ${where} under exactly this name. ${a.employers.length === 1 ? "One name there may be it." : "These names there may be it."}`;
-  return `Not found on ${where} under this name.${a.alike ? ` ${a.alike} names start the same way, too many to tell apart.` : ""} It may be listed under another name, so ask them.`;
+  if (a.state === "ask") return `Not on ${where} under exactly this name. ${a.employers.length === 1 ? "One name there may be it." : "These names there may be it."}${a.alike ? ` ${a.alike} more are similar, too many to list, so if it isn't here, ask them.` : ""}`;
+  return `Not found on ${where} under this name.${a.alike ? ` ${a.alike} names there are similar, too many to tell apart.` : ""} It may be listed under another name, so ask them.`;
 }
 
 /** Looks a company up, by any of the names it goes by. Undefined when the list isn't here. */
@@ -349,15 +407,28 @@ export function findSponsor(store: Store, country: string, names: readonly strin
     }
     return [];
   });
-  const saidNo = together([...near, ...longer, ...shorter].filter((r) => !notSaidNo(r)), same).map((e) => e.name);
+  // Then the same name, spelled differently.
+  const index = wordIndex(store, list);
+  const alike = [0, 1, 2].map((n) => mine.flatMap((k) => spelledAlike(index, k)[n] ?? []));
+  const groups = [near, [...longer, ...shorter], ...alike];
+  const saidNo = together(groups.flat().filter((r) => !notSaidNo(r)), same).map((e) => e.name);
   const notThem = saidNo.length ? { notThem: saidNo } : {};
-  const first = together(near.filter(notSaidNo), same);
-  const known = new Set(first.map((e) => companyNameKey(e.name)));
-  const rest = together([...longer, ...shorter].filter(notSaidNo), same).filter((e) => !known.has(companyNameKey(e.name)));
-  // Names that differ only by "UK" or "Group" are worth asking about whatever else starts the same way.
-  const maybe = first.length + rest.length <= MOST_TO_ASK ? [...first, ...rest] : first.slice(0, MOST_TO_ASK);
-  if (maybe.length) return answer({ state: "ask", employers: maybe, total: maybe.length, ...notThem });
-  return answer({ state: "not-found", employers: [], total: 0, ...(rest.length ? { alike: rest.length } : {}), ...notThem });
+  // Names that differ only by "UK" or "Group" are worth asking about whatever else is similar.
+  // The rest, closest first, only while there are few enough to tell apart.
+  const maybe = together(near.filter(notSaidNo), same).slice(0, MOST_TO_ASK);
+  let tooMany = 0;
+  for (const g of groups.slice(1)) {
+    const known = new Set(maybe.map((e) => companyNameKey(e.name)));
+    const more = together(g.filter(notSaidNo), same).filter((e) => !known.has(companyNameKey(e.name)));
+    if (maybe.length + more.length > MOST_TO_ASK) {
+      tooMany = more.length;
+      break;
+    }
+    maybe.push(...more);
+  }
+  const alikeToo = tooMany ? { alike: tooMany } : {};
+  if (maybe.length) return answer({ state: "ask", employers: maybe, total: maybe.length, ...alikeToo, ...notThem });
+  return answer({ state: "not-found", employers: [], total: 0, ...alikeToo, ...notThem });
 }
 
 /** The person's answer about names on a list: it's this one, it's none of these, or ask again. */

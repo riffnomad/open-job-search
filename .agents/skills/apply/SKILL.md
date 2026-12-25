@@ -61,7 +61,7 @@ Then draft with `--kind letter` (Opening, Body, Closing): 250 to 350 words, two 
 
 Go through `apply form <id>`'s checklist: check the `ready` answers with them, ask the `you` ones one at a time (never suggest an answer to a consent or equal-opportunity question), and draft the `write` ones, using the form's exact question as the `section` and its `limit`.
 
-`bun run ojs apply answers <id> --json` gives the facts a form asks for, from the profile: right to work, sponsorship, notice period, where they're based, clearance, languages, years of experience. **Facts are never drafted**: if one isn't in the profile, ask. Never answer a knockout question more hopefully than the truth.
+`bun run ojs apply answers <id> --json` gives the facts a form asks for, from the profile: right to work, sponsorship, notice period, where they're based, clearance, languages, years of experience. **Facts are never drafted**: if one isn't in the profile, ask. Never answer a knockout question more hopefully than the truth. Someone **on a visa** may need a new employer to sponsor them (a UK Skilled Worker visa does): ask, never answer "no" for them. The CV leaves a visa out.
 - **Pay**: the posted range and their own minimum, target and opening ask (step 4). Leave optional pay fields blank or "negotiable" unless they choose a number. **Never give their current or past pay**, and tell them where employers can't ask.
 - **Equal-opportunity questions** are voluntary and kept apart from the decision: explain that, and let them choose each answer, including "prefer not to say".
 - **Free-text questions** ("why us?", "tell us about a time…"): draft with `--kind answers`, one line per question, with the form's character limit (`limit`). Same checks.

@@ -395,7 +395,7 @@ export function DetailsForm({ who, view, onDone }: { who: Who; view: FileView; o
           />
         </Group>
 
-        <Group title="Right to work" about="Only used to check what you can apply for. It's never put on a CV unless you choose.">
+        <Group title="Right to work" about="Used to check what you can apply for. If you're a citizen or settled, your CV says you can work there, never which. A visa is never put on it.">
           <Rows
             path={["eligibility", "workAuthorization"]}
             title="Where you can work"

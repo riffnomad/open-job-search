@@ -440,7 +440,9 @@ function namesCountry(text: string, country: string): boolean {
 
 type WorkAuth = Profile["data"]["eligibility"]["workAuthorization"][number];
 export const workAuthText = (w: WorkAuth): string =>
-  w.status === "needs-sponsorship" ? "No: needs sponsorship" : `Yes${w.visaType ? ` (${w.visaType} visa${w.expires ? `, to ${w.expires}` : ""})` : ""}`;
+  w.status === "needs-sponsorship" ? "No: needs sponsorship" : w.status === "visa" ? `On a ${visaName(w)}${w.expires ? `, to ${w.expires}` : ""}` : "Yes";
+/** "Skilled Worker visa", without saying visa twice. */
+const visaName = (w: WorkAuth) => (w.visaType ? (/\b(visa|permit)\b/i.test(w.visaType) ? w.visaType : `${w.visaType} visa`) : "visa");
 
 function sortQuestion(q: FormQuestion, p: Profile): Omit<FormItem, "question"> {
   const { basics, eligibility, languages } = p.data;
@@ -462,6 +464,8 @@ function sortQuestion(q: FormQuestion, p: Profile): Omit<FormItem, "question"> {
     const all = eligibility.workAuthorization;
     const here = all.filter((w) => namesCountry(`${l} ${q.help ?? ""}`, w.country));
     const said = (ws: WorkAuth[]) => ws.map((w) => `Right to work in ${w.country}: ${workAuthText(w)}`).join("; ");
+    // Some visas are only for the employer that sponsored them, so neither yes nor no is safe to suggest.
+    if (here.some((w) => w.status === "visa")) return { group: "you", answer: said(here), note: "check your visa's rules: some only let you work for the employer that sponsored you, so a new one would have to sponsor you too" };
     if (here.length && !FOLLOW_UP.test(l)) return { group: "ready", answer: said(here), note: "check it answers the question as the form asks it" };
     return { group: "you", ...(all.length ? { answer: said(all) } : {}), note: all.length ? "your profile doesn't settle this one" : "your right to work isn't in the profile" };
   }

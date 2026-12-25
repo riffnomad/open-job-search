@@ -141,6 +141,14 @@ describe("the CV, assembled", () => {
     expect(JSON.stringify(doc)).not.toMatch(/citizen|2006|2008|West Yorkshire/);
   });
 
+  test("a visa isn't on the CV, and is never called being eligible", () => {
+    const p = pack();
+    p.facts.workAuthorization = [{ country: "UK", status: "visa", visaType: "Skilled Worker" }, { country: "France", status: "needs-sponsorship" }];
+    expect(JSON.stringify(assembleCv(DRAFT, p))).not.toMatch(/Right to work|[Ee]ligible|Skilled Worker/);
+    p.facts.workAuthorization.push({ country: "Spain", status: "settled" });
+    expect(assembleCv(DRAFT, p).sections.at(-1)!.paras).toEqual(["Eligible to work in Spain"]);
+  });
+
   test("identity details only when chosen; headings and months in the CV's language", () => {
     const doc = assembleCv(DRAFT, pack({ lang: "de", paper: "a4", show: { fullAddress: true, graduationYears: true } }));
     expect(doc.contact[1]).toBe("Leeds, West Yorkshire, UK");
