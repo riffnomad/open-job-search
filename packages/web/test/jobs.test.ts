@@ -31,6 +31,7 @@ const FIT = {
   priorities: [],
   requirements: [{ id: "r1", verdict: "strong", profile: "Shift Supervisor", why: "they supervised a shift" }],
   level: { verdict: "same" },
+  reach: { verdict: "yes" },
   fits: ["Supervised a shift before"],
   missing: [],
 };
@@ -47,7 +48,9 @@ beforeAll(async () => {
     [
       "const p = await Bun.stdin.text();",
       `await Bun.write(${JSON.stringify(join(root, "last-prompt.txt"))}, p);`,
-      `console.log(p.includes("You judge how one job fits") ? ${JSON.stringify(JSON.stringify(FIT))} : ${JSON.stringify(JSON.stringify(FACTS))});`,
+      `const titles = [...p.matchAll(/^(\\d+)\\. "(.+)"$/gm)];`,
+      `if (p.includes("You compare job ad titles")) console.log(JSON.stringify({ results: titles.map((m) => ({ n: Number(m[1]), verdict: m[2].includes("Payroll") ? "different" : "related", why: "by its title" })) }));`,
+      `else console.log(p.includes("You judge how one job fits") ? ${JSON.stringify(JSON.stringify(FIT))} : ${JSON.stringify(JSON.stringify(FACTS))});`,
     ].join("\n"),
   );
   writeFileSync(
@@ -207,5 +210,26 @@ describe("where to look", () => {
     const removed = await json(call("/api/jobs/plan/remove", { ...who, id: r.plan.items[0].id }));
     expect(removed.plan.items).toEqual([]);
     expect((await call("/api/jobs/look", who)).status).toBe(422);
+  });
+
+  test("Look now has the AI check new titles: a different kind of job is left out, and still there to open", async () => {
+    await json(call("/api/jobs/plan/add", { ...who, source: "remotive" }));
+    const ad = (n: number, title: string) => ({ id: n, url: `https://remotive.com/remote-jobs/x/${n}`, title, company_name: `Firm ${n}`, candidate_required_location: "UK", salary: "£40,000 - £45,000 per year", description: "<p>Shift Supervisor work.</p>" });
+    const real = globalThis.fetch;
+    globalThis.fetch = (async () => Response.json({ jobs: [ad(1, "Payroll Shift Supervisor Manager"), ad(2, "Night Shift Supervisor Lead")] })) as unknown as typeof fetch;
+    try {
+      const t = await finished((await json(call("/api/jobs/look", who))).task);
+      expect(t.status, t.error).toBe("done");
+      expect(t.result).toMatchObject({ newJobs: 2, titles: { checked: 2, different: 1 } });
+    } finally {
+      globalThis.fetch = real;
+    }
+    const r = await json(call(`/api/jobs?${q}`));
+    expect(r.groups.different).toHaveLength(1);
+    expect(r.groups.different[0]).toMatchObject({ title: "Payroll Shift Supervisor Manager", leftOut: true });
+    expect(r.groups.notJudged[0]).toMatchObject({ title: "Night Shift Supervisor Lead", places: ["UK"], remote: true, pay: { min: 40000, max: 45000, period: "year" } });
+    expect(r.newSince.count).toBe(1);
+    expect((await call(`/api/jobs/${r.groups.different[0].roleId}?${q}`)).status).toBe(200);
+    expect((await json(call(`/api/jobs/estimate?${q}`))).newTitles).toBe(0);
   });
 });

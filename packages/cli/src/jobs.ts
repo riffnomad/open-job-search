@@ -1236,6 +1236,7 @@ function sayEvaluation(e: Evaluation, fit: SearchFit): string[] {
   for (const r of e.ruledOutBy) lines.push(`Ruled out: ${r.rule}${r.quote ? `: "${r.quote}"` : ""}${r.why ? ` (${r.why})` : ""}`);
   for (const g of e.cantApplyBy) lines.push(`Can't apply: ${g.text}${g.quote ? `: "${g.quote}"` : ""}${g.profile ? `; you: "${g.profile}"` : "; your profile doesn't show it"}`);
   for (const g of e.checkFirst) lines.push(`Check first: ${g.text}${g.quote ? `: "${g.quote}"` : ""}; your profile doesn't say, so this is held at maybe`);
+  if (e.tooFar) lines.push(`Too far: ${e.tooFar.why.replace(/\.$/, "")}; held at maybe`);
   if (e.want) {
     const parts = e.want.parts.map((p) => `${p.priority} ${p.from === "pay" ? `${Math.round(p.value! * 100) / 100} on your pay scale` : p.verdict}`);
     lines.push(`Want: ${e.want.band}${e.want.cappedAt ? ` (held at ${e.want.cappedAt}: the ad says little about what matters to you)` : ""} · ${parts.join(", ")}`);
@@ -1293,7 +1294,7 @@ async function fitCommand(args: string[], f: Flags, out: Out): Promise<void> {
 
     if (answer) {
       const input = parseFitYaml(answer);
-      const check = checkFit(input, { facts: ctx.facts, adText: ctx.adText, brief: ctx.brief, preferences: ctx.preferences });
+      const check = checkFit(input, ctx);
       // Only priorities, onto a fit that's otherwise current: merged, the rest kept.
       if (onlyPriorities(input) && before && (state.state === "current" || state.state === "partial")) {
         const names = input.priorities.map((x) => x.priority);

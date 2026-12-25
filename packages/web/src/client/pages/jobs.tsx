@@ -15,6 +15,14 @@ import { ErrorBox, Loading, Notice, plural, Tag, TaskView, Title, useAction, use
 
 type Band = "strong" | "good" | "maybe" | "weak";
 
+interface PayRange {
+  min?: number;
+  max?: number;
+  currency: string;
+  period?: string;
+  covers?: string;
+}
+
 interface JobItem {
   roleId: number;
   title: string;
@@ -25,6 +33,13 @@ interface JobItem {
   why?: string;
   open: boolean;
   tag: string;
+  /** Not judged because its title is a different kind of job. */
+  leftOut?: true;
+  places: string[];
+  remote?: true;
+  pay?: PayRange;
+  /** Why it's clearly out of reach, which holds it at maybe. */
+  tooFar?: string;
   band?: Band;
   status?: "listed" | "ruled-out" | "cant-apply";
   confidence?: "low" | "medium" | "high";
@@ -78,12 +93,12 @@ function looksOn(plan: PlanView): string {
   return [names.length ? `on ${names.join(", ")}` : "", kept].filter(Boolean).join(", and ");
 }
 
-type GroupId = "saved" | "strong" | "good" | "notJudged" | "maybe" | "weak" | "ruledOut" | "dismissed";
+type GroupId = "saved" | "strong" | "good" | "notJudged" | "maybe" | "weak" | "ruledOut" | "different" | "dismissed";
 
 interface JobsView {
   newSince: { count: number; strong: number; good: number; say: string };
   groups: Record<GroupId, JobItem[]>;
-  counts: { closed: number; differentTitles: number; total: number };
+  counts: { closed: number; total: number };
   todo: number;
   pageSize: number;
   nudges: Nudge[];
@@ -103,6 +118,8 @@ interface Estimate {
   batch: number;
   max: number;
   jobs: { roleId: number; title: string; company: string; why: string }[];
+  /** Titles checked first; different kinds of job are then left out. */
+  newTitles: number;
   calls: { least: number; most: number };
   costPerJob?: number;
   cost?: number;
@@ -120,7 +137,7 @@ interface Facts {
   contract?: Quoted<string>;
   hours?: Quoted<string>;
   start?: Quoted<string>;
-  pay?: Quoted<{ min?: number; max?: number; currency: string; period: string; covers?: string }>;
+  pay?: Quoted<PayRange> & { from?: "board" };
   level?: { years?: Quoted<number>; scope?: Quoted<string>; leads?: Quoted<number>; reportsTo?: Quoted<string>; mixed?: Quoted<string> };
   visa?: Quoted<"yes" | "no">;
   languages?: Quoted<string[]>;
@@ -138,6 +155,7 @@ interface Evaluation {
   ruledOutBy: { rule: string; quote?: string; why?: string }[];
   cantApplyBy: { id: string; text: string; quote?: string; profile?: string; why?: string }[];
   checkFirst: { id: string; text: string; quote?: string }[];
+  tooFar?: { why: string; places: string[] };
   confidence: { level: "low" | "medium" | "high"; why: string[] };
 }
 
@@ -207,15 +225,22 @@ function day(iso: string): string {
 
 const money = (n: number, currency: string) => {
   try {
-    return n.toLocaleString("en-GB", { style: "currency", currency, maximumFractionDigits: 0 });
+    return n.toLocaleString("en-GB", { style: "currency", currency, ...(Number.isInteger(n) ? { maximumFractionDigits: 0 } : {}) });
   } catch {
     return `${n.toLocaleString("en-GB")} ${currency}`;
   }
 };
 
-function payText(p: NonNullable<Facts["pay"]>["value"]): string {
-  const range = p.min !== undefined && p.max !== undefined ? `${money(p.min, p.currency)} to ${money(p.max, p.currency)}` : p.min !== undefined ? `from ${money(p.min, p.currency)}` : p.max !== undefined ? `up to ${money(p.max, p.currency)}` : p.currency;
-  return `${range} a ${p.period}${p.covers ? ` (${p.covers})` : ""}`;
+function payText(p: PayRange): string {
+  const range = p.min !== undefined && p.min === p.max ? money(p.min, p.currency) : p.min !== undefined && p.max !== undefined ? `${money(p.min, p.currency)} to ${money(p.max, p.currency)}` : p.min !== undefined ? `from ${money(p.min, p.currency)}` : p.max !== undefined ? `up to ${money(p.max, p.currency)}` : p.currency;
+  return `${range}${p.period ? ` ${p.period === "hour" ? "an" : "a"} ${p.period}` : ""}${p.covers ? ` (${p.covers})` : ""}`;
+}
+
+/** "Leeds, Wakefield and 3 more · £35,000 to £40,000 a year": what's known of where it is and what it pays. */
+function wherePay(j: JobItem): string {
+  const places = j.remote && !j.places.some((l) => /remote/i.test(l)) ? ["Remote", ...j.places] : j.places;
+  const where = places.length > 3 ? `${places.slice(0, 2).join(", ")} and ${places.length - 2} more` : places.join(", ");
+  return [where, j.pay ? payText(j.pay) : ""].filter(Boolean).join(" · ");
 }
 
 const cost = (usd: number) => (usd < 0.01 ? "under 1¢" : usd < 1 ? `about ${Math.round(usd * 100)}¢` : `about $${usd.toFixed(2)}`);
@@ -311,6 +336,7 @@ function JobCard({ who, job, reasons, onDone }: { who: Who; job: JobItem; reason
         <a href={`#/jobs/${job.roleId}`}>{job.title}</a>
       </h3>
       <p className="small">{job.company}</p>
+      {wherePay(job) && <p className="small">{wherePay(job)}</p>}
       <p>
         {job.band ? (
           <>
@@ -324,8 +350,10 @@ function JobCard({ who, job, reasons, onDone }: { who: Who; job: JobItem; reason
         {job.state === "new" && <Tag kind="info">New</Tag>}
       </p>
       {job.blocker && <p>{job.blocker}</p>}
+      {job.tooFar && <p>Too far: {job.tooFar.replace(/\.$/, "")}.</p>}
       {job.fitSays && <p className="small">{job.fitSays}</p>}
-      {!job.band && job.todo && <p className="small">Next: {job.oldBand ? `it was ${BAND[job.oldBand].say.toLowerCase()}; ` : ""}{job.todo}.</p>}
+      {job.leftOut && <p className="small">{job.tag === "excluded" ? "Left out: its title has a word this search leaves out." : "Left out by its title: it looks like a different kind of job."} Open it to judge it anyway, or save it if we're wrong.</p>}
+      {!job.band && job.todo && !job.leftOut && <p className="small">Next: {job.oldBand ? `it was ${BAND[job.oldBand].say.toLowerCase()}; ` : ""}{job.todo}.</p>}
       {job.state === "dismissed" && <p className="small">Hidden{job.reason ? `: ${job.reason}` : ""}{job.why ? ` (${job.why})` : ""}.</p>}
       {job.notes.map((n) => (
         <p className="small" key={n}>
@@ -387,7 +415,7 @@ function JudgePanel({ who, todo, onDone }: { who: Who; todo: number; onDone: () 
     return (
       <Notice kind={ended.status === "done" && !failed.length ? "success" : "warning"}>
         <p>
-          {ended.status === "stopped" ? "Stopped. What was judged before you stopped is kept." : ended.status === "failed" ? `It didn't finish: ${ended.error ?? "something went wrong"}.` : `Judged ${plural(done.length - failed.length, "job")}.`}
+          {ended.status === "stopped" ? "Stopped. What was judged before you stopped is kept." : ended.status === "failed" ? `It didn't finish: ${ended.error ?? "something went wrong"}.` : done.length ? `Judged ${plural(done.length - failed.length, "job")}.` : "Nothing was left to judge: the titles still waiting turned out to be different kinds of job."}
         </p>
         {failed.length > 0 && (
           <ul>
@@ -428,6 +456,7 @@ function JudgePanel({ who, todo, onDone }: { who: Who; todo: number; onDone: () 
             : "There's nothing yet to estimate the cost from. This first batch will show what it cost when it's done, and later batches will say beforehand."}
         </p>
         {estimate.todo > estimate.batch && <p className="small">{plural(estimate.todo - estimate.batch, "more job")} after these. Jobs most like yours by title go first.</p>}
+        {estimate.newTitles > 0 && <p>First it checks {plural(estimate.newTitles, "new job title")}, quickly and cheaply, and leaves out different kinds of job. So it may judge fewer than this, or others from further down the list.</p>}
         <ul className="small">
           {estimate.jobs.map((j) => (
             <li key={j.roleId}>
@@ -481,12 +510,19 @@ function LookPanel({ who, plan, onDone }: { who: Who; plan: PlanView; onDone: ()
       </Notice>
     );
   if (task && !ended) return <div className="card"><TaskView id={task} onEnd={(t) => { setEnded(t); onDone(); }} hint="Some job boards take a while to answer." /></div>;
-  const result = ended?.result as { newJobs: number; items: { label: string; ok: boolean; newToSearch: number; error?: string }[] } | undefined;
+  const result = ended?.result as { newJobs: number; titles?: { checked: number; different: number }; titlesError?: string; items: { label: string; ok: boolean; newToSearch: number; error?: string }[] } | undefined;
   return (
     <div className="card">
       {ended && (
         <Notice kind={ended.status === "done" ? "success" : "warning"}>
           <p>{ended.status === "done" && result ? (result.newJobs ? `Found ${plural(result.newJobs, "new job")}.` : "Nothing new this time.") : `It didn't finish: ${ended.error ?? ended.status}.`}</p>
+          {result?.titles && (
+            <p>
+              Checked {plural(result.titles.checked, "new job title")}: {result.titles.different ? `${result.titles.different} ${result.titles.different === 1 ? "is a different kind of job, so it's" : "are different kinds of job, so they're"} left out, at the bottom of the page.` : "all look like your kind of work."}
+            </p>
+          )}
+          {result?.titlesError && <p className="small">The new job titles couldn't be checked: {result.titlesError}. They'll be checked before the next judging.</p>}
+          {ended && usageLine(ended) && <p className="small">{usageLine(ended)}</p>}
           {result?.items.filter((i) => !i.ok).map((i) => (
             <p className="small" key={i.label}>
               {i.label}: {i.error}
@@ -498,7 +534,7 @@ function LookPanel({ who, plan, onDone }: { who: Who; plan: PlanView; onDone: ()
         Looks {looksOn(plan)}, {plan.every}. {plan.lastRun ? `Last looked ${ago(plan.lastRun)}.` : "It hasn't looked yet."}{" "}
         {plan.nextAt && plan.lastRun && (plan.due ? "It's due to look again." : `Next due ${day(plan.nextAt)}.`)}
       </p>
-      <p className="small">{plan.worker ? `The background worker last ran ${ago(plan.worker.at)}.` : "Nothing looks by itself yet: press Look now when you come back, or set up the background worker in a terminal (ojs worker setup)."} Looking costs nothing: it doesn't use your AI.</p>
+      <p className="small">{plan.worker ? `The background worker last ran ${ago(plan.worker.at)}.` : "Nothing looks by itself yet: press Look now when you come back, or set up the background worker in a terminal (ojs worker setup)."} Look now also has your AI check any new job titles, so different kinds of job are left out. It's one small, cheap question for every 50 titles.</p>
       <ErrorBox error={a.error} />
       <div className="actions">
         <button
@@ -604,17 +640,15 @@ export function Jobs({ who }: { who: Who }) {
       {group("notJudged", "Not judged yet", "Jobs most like yours by title first.")}
       {group("maybe", "Maybe", "Worth a look: often a missing must-have, or an ad that says too little. A missing must-have doesn't mean don't apply.")}
       {shown === 0 && data.counts.total === 0 && <p>No jobs found for this search yet.</p>}
-      {(g.weak.length > 0 || g.ruledOut.length > 0 || g.dismissed.length > 0 || data.counts.closed > 0 || data.counts.differentTitles > 0) && (
+      {(g.weak.length > 0 || g.different.length > 0 || g.ruledOut.length > 0 || g.dismissed.length > 0 || data.counts.closed > 0) && (
         <section className="section">
           <h2>Not shown above</h2>
-          <ul className="small">
-            {data.counts.closed > 0 && <li>{plural(data.counts.closed, "job")} whose ads have closed.</li>}
-            {data.counts.differentTitles > 0 && <li>{plural(data.counts.differentTitles, "job")} with titles unlike this search's.</li>}
-          </ul>
+          {data.counts.closed > 0 && <p className="small">{plural(data.counts.closed, "job")} whose ads have closed.</p>}
           {(
             [
               ["weak", "Weak"],
               ["ruledOut", "Ruled out by your own rules, or you can't apply"],
+              ["different", "A different kind of job, by title"],
               ["dismissed", "Not for you"],
             ] as [GroupId, string][]
           ).map(
@@ -653,7 +687,7 @@ function FactsList({ f }: { f: Facts }) {
   if (f.contract) rows.push(["Contract", f.contract.value, f.contract.quote]);
   if (f.hours) rows.push(["Hours", f.hours.value, f.hours.quote]);
   if (f.start) rows.push(["Start", f.start.value, f.start.quote]);
-  if (f.pay) rows.push(["Pay", payText(f.pay.value), f.pay.quote]);
+  if (f.pay) rows.push(["Pay", `${payText(f.pay.value)}${f.pay.from ? " (from the job board: the ad's text doesn't say)" : ""}`, f.pay.from ? undefined : f.pay.quote]);
   if (f.level?.years) rows.push(["Experience asked for", plural(f.level.years.value, "year"), f.level.years.quote]);
   if (f.level?.scope) rows.push(["Scope", f.level.scope.value, f.level.scope.quote]);
   if (f.level?.leads) rows.push(["Leads", plural(f.level.leads.value, "person").replace("persons", "people"), f.level.leads.quote]);
@@ -709,6 +743,11 @@ function Verdict({ e, fit }: { e: Evaluation; fit: Fit }) {
           <Quote q={g.quote} />
         </p>
       ))}
+      {e.tooFar && (
+        <p>
+          <b>Too far:</b> {e.tooFar.why.replace(/\.$/, "")}. It's held at maybe for that. If you'd travel that far for the right job, change where you want to work and judge this again.
+        </p>
+      )}
       {fit.fits.length > 0 && (
         <>
           <h3>Why it fits</h3>
@@ -820,6 +859,7 @@ export function JobPage({ who, id }: { who: Who; id: string }) {
       </a>
       <Title>{job.title}</Title>
       <p className="lead">{job.company}</p>
+      {wherePay(job) && <p>{wherePay(job)}</p>}
       {job.notes.map((n) => (
         <Notice kind="warning" key={n}>
           <p>{n}</p>
@@ -840,7 +880,7 @@ export function JobPage({ who, id }: { who: Who; id: string }) {
         <Verdict e={job.evaluation} fit={job.fit} />
       ) : (
         <Notice>
-          <p>{job.todo ? `Not judged yet: ${job.todo}.` : job.handAdded ? "Added by hand, with no ad to read." : "Not judged."}</p>
+          <p>{job.leftOut ? `${job.tag === "excluded" ? "Left out: its title has a word this search leaves out" : "Left out by its title: it looks like a different kind of job"}. You can still judge it, or save it.` : job.todo ? `Not judged yet: ${job.todo}.` : job.handAdded ? "Added by hand, with no ad to read." : "Not judged."}</p>
         </Notice>
       )}
       {!job.handAdded && job.open && <JudgeOne who={who} job={job} onDone={reload} />}
