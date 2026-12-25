@@ -40,7 +40,10 @@ import {
   SUGGEST_RULES,
   SUGGEST_YAML_EXAMPLE,
   updateSearchCompany,
+  type SponsorChecker,
+  sponsorsFor,
 } from "@ojs/core";
+import { sponsorLines, sponsorView } from "./sponsors.ts";
 
 type Out = (human: string, data: unknown) => void;
 
@@ -206,10 +209,11 @@ const SITE = { found: "website found", unchecked: "website not checked", mismatc
 
 const sourceName = (i: PlanItem) => (i.kind === "board" ? BOARD_SOURCES[i.source]?.name : SEARCH_SOURCES[i.source]?.name) ?? i.source;
 
-function companyView(store: Store, c: SearchCompany, items: PlanItem[]) {
+function companyView(store: Store, c: SearchCompany, items: PlanItem[], sponsors?: SponsorChecker) {
   const mine = items.filter((i) => c.companyId !== undefined && i.companyId === c.companyId);
   const maybe = maybeSameCompany(store, c, mine);
   const kept = c.status === "kept" ? c.reached : undefined;
+  const sponsor = c.status === "kept" ? (sponsors?.forCompany([c.name]) ?? []) : [];
   return {
     name: c.name,
     status: c.status,
@@ -222,6 +226,7 @@ function companyView(store: Store, c: SearchCompany, items: PlanItem[]) {
     ...(kept?.careersPage ? { careersPage: kept.careersPage } : {}),
     ...(kept?.needs ? { needs: kept.needs } : {}),
     ...(maybe.length ? { maybeSame: maybe.map((n) => ({ name: n, same: `ojs contacts same "${c.name}" "${n}"`, different: `ojs contacts different "${c.name}" "${n}"` })) } : {}),
+    ...(sponsor.length ? { sponsor: sponsor.map((a) => sponsorView(c.name, a)) } : {}),
   };
 }
 
@@ -266,14 +271,15 @@ async function suggest(f: Flags, out: Out): Promise<void> {
   }
 }
 
-function forSearch(_f: Flags, out: Out): void {
+async function forSearch(_f: Flags, out: Out): Promise<void> {
   const w = who();
   const store = openStore(storePath());
   try {
     const items = planFor(store, w)?.items ?? [];
     const all = searchCompanies(store, w);
+    const sponsors = await sponsorsFor(store, w);
     const of = (s: SearchCompany["status"]) => all.filter((c) => c.status === s);
-    const views = Object.fromEntries((["kept", "suggested", "dropped"] as const).map((s) => [s, of(s).map((c) => companyView(store, c, items))])) as Record<SearchCompany["status"], ReturnType<typeof companyView>[]>;
+    const views = Object.fromEntries((["kept", "suggested", "dropped"] as const).map((s) => [s, of(s).map((c) => companyView(store, c, items, sponsors))])) as Record<SearchCompany["status"], ReturnType<typeof companyView>[]>;
     const met = companiesMet(store, w);
     const human = all.length
       ? [
@@ -284,6 +290,7 @@ function forSearch(_f: Flags, out: Out): void {
             ...(c.looksOn!.length ? c.looksOn!.map((l) => `      ${l.label}${l.lastError ? `  (failed: ${l.lastError})` : l.lastRun ? `  (${l.lastNew ?? 0} new)` : "  (not looked yet)"}`) : [`      No way to its jobs yet${c.website ? `: look at ${c.website}` : ""}`]),
             ...(c.maybeBoards ?? []).map((b) => `      Is this its board? ${b.company} on ${b.source}, ${b.jobs} job${b.jobs === 1 ? "" : "s"}. ${b.addWith}, or ${b.notWith}`),
             ...(c.maybeSame ?? []).map((m) => `      Is "${m.name}" the same company? ${m.same}, or ${m.different}`),
+            ...(c.sponsor ?? []).flatMap((a) => sponsorLines(c.name, a)).map((l) => `      ${l}`),
           ]),
           ...(views.suggested.length ? ["", "Suggested, not checked:"] : []),
           ...suggestedLines(of("suggested")),

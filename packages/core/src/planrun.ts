@@ -14,6 +14,7 @@ import { allPlans, type Plan, planFor, type PlanRun, pruneClosed, type PruneResu
 import { openStore, storePath } from "./jobs/store.ts";
 import { configPath, dataRoot, personDir, personIds, searchesDir, searchIds } from "./paths.ts";
 import { loadSearch } from "./search.ts";
+import { refreshSponsorLists } from "./sponsors.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -21,6 +22,8 @@ export interface WorkspaceRun {
   runs: PlanRun[];
   /** Plans not due yet (with --all), with when they are. */
   notDue: Plan[];
+  /** Lists of visa sponsors that couldn't be brought up to date; the ones we have still work. */
+  sponsorsFailed?: string[];
 }
 
 /**
@@ -51,7 +54,9 @@ export async function runWorkspacePlans(o: { env?: Env; now?: Date; only?: { per
       env,
       now,
     });
-    return { runs, notDue: o.only ? [] : plans.filter((p) => !p.due) };
+    // Only lists someone has asked for, once a week, and only when jobs were looked for anyway.
+    const sponsorsFailed = runs.length ? await refreshSponsorLists(store, { now }) : [];
+    return { runs, notDue: o.only ? [] : plans.filter((p) => !p.due), ...(sponsorsFailed.length ? { sponsorsFailed } : {}) };
   } finally {
     store.close();
   }
@@ -110,7 +115,7 @@ export async function lastWorkerRun(env: Env = process.env): Promise<WorkerRun |
 export async function workerTick(o: { env?: Env; now?: Date } = {}): Promise<{ run: WorkerRun; lines: string[] }> {
   const env = o.env ?? process.env;
   const now = o.now ?? new Date();
-  const { runs } = await runWorkspacePlans({ env, now });
+  const { runs, sponsorsFailed = [] } = await runWorkspacePlans({ env, now });
   const pruned = await pruneWorkspace({ env, now });
   const failed = runs.reduce((n, r) => n + r.items.filter((i) => !i.ok).length + (r.checkError ? 1 : 0), 0);
   const run: WorkerRun = { at: now.toISOString(), plans: runs.length, newJobs: runs.reduce((n, r) => n + r.newToSearch, 0), failed, pruned: pruned?.roles ?? 0 };
@@ -118,6 +123,7 @@ export async function workerTick(o: { env?: Env; now?: Date } = {}): Promise<{ r
   const lines = [
     `[${run.at}] ${run.plans} plan${run.plans === 1 ? "" : "s"} run, ${run.newJobs} new job${run.newJobs === 1 ? "" : "s"}, ${run.failed} failed, ${run.pruned} closed job${run.pruned === 1 ? "" : "s"} pruned`,
     ...runs.flatMap((r) => r.items.filter((i) => !i.ok).map((i) => `  ${r.person}/${r.search}: ${i.label}: ${i.error}`)),
+    ...sponsorsFailed.map((f) => `  ${f}`),
   ];
   return { run, lines };
 }

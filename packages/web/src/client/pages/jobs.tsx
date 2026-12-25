@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { get, post, type Task } from "../api.ts";
+import { GetRegisters, type Register, RegisterCredit, type SponsorAnswer, Sponsors } from "./sponsors.tsx";
 import { WayInLine } from "./waysin.tsx";
 import type { Who } from "../main.tsx";
 import { ErrorBox, Loading, Notice, plural, Tag, TaskView, Title, useAction, useLoad, usageLine, type TagKind } from "../ui.tsx";
@@ -158,6 +159,8 @@ interface JobView extends JobItem {
   evaluation?: Evaluation;
   fit?: Fit;
   handAdded: boolean;
+  sponsor?: SponsorAnswer[];
+  registers?: Register[];
   reasons: Reason[];
   costPerJob: number | null;
 }
@@ -843,6 +846,21 @@ export function JobPage({ who, id }: { who: Who; id: string }) {
       {!job.handAdded && job.open && <JudgeOne who={who} job={job} onDone={reload} />}
 
       {job.state !== "dismissed" && who.search && <WayInLine who={who} id={job.roleId} />}
+
+      {job.registers && (job.sponsor?.length || job.registers.some((r) => !r.list)) ? (
+        <section className="section">
+          <h2>Can they sponsor you?</h2>
+          {facts?.visa && (
+            <p>
+              <b>{facts.visa.value === "yes" ? "The ad says they sponsor visas" : "The ad says they don't sponsor visas"}:</b> “{facts.visa.quote}”
+            </p>
+          )}
+          <Sponsors who={who} company={job.company} answers={job.sponsor ?? []} onDone={reload} />
+          {!!job.sponsor?.length && <p className="small">If a recruitment agency posted this, it's the employer's licence that counts, not the agency's.</p>}
+          <GetRegisters who={who} registers={job.registers} onDone={reload} />
+          {!!job.sponsor?.length && <RegisterCredit registers={job.registers} />}
+        </section>
+      ) : null}
 
       {facts && (
         <section className="section">

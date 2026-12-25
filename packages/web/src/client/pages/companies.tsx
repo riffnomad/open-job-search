@@ -10,6 +10,7 @@ import type { Who } from "../main.tsx";
 import { ErrorBox, Loading, Notice, plural, Tag, TaskView, Title, useAction, useLoad, usageLine } from "../ui.tsx";
 import { ago } from "../words.ts";
 import { costLine } from "./draft.tsx";
+import { GetRegisters, type Register, RegisterCredit, type SponsorAnswer, Sponsors } from "./sponsors.tsx";
 import { Out, SameCompany } from "./waysin.tsx";
 
 interface Company {
@@ -39,6 +40,7 @@ interface Kept extends Company {
   careersPage?: string;
   needs?: "country";
   notes: string[];
+  sponsor?: SponsorAnswer[];
 }
 
 interface View {
@@ -48,6 +50,7 @@ interface View {
   met: { name: string; jobs: number }[];
   countries: string[];
   running?: string;
+  registers?: Register[];
 }
 
 interface Estimate {
@@ -335,6 +338,7 @@ function KeptCard({ who, c, countries, onDone, reload }: { who: Who; c: Kept; co
       ))}
       {(!c.website || c.site === "mismatch") && !c.looksOn.some((l) => l.kind === "board") && <SetWebsite who={who} c={c} onDone={onDone} />}
       <SameCompany who={who} pairs={c.maybeSame.map((n) => ({ a: n, b: c.name, people: [], workedThere: false }))} onDone={reload} />
+      {c.sponsor && <Sponsors who={who} company={c.name} answers={c.sponsor} onDone={reload} />}
       <ErrorBox error={a.error} />
       <div className="actions">
         <a className="btn secondary" href={`#/ways-in/company/${c.id}`}>
@@ -476,11 +480,13 @@ export function Companies({ who }: { who: Who }) {
                 <p>
                   Their jobs are looked for along with the rest of this search. To look now, go to <a href="#/jobs">Jobs</a>.
                 </p>
+                {data.registers && <GetRegisters who={who} registers={data.registers} onDone={reload} />}
                 <ul className="cards wide">
                   {data.kept.map((c) => (
                     <KeptCard key={c.id} who={who} c={c} countries={data.countries} onDone={done(`company-${c.id}`)} reload={reload} />
                   ))}
                 </ul>
+                {data.registers && <RegisterCredit registers={data.registers} />}
               </>
             )}
           </section>

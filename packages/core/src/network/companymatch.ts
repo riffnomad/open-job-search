@@ -189,6 +189,11 @@ export function settleNames(store: Store, a: string, b: string, verdict: "same" 
   return { a: x, b: y, verdict };
 }
 
+/** Takes back an answer about two company names, so it can be asked again. */
+export function unsettleNames(store: Store, a: string, b: string): boolean {
+  return store.db.prepare("DELETE FROM company_name_verdicts WHERE a = ? AND b = ?").run(...namePairKey(a, b)).changes > 0;
+}
+
 export interface CompanyMatcher {
   /** How one name matches another, or undefined for no match. */
   match(name: string, other: string): CompanyMatch | undefined;

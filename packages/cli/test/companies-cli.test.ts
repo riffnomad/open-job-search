@@ -2,6 +2,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { companySighting, openStore, saveJobs } from "@ojs/core";
 
@@ -76,5 +77,36 @@ describe("ojs companies suggest / list / keep / drop", () => {
     expect(run("companies", "keep", "Acme", "--country", "England").json.error).toMatch(/two-letter/);
     expect(run("companies", "drop", "Nobody").json.error).toMatch(/isn't on this search's list/);
     expect(run("companies", "acme").json.error).toMatch(/ojs company acme/);
+  }, 30_000);
+});
+
+describe("ojs sponsors", () => {
+  test("is offered to someone who needs it, and says what the list says about a company and a job", () => {
+    const own = join(root, "sponsors");
+    const cli = (...args: string[]) => {
+      const p = Bun.spawnSync(["bun", entry, ...args, "--json"], { env: { ...env, OJS_ROOT: own } });
+      const out = p.stdout.toString().trim();
+      return out ? JSON.parse(out) : undefined;
+    };
+    cli("person", "add", "Kim");
+    cli("search", "add", "Operations");
+    expect(cli("sponsors").registers).toMatchObject([{ country: "gb", useful: false }]);
+    mkdirSync(join(own, "data", "kim", "profile"), { recursive: true });
+    writeFileSync(join(own, "data", "kim", "profile", "profile.yaml"), "eligibility: {workAuthorization: [{country: UK, status: needs-sponsorship}]}\n");
+    expect(cli("sponsors").registers[0]).toMatchObject({ useful: true, megabytes: 11 });
+    expect(cli("sponsors", "check", "Acme").error).toMatch(/isn't here yet: ojs sponsors get/);
+
+    const at = "2026-12-01T10:00:00.000Z";
+    const store = openStore(join(own, "data", "jobs.db"));
+    const ids = saveJobs(store, [{ id: "reed:gb:9", source: "reed", board: "gb", company: "Acme", title: "Planner", locations: ["Leeds"], url: "https://example.com/9", pay: [] }], { seenAt: at, sighting: (j) => companySighting(j, at), search: { person: "kim", search: "operations" } });
+    store.db.prepare("INSERT INTO sponsor_lists VALUES ('gb', ?, 1, ?)").run(at, at);
+    store.db.prepare("INSERT INTO sponsor_names VALUES ('gb', 'acme uk', 'acme', 0, 'Acme UK Ltd', 'Leeds', 'yes')").run();
+    store.close();
+    const show = () => cli("jobs", "show", String(ids.byJob.get("reed:gb:9")!.roleId), "--no-fetch").sponsor;
+    expect(show()).toMatchObject([{ state: "ask", employers: [{ name: "Acme UK Ltd", same: 'ojs sponsors same "Acme" --company "Acme UK Ltd"' }] }]);
+    expect(cli("sponsors", "same", "Acme", "--company", "Acme UK Ltd").sponsor).toMatchObject({ state: "on", employers: [{ settled: true, can: "yes" }] });
+    expect(show()).toMatchObject([{ state: "on" }]);
+    cli("companies", "keep", "Acme", "--no-fetch");
+    expect(cli("companies", "list").kept[0].sponsor).toMatchObject([{ state: "on" }]);
   }, 30_000);
 });

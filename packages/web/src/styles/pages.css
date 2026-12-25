@@ -180,3 +180,6 @@ legend h2 { margin: 0; }
 .dialog.tall { width: min(30rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; }
 .dialog .card { border: 0; padding: 0; margin: 1rem 0 0; background: none; box-shadow: none; }
 .choices { display: grid; gap: 0.5rem; margin: 1rem 0; }
+/* Names on a list to pick from, one a line. */
+.pick { list-style: none; padding: 0; margin: 0.5rem 0; display: grid; gap: 0.4rem; justify-items: start; }
+.pick button { text-align: start; }

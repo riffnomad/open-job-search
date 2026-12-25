@@ -183,8 +183,9 @@ async function runCommand(f: Flags, out: Out): Promise<void> {
   if (!r.runs.length) lines.push(only ? `${only.person}'s "${only.search}" search has no plan yet: ojs jobs plan add …` : "No plan is due.");
   for (const run of r.runs) lines.push(...runLines(run));
   if (r.notDue.length) lines.push(`Not due yet: ${r.notDue.map((p) => `${p.person}/${p.search} (${when(p.nextAt)})`).join(", ")}`);
+  for (const s of r.sponsorsFailed ?? []) lines.push(`${s}. The list you have still works.`);
   if (r.runs.some((x) => x.newToSearch)) lines.push("New jobs aren't judged yet: ojs jobs todo, then ojs jobs list.");
-  out(lines.join("\n"), { runs: r.runs, notDue: r.notDue.map((p) => ({ person: p.person, search: p.search, nextAt: p.nextAt })) });
+  out(lines.join("\n"), { runs: r.runs, notDue: r.notDue.map((p) => ({ person: p.person, search: p.search, nextAt: p.nextAt })), ...(r.sponsorsFailed ? { sponsorsFailed: r.sponsorsFailed } : {}) });
 }
 
 /** jobs prune: closed jobs nobody kept. */

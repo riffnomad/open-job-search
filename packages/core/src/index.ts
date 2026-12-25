@@ -34,3 +34,4 @@ export * from "./applying.ts";
 export * from "./cvs.ts";
 export * from "./messages.ts";
 export * from "./talk/index.ts";
+export * from "./sponsors.ts";
