@@ -76,9 +76,12 @@ export function formFacts(p: Profile): { question: string; answer?: string }[] {
   const d = p.data;
   const auth = d.eligibility.workAuthorization;
   const sponsored = auth.filter((w) => w.status === "needs-sponsorship").map((w) => w.country);
+  const visas = auth.filter((w) => w.status === "visa").map((w) => w.country);
+  // A visa can be tied to the employer that sponsored it, so it's never a "No".
+  const needs = [...(sponsored.length ? [`In ${sponsored.join(", ")}`] : []), ...(visas.length ? [`${visas.join(", ")}: depends on the visa. Some only allow work for the employer that sponsored it, so check with them`] : [])];
   return [
     ...(auth.length ? auth.map((w) => ({ question: `Right to work in ${w.country}`, answer: workAuthText(w) })) : [{ question: "Right to work" }]),
-    { question: "Needs visa sponsorship", ...(auth.length ? { answer: sponsored.length ? `In ${sponsored.join(", ")}` : "No" } : {}) },
+    { question: "Needs visa sponsorship", ...(auth.length ? { answer: needs.join("; ") || "No" } : {}) },
     { question: "Notice period", ...(d.eligibility.noticePeriod ? { answer: d.eligibility.noticePeriod } : {}) },
     { question: "Where they're based", ...(d.basics.location ? { answer: d.basics.location } : {}) },
     ...d.eligibility.securityClearance.map((c) => ({ question: `Security clearance (${c.country})`, answer: `${c.level}${c.active ? "" : ", lapsed"}` })),

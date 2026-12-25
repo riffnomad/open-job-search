@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { addToForm, applyLink, findBrowser, findForm, formChecklist, formFromHtml, type FormQuestion, formUrl, givenForm, greenhouseJob, type Job, type LLMProvider, parseFormYaml, type Profile, ProfileData, readForm, readFormText, saveForm } from "../src/index.ts";
+import { addToForm, applyLink, findBrowser, findForm, formChecklist, formFacts, formFromHtml, type FormQuestion, formUrl, givenForm, greenhouseJob, type Job, type LLMProvider, parseFormYaml, type Profile, ProfileData, readForm, readFormText, saveForm } from "../src/index.ts";
 
 // Synthetic examples. Not real people or companies.
 const job = (o: Partial<Job>): { job: Job; closedAt?: string } => ({ job: { id: "lever:acme:1", source: "lever", board: "acme", company: "Acme", title: "Engineer", locations: [], url: "https://jobs.lever.co/acme/1", pay: [], ...o } });
@@ -220,6 +220,16 @@ describe("the checklist", () => {
     expect(sort("Do you need sponsorship to work in the UK?", "choice")).toMatchObject({ group: "ready", answer: "Right to work in United Kingdom: Yes" });
     expect(sort("Are you authorized to work in the United States?", "choice").group).toBe("you");
     expect(sort("Will you need sponsorship to work with us?", "choice").group).toBe("you");
+  });
+
+  test("on a visa, whether they need sponsoring is never answered for them", () => {
+    const p = profile({ eligibility: { workAuthorization: [{ country: "UK", status: "visa", visaType: "Skilled Worker" }], constraints: [], securityClearance: [] } });
+    for (const q of ["Do you need sponsorship to work in the UK?", "Do you have the right to work in the UK?"]) {
+      const i = sort(q, "choice", {}, p);
+      expect(i).toMatchObject({ group: "you", answer: "Right to work in UK: On a Skilled Worker visa" });
+      expect(i.note).toMatch(/new one would have to sponsor you/);
+    }
+    expect(formFacts(p).find((f) => f.question === "Needs visa sponsorship")!.answer).toMatch(/^UK: depends on the visa/);
   });
 
   test("consent, equal-opportunity and pay questions are theirs, with no answer suggested", () => {

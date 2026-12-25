@@ -164,8 +164,9 @@ export function assembleCv(draft: Draft, pack: EvidencePack): CvDoc {
   push({ heading: h("Certifications"), list: facts.certifications.map((c) => `${c.name}${c.issuer ? `, ${c.issuer}` : ""}`) });
   push({ heading: h("Languages"), paras: facts.languages.length ? [facts.languages.map((l) => `${l.language} (${l.level})`).join(", ")] : [] });
   // Right to work, never nationality: "Eligible to work in Spain", not "Spanish citizen".
+  // Nothing about a visa: many are tied to one employer, so "eligible" could mislead, and it's theirs to bring up.
   const the = /^(uk|us|usa|uae|netherlands|united .+|philippines|czech republic)$/i;
-  const rights = facts.workAuthorization.filter((w) => w.status !== "needs-sponsorship").map((w) => (lang.startsWith("en") && the.test(w.country) ? `the ${w.country}` : w.country));
+  const rights = facts.workAuthorization.filter((w) => w.status === "citizen" || w.status === "settled").map((w) => (lang.startsWith("en") && the.test(w.country) ? `the ${w.country}` : w.country));
   if (rights.length) push({ heading: h("Right to work"), paras: [`${lang.startsWith("en") ? "Eligible to work in " : ""}${rights.join(", ")}`] });
 
   const name = facts.name ?? "";

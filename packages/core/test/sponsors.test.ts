@@ -24,6 +24,11 @@ const ROWS = [
   ...["Leeds", "Hull", "London"].map((t) => line(`${t} Optics Ltd (T/A Stark's)`, t)),
   ...Array.from({ length: 8 }, (_, i) => line(`Cedar ${"abcdefgh"[i]}house Ltd`, "York")),
   line("Soylent, Greens & Co", "York"),
+  line("WB Wernham Superstores Limited", "Bradford"),
+  line("J Dunder Plc"),
+  line("Ove Prestige & Partners Ltd", "London"),
+  line("Oscorp Bank Ltd", "London"),
+  ...Array.from({ length: 7 }, (_, i) => line(`${"abcdefg"[i]}ville Oscorps Ltd`, "York")),
 ];
 
 /** GOV.UK, made up: the page that names the newest file, and the file. */
@@ -122,6 +127,19 @@ describe("looking a company up", () => {
       expect(find(s, "Acme James Consulting").state).toBe("not-found");
       expect(find(s, "Cedar")).toMatchObject({ state: "not-found", alike: 8, employers: [] });
       expect(find(s, "Nobody").says).not.toMatch(/can't sponsor|doesn't sponsor/);
+    }));
+  test("everyday spellings find the registered name, and are asked about, never assumed", () =>
+    withList((s) => {
+      for (const n of ["WB Wernhams", "Wernham's", "Wernham Superstore"]) expect(find(s, n)).toMatchObject({ state: "ask", employers: [{ name: "WB Wernham Superstores Limited" }] });
+      expect(find(s, "Dunder's")).toMatchObject({ state: "ask", employers: [{ name: "J Dunder Plc" }] });
+      expect(find(s, "Prestige")).toMatchObject({ state: "ask", employers: [{ name: "Ove Prestige & Partners Ltd" }] });
+      // Initials alone match too much.
+      expect(find(s, "W&B").state).toBe("not-found");
+      // Names as written come first. Too many others are counted, not listed, and never hide the close one.
+      expect(find(s, "Oscorp")).toMatchObject({ state: "ask", alike: 7, employers: [{ name: "Oscorp Bank Ltd" }] });
+      expect(find(s, "Oscorp").says).toMatch(/7 more are similar/);
+      settleSponsor(s, "Dunder's", ["J Dunder Plc"], "different");
+      expect(find(s, "Dunder's")).toMatchObject({ state: "not-found", notThem: ["J Dunder Plc"] });
     }));
   test("a trading name anyone could use is asked about; a chain's isn't", () =>
     withList((s) => {

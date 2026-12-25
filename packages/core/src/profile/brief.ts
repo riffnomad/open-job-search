@@ -58,7 +58,7 @@ export function profileBrief(p: Profile, now: Date = new Date()): string {
   const d = p.data;
   if (d.basics.headline) lines.push(`Headline: ${scrub(d.basics.headline)}`);
   if (d.basics.location) lines.push(`Based in: ${d.basics.location}`);
-  for (const w of d.eligibility.workAuthorization) lines.push(`Right to work: ${w.country}, ${w.status === "needs-sponsorship" ? "needs sponsorship" : w.status}${w.visaType ? ` (${w.visaType} visa)` : ""}`);
+  for (const w of d.eligibility.workAuthorization) lines.push(`Right to work: ${w.country}, ${w.status === "needs-sponsorship" ? "needs sponsorship" : w.status}${w.visaType ? ` (${w.visaType} visa)` : ""}${w.status === "visa" ? "; a new employer may have to sponsor it" : ""}`);
   for (const c of d.eligibility.securityClearance) lines.push(`Security clearance: ${c.level} (${c.country})${c.active ? "" : ", lapsed"}`);
   for (const c of d.eligibility.constraints) lines.push(`Limit: ${c.note}`);
   if (d.eligibility.noticePeriod) lines.push(`Notice period: ${d.eligibility.noticePeriod}`);
