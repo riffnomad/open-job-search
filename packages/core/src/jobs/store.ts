@@ -235,6 +235,10 @@ const MIGRATIONS: string[] = [
    );
    ALTER TABLE plan_items ADD COLUMN company_id INTEGER REFERENCES companies(id) ON DELETE CASCADE;
    ALTER TABLE plan_items ADD COLUMN maybe TEXT;`,
+  // 11: what the last look at a plan item read and left out, and what was found when a kept company's jobs were
+  // looked for (boards that only share its name, its careers page), so a page or a later session can still ask.
+  `ALTER TABLE plan_items ADD COLUMN last_counts TEXT;
+   ALTER TABLE search_companies ADD COLUMN reached TEXT;`,
 ];
 
 export const STORE_VERSION = MIGRATIONS.length;

@@ -32,11 +32,13 @@ import {
   type SearchSource,
   searchCompanies,
   searchCompany,
+  settleBoard,
   settleNames,
   type Store,
   SourceError,
   suggestContext,
   suggestPrompt,
+  updateSearchCompany,
   workable,
   workday,
 } from "../src/index.ts";
@@ -213,6 +215,26 @@ describe("reaching a kept company's jobs", () => {
     expect(planFor(store, w)).toBeUndefined();
   });
 
+  test("the offer is remembered: a no is never asked again, a yes takes the place of searching for its name", async () => {
+    const store = openStore(":memory:");
+    const board = (id: string): BoardSource => ({ id, name: id, boardHint: "", parseBoard: (s) => s, fetchBoard: async (b) => ({ source: id, board: b, company: "Acme Labs", jobs: [ad(id, b, 1, "Acme Labs")], fetchedAt: at }) });
+    const o = { fetch: web({}).f, boards: { greenhouse: board("greenhouse"), workable: board("workable") }, searches: { reed: fakeSearch().source }, country: "gb", now: T };
+    await reachCompany(store, w, kept(store, "Acme Labs"), o);
+    const entry = () => searchCompany(store, w, "Acme Labs")!;
+    expect(entry().reached!.maybeBoards.map((b) => b.source)).toEqual(["greenhouse", "workable"]);
+
+    await settleBoard(store, w, entry(), { source: "greenhouse", board: "acmelabs" }, false, T);
+    expect(planFor(store, w)!.items.map((i) => i.kind)).toEqual(["search"]);
+    expect((await reachCompany(store, w, entry(), o)).maybeBoards.map((b) => b.source)).toEqual(["workable"]);
+    expect(settleBoard(store, w, entry(), { source: "greenhouse", board: "acmelabs" }, true, T)).rejects.toThrow(/isn't a board to ask about/);
+
+    const c = await settleBoard(store, w, entry(), { source: "workable", board: "acmelabs" }, true, T);
+    expect(c.reached).toMatchObject({ how: "board", maybeBoards: [] });
+    expect(planFor(store, w)!.items).toMatchObject([{ kind: "board", source: "workable", board: "acmelabs", where: "Leeds", companyId: c.companyId }]);
+    // Known as its board now, for good.
+    expect(await reachCompany(store, w, entry(), { ...o, fetch: web({}).f })).toMatchObject({ how: "board", items: [{ source: "workable" }] });
+  });
+
   test("else a job board searched for its name, near the search's place; the country is asked, never assumed", async () => {
     const store = openStore(":memory:");
     const { source } = fakeSearch();
@@ -224,6 +246,11 @@ describe("reaching a kept company's jobs", () => {
     // The country is known from the plan now, and a new place replaces the old one.
     expect((await reachCompany(store, w, entry, { ...o, where: "York" })).items.map((i) => i.where)).toEqual(["York"]);
     expect((await reachCompany(store, w, entry, o)).items).toHaveLength(1);
+    // Its website turns up its own board later: that takes the searches' place.
+    updateSearchCompany(store, entry.id, { website: "https://acme.example/" });
+    const { f } = web({ "https://acme.example/": `<p>Acme</p><a href="https://boards.greenhouse.io/acmehq">Jobs</a>` });
+    await reachCompany(store, w, searchCompany(store, w, "Acme")!, { ...o, read: true, fetch: f, boards: { greenhouse } });
+    expect(planFor(store, w)!.items).toMatchObject([{ kind: "board", board: "acmehq" }]);
     // No key, no search.
     expect(await reachCompany(store, { ...w, env: { OJS_ROOT: root } }, kept(store, "Globex"), o)).toMatchObject({ how: "none", items: [] });
   });
@@ -272,6 +299,8 @@ describe("running the plan for one company", () => {
     expect(planFor(store, w)!.items[0]!.maybe).toEqual(["Acme Stores"]);
     expect((store.db.prepare("SELECT id FROM ads").all() as { id: string }[]).map((a) => a.id)).toEqual(["reed:gb:1"]);
     expect(companiesMet(store, w)).toEqual([]);
+    save(store, [ad("greenhouse", "g1", 1, "Globex", "Planner"), ad("lever", "g2", 2, "Globex", "Picker")]);
+    expect(companiesMet(store, w)).toEqual([{ name: "Globex", jobs: 2 }]);
     settleNames(store, "Acme", "Acme Stores", "same");
     const [r2] = await run(store, source);
     expect(r2!.items[0]).toMatchObject({ ads: 2 });
@@ -291,6 +320,7 @@ describe("running the plan for one company", () => {
     expect(r.items).toMatchObject([{ board: "acmehq", where: "Leeds" }]);
     const over = { boardFor: () => board };
     expect((await run(store, fakeSearch().source, over))[0]!.items[0]).toMatchObject({ ads: 2, newToSearch: 2, elsewhere: BIG_BOARD, noPlace: 2, closed: 0 });
+    expect(planFor(store, w)!.items[0]!.lastCounts).toEqual({ ads: 2, elsewhere: BIG_BOARD, noPlace: 2 });
     // A small board is kept whole, and says what closed.
     when = "2026-12-24T10:00:00.000Z";
     jobs = [at2(1, "Leeds, England"), at2(10, "Pune, India")];

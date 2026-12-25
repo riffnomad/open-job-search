@@ -49,6 +49,7 @@ export const GROUPS: SectionGroup[] = [
     sections: [
       { route: "/search", label: "About this search", icon: "compass", built: true, step: "step 3", about: "The role this search is for and why, how well your profile backs it, the job titles it looks for, anything it wants differently from your usual, which job boards it uses, and how often it looks again.", ask: "show my searches" },
       { route: "/jobs", label: "Jobs", icon: "jobs", built: true, step: "step 5", about: "Jobs found on the job boards for this search, each read and judged against what you want: strong, good, maybe or weak, with the reasons. Save the ones worth applying to.", ask: "what's new?" },
+      { route: "/companies", label: "Companies", icon: "building", built: true, step: "step 5", about: "Employers worth looking at for this search, whether or not they've advertised: suggested, met in job ads, or added by you. Keep the ones you'd work for, and their jobs are looked for too.", ask: "suggest some companies" },
       { route: "/ways-in", label: "A way in", icon: "door", built: true, step: "step 6", about: "For each job worth applying to: who you know there, whether you've worked there before, and searches that help you find people to approach.", ask: "do I know anyone at these jobs?" },
       { route: "/applications", label: "Applications", icon: "send", built: true, step: "step 7", about: "One for each job you apply to: a CV fitted to it, a cover letter when one helps, and answers for the form, every line checked against your profile. You send it yourself.", ask: "help me apply to this job" },
       { route: "/follow-ups", label: "Follow-ups", icon: "bell", built: true, step: "step 8", about: "What's due after you apply: a check-in, a thank-you after an interview, an offer's deadline. You send each one yourself.", ask: "what's due?" },
@@ -136,6 +137,7 @@ const ICONS = {
       <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18" />
     </>
   ),
+  building: <path d="M4 21V4a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v17M15 9h4a1 1 0 0 1 1 1v11M2 21h20M8 7h3M8 11h3M8 15h3" />,
   compass: (
     <>
       <circle cx="12" cy="12" r="9" />

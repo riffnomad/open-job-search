@@ -20,6 +20,26 @@ export type CompanyOrigin = "suggested" | "person" | "ads";
 /** found: its website answers and names it; mismatch: answers, but doesn't name it; unchecked: no website given, or it wouldn't answer. */
 export type SiteCheck = "found" | "unchecked" | "mismatch";
 
+/** What was found when a kept company's jobs were last looked for. */
+export interface ReachedBefore {
+  how: "board" | "search" | "none";
+  /** Boards that go by its name but that nothing links to it: ask the person. */
+  maybeBoards: MaybeBoard[];
+  /** Boards the person said aren't its ("greenhouse:acme"): never asked about again. */
+  notBoards: string[];
+  careersPage?: string;
+  notes: string[];
+  /** Job boards could be searched for its name once we know the country. */
+  needs?: "country";
+}
+
+export interface MaybeBoard {
+  source: string;
+  board: string;
+  company: string;
+  jobs: number;
+}
+
 export interface SearchCompany {
   id: number;
   name: string;
@@ -30,11 +50,13 @@ export interface SearchCompany {
   site?: SiteCheck;
   /** Its shared profile, once it's kept. */
   companyId?: number;
+  /** Set once a way to its jobs has been looked for. */
+  reached?: ReachedBefore;
   addedAt: string;
 }
 
 type SearchKey = { person: string; search: string };
-type Row = { id: number; name: string; status: CompanyStatus; origin: CompanyOrigin; why: string | null; website: string | null; site: SiteCheck | null; company_id: number | null; added_at: string };
+type Row = { id: number; name: string; status: CompanyStatus; origin: CompanyOrigin; why: string | null; website: string | null; site: SiteCheck | null; company_id: number | null; reached: string | null; added_at: string };
 
 const entryOf = (r: Row): SearchCompany => ({
   id: r.id,
@@ -45,6 +67,7 @@ const entryOf = (r: Row): SearchCompany => ({
   ...(r.website ? { website: r.website } : {}),
   ...(r.site ? { site: r.site } : {}),
   ...(r.company_id != null ? { companyId: r.company_id } : {}),
+  ...(r.reached ? { reached: JSON.parse(r.reached) as ReachedBefore } : {}),
   addedAt: r.added_at,
 });
 
@@ -85,6 +108,11 @@ export function updateSearchCompany(store: Store, id: number, c: { why?: string;
     .run(c.why ?? null, c.website ?? null, c.site ?? null, c.origin ?? null, id);
 }
 
+/** Remembers what was found when its jobs were looked for. */
+export function setReached(store: Store, id: number, r: ReachedBefore): void {
+  store.db.prepare("UPDATE search_companies SET reached = ? WHERE id = ?").run(JSON.stringify(r), id);
+}
+
 /** Marks a company kept, giving it a shared profile (the one it has already, when a source has mentioned it). */
 export function keepSearchCompany(store: Store, id: number, now = new Date()): SearchCompany {
   return store.tx(() => {
@@ -115,7 +143,22 @@ export function companiesMet(store: Store, w: SearchKey, limit = 10): { name: st
     )
     .all(w.person, w.search) as { name: string; jobs: number }[];
   const listed = new Set(searchCompanies(store, w).map((c) => companyNameKey(c.name)));
-  return rows.filter((r) => !listed.has(companyNameKey(r.name))).slice(0, limit).map((r) => ({ name: r.name, jobs: r.jobs }));
+  // Two profiles can share a name (its ads came from two boards): one line for both, as keeping goes by name.
+  const byName = new Map<string, { name: string; jobs: number }>();
+  for (const r of rows) {
+    const key = companyNameKey(r.name);
+    if (listed.has(key)) continue;
+    const same = byName.get(key);
+    if (same) same.jobs += r.jobs;
+    else byName.set(key, { name: r.name, jobs: r.jobs });
+  }
+  return [...byName.values()].sort((a, b) => b.jobs - a.jobs).slice(0, limit);
+}
+
+/** Names seen at the last look that may be this company, less the ones the person has settled since. */
+export function maybeSameCompany(store: Store, c: Pick<SearchCompany, "name">, items: readonly { maybe?: string[] }[]): string[] {
+  const settled = nameVerdicts(store);
+  return [...new Set(items.flatMap((i) => i.maybe ?? []))].filter((n) => !settled.has(namePairKey(c.name, n).join("\u0000")));
 }
 
 /** The sources whose ads name this company (by any company profile with that name). */

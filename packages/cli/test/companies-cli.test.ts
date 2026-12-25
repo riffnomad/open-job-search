@@ -52,10 +52,17 @@ describe("ojs companies suggest / list / keep / drop", () => {
     const store = openStore(join(root, "data", "jobs.db"));
     saveJobs(store, [{ id: "reed:gb:1", source: "reed", board: "gb", company: "Umbrella", title: "Planner", locations: [], url: "https://example.com/1", pay: [] }], { seenAt: at, sighting: (j) => companySighting(j, at), search: { person: "sam", search: "operations" } });
     store.db.prepare("UPDATE plan_items SET maybe = ?").run('["Initech Stores"]');
+    const boards = ["initech", "initechlabs"].map((board) => ({ source: "greenhouse", board, company: "Initech Labs", jobs: 3 }));
+    store.db.prepare("UPDATE search_companies SET reached = ? WHERE name = 'Initech Labs'").run(JSON.stringify({ how: "search", maybeBoards: boards, notBoards: [], notes: [] }));
     store.close();
     const list = run("companies", "list").json;
     expect(list.met).toEqual([{ name: "Umbrella", jobs: 1 }]);
     expect(list.kept[0].maybeSame).toEqual([{ name: "Initech Stores", same: 'ojs contacts same "Initech Labs" "Initech Stores"', different: 'ojs contacts different "Initech Labs" "Initech Stores"' }]);
+    expect(list.kept[0].maybeBoards[0]).toEqual({ source: "greenhouse", board: "initech", company: "Initech Labs", jobs: 3, addWith: 'ojs companies keep "Initech Labs" --board greenhouse:initech', notWith: 'ojs companies keep "Initech Labs" --not-board greenhouse:initech' });
+    expect(run("companies", "keep", "Initech Labs", "--not-board", "greenhouse:initech").json.company.maybeBoards).toHaveLength(1);
+    const yes = run("companies", "keep", "Initech Labs", "--board", "greenhouse:initechlabs").json.company;
+    expect(yes.maybeBoards).toBeUndefined();
+    expect(yes.looksOn.map((l: { label: string }) => l.label)).toEqual([expect.stringMatching(/^initechlabs on Greenhouse/)]);
     run("contacts", "different", "Initech Labs", "Initech Stores");
     expect(run("companies", "list").json.kept[0].maybeSame).toBeUndefined();
     // Met in an ad: kept as that.
@@ -65,6 +72,7 @@ describe("ojs companies suggest / list / keep / drop", () => {
   test("bad input says what's wrong", () => {
     expect(run("companies", "keep").json.error).toMatch(/usage/);
     expect(run("companies", "keep", "Acme", "--link", "http://localhost").json.error).toMatch(/public web address/);
+    expect(run("companies", "keep", "Acme", "--board", "acme").json.error).toMatch(/<source>:<board>/);
     expect(run("companies", "keep", "Acme", "--country", "England").json.error).toMatch(/two-letter/);
     expect(run("companies", "drop", "Nobody").json.error).toMatch(/isn't on this search's list/);
     expect(run("companies", "acme").json.error).toMatch(/ojs company acme/);

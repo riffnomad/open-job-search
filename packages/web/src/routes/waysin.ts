@@ -8,6 +8,7 @@
 import {
   addContacts,
   CLOSENESS_IDS,
+  companyNameKey,
   type Contact,
   type ContactInput,
   FREE_NOTES_A_MONTH,
@@ -18,7 +19,9 @@ import {
   settleNames,
   SourceError,
   textHash,
+  type WayIn,
   waysIn,
+  waysInCompanies,
 } from "@ojs/core";
 import { HttpError, jsonBody, who, whoFromQuery, type Routes, type Who } from "../context.ts";
 
@@ -51,7 +54,7 @@ function contactView(c: Contact) {
 }
 
 /** Company names that may be the same, each pair once, with who or what it's about. */
-function toSettle(w: JobWayIn) {
+function toSettle(w: WayIn) {
   const pairs = new Map<string, { a: string; b: string; people: string[]; workedThere: boolean }>();
   const pair = (a: string, b: string) => {
     const key = `${a}\n${b}`;
@@ -63,22 +66,19 @@ function toSettle(w: JobWayIn) {
   return [...pairs.values()];
 }
 
-const sure = (w: JobWayIn) => ({ people: w.people.filter((p) => p.match === "same"), worked: w.boomerang.filter((b) => b.match === "same") });
+const sure = (w: WayIn) => ({ people: w.people.filter((p) => p.match === "same"), worked: w.boomerang.filter((b) => b.match === "same") });
 
 function jobLine(w: JobWayIn) {
   const { people, worked } = sure(w);
   return { roleId: w.roleId, title: w.title, company: w.company, ...(w.band ? { band: w.band } : {}), saved: w.saved, people: people.map((p) => p.name), worked: worked.length > 0, toSettle: toSettle(w).length };
 }
 
-function jobView(w: JobWayIn, contacts: Contact[]) {
+const jobView = (w: JobWayIn, contacts: Contact[]) => ({ roleId: w.roleId, title: w.title, company: w.company, ...(w.band ? { band: w.band } : {}), saved: w.saved, ...wayView(w, contacts) });
+
+function wayView(w: WayIn, contacts: Contact[]) {
   const byId = new Map(contacts.map((c) => [c.id, c]));
   const { people, worked } = sure(w);
   return {
-    roleId: w.roleId,
-    title: w.title,
-    company: w.company,
-    ...(w.band ? { band: w.band } : {}),
-    saved: w.saved,
     people: people.map((p) => ({ ...contactView(byId.get(p.id)!), approach: p.approach })),
     worked: worked.map((b) => ({ employer: b.employer, years: b.years, titles: b.titles })),
     toSettle: toSettle(w),
@@ -115,8 +115,24 @@ export const wayInRoutes: Routes = async (req, url, { env, store }) => {
   const path = url.pathname;
 
   if (path === "/api/ways-in" && req.method === "GET") {
-    const r = await waysIn(store, searchWho(whoFromQuery(env, url)));
-    return Response.json({ jobs: r.ways.map(jobLine), contacts: r.contacts.length });
+    const w = searchWho(whoFromQuery(env, url));
+    const r = await waysIn(store, w);
+    // Kept companies with a job in the list are there already.
+    const listed = new Set(r.ways.flatMap((x) => [x.company, ...x.names]).map(companyNameKey));
+    const companies = (await waysInCompanies(store, w)).ways.filter((c) => !c.names.some((n) => listed.has(companyNameKey(n))));
+    return Response.json({
+      jobs: r.ways.map(jobLine),
+      companies: companies.map((c) => ({ id: c.entry.id, company: c.entry.name, people: sure(c).people.map((p) => p.name), worked: sure(c).worked.length > 0, toSettle: toSettle(c).length })),
+      contacts: r.contacts.length,
+    });
+  }
+
+  const company = path.match(/^\/api\/ways-in\/company\/(\d+)$/);
+  if (company && req.method === "GET") {
+    const r = await waysInCompanies(store, searchWho(whoFromQuery(env, url)));
+    const c = r.ways.find((x) => x.entry.id === Number(company[1]));
+    if (!c) throw new HttpError(404, "That isn't one of the companies you've kept in this search.");
+    return Response.json({ id: c.entry.id, company: c.entry.name, ...wayView(c, r.contacts) });
   }
 
   const one = path.match(/^\/api\/ways-in\/(\d+)$/);

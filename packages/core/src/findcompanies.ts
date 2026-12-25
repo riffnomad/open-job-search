@@ -19,7 +19,7 @@ import { companyNameKey, getCompany } from "./jobs/companies.ts";
 import { publicWebsite, readCompanySite } from "./jobs/companysite.ts";
 import { BOARD_SOURCES, isSwitchedOn, SEARCH_SOURCES } from "./jobs/index.ts";
 import { addPlanItem, type PlanItem, planFor } from "./jobs/plan.ts";
-import { addCompanyKey, addSearchCompany, keepSearchCompany, knownBoards, type SearchCompany, searchCompanies, sourcesNaming, updateSearchCompany } from "./jobs/searchcompanies.ts";
+import { addCompanyKey, addSearchCompany, keepSearchCompany, knownBoards, type MaybeBoard, type SearchCompany, searchCompanies, setReached, sourcesNaming, updateSearchCompany } from "./jobs/searchcompanies.ts";
 import { type BoardSource, SourceError, type SearchSource } from "./jobs/source.ts";
 import type { Store } from "./jobs/store.ts";
 import type { SearchWho } from "./judging.ts";
@@ -112,6 +112,9 @@ export function parseSuggestions(text: string): SuggestedCompany[] {
   return r.data;
 }
 
+/** The note when a kept company's website doesn't name it. */
+export const SITE_MISMATCH = "Its website doesn't seem to name it: check the address.";
+
 const oneLine = (s: string, max: number) => s.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, max);
 
 export interface CompanyFetch {
@@ -180,7 +183,7 @@ export interface Reached {
   /** What's in the plan for it now. */
   items: PlanItem[];
   /** Boards that go by its name but that nothing links to it: ask the person before adding one. */
-  maybeBoards: { source: string; board: string; company: string; jobs: number }[];
+  maybeBoards: MaybeBoard[];
   careersPage?: string;
   /** What to say, or what's missing, in plain words. */
   notes: string[];
@@ -220,8 +223,50 @@ const one = (xs: (string | undefined)[]): string | undefined => {
   return set.length === 1 ? set[0] : undefined;
 };
 
-/** Keeps a company and finds a way to its jobs. Safe to run again: the plan never gets the same thing twice. */
+/** Keeps a company, finds a way to its jobs, and remembers what was found. Safe to run again: the plan never gets the same thing twice. */
 export async function reachCompany(store: Store, w: SearchWho, entry: SearchCompany, o: ReachOptions = {}): Promise<Reached> {
+  const r = await findWay(store, w, entry, o);
+  // Read again: an answer may have come in while its site was being read.
+  const notBoards = searchCompanies(store, w).find((c) => c.id === entry.id)?.reached?.notBoards ?? [];
+  const maybeBoards = r.maybeBoards.filter((b) => !notBoards.includes(boardId(b)));
+  const reached = { how: r.how, maybeBoards, notBoards, ...(r.careersPage ? { careersPage: r.careersPage } : {}), notes: r.notes, ...(r.needs ? { needs: r.needs } : {}) };
+  setReached(store, entry.id, reached);
+  return { ...r, maybeBoards, company: { ...r.company, reached } };
+}
+
+/** Stops searching job boards for a company's name. */
+const stopSearching = (store: Store, w: SearchWho, companyId: number) => store.db.prepare("DELETE FROM plan_items WHERE person = ? AND search = ? AND company_id = ? AND kind = 'search'").run(w.person, w.search, companyId);
+
+const boardId = (b: { source: string; board: string }) => `${b.source}:${b.board.toLowerCase()}`;
+
+/**
+ * The person's answer to "is this its job board?", for one that only shares
+ * its name. Yes: it's read from now on, in place of searching job boards for
+ * the name. No: never asked again.
+ */
+export async function settleBoard(store: Store, w: SearchWho, entry: SearchCompany, board: { source: string; board: string }, theirs: boolean, now = new Date()): Promise<SearchCompany> {
+  const reached = entry.reached;
+  const found = reached?.maybeBoards.find((b) => boardId(b) === boardId(board));
+  if (entry.status !== "kept" || entry.companyId === undefined || !reached || !found) throw new SourceError(`that isn't a board to ask about for ${entry.name}`);
+  const companyId = entry.companyId;
+  const where = plainPlaces((await placesOf(w)).locations).join("; ");
+  store.tx(() => {
+    if (theirs) {
+      addCompanyKey(store, companyId, { kind: found.source, value: found.board });
+      stopSearching(store, w, companyId);
+    }
+    const maybeBoards = reached.maybeBoards.filter((b) => b !== found);
+    const { needs, ...rest } = reached;
+    setReached(store, entry.id, theirs ? { ...rest, how: "board", maybeBoards, notes: [] } : { ...reached, maybeBoards, notBoards: [...reached.notBoards, boardId(found)] });
+  });
+  if (theirs && !planFor(store, w, now)?.items.some((i) => i.kind === "board" && boardId({ source: i.source, board: i.board! }) === boardId(found))) addPlanItem(store, w, { kind: "board", source: found.source, board: found.board, ...(where ? { where } : {}), companyId }, now);
+  return searchCompanies(store, w).find((c) => c.id === entry.id)!;
+}
+
+/** Places a job can be in, not "remote". */
+const plainPlaces = (locations: readonly string[]) => locations.filter((l) => !/remote|anywhere|worldwide/i.test(l));
+
+async function findWay(store: Store, w: SearchWho, entry: SearchCompany, o: ReachOptions = {}): Promise<Reached> {
   const boards = o.boards ?? BOARD_SOURCES;
   const searches = o.searches ?? SEARCH_SOURCES;
   const now = o.now ?? new Date();
@@ -231,8 +276,10 @@ export async function reachCompany(store: Store, w: SearchWho, entry: SearchComp
   const notes: string[] = [];
   const planItems = () => planFor(store, w, now)?.items ?? [];
   const result = (how: Reached["how"], more: Partial<Reached> = {}): Reached => ({ company, how, items: planItems().filter((i) => i.companyId === companyId), maybeBoards: [], notes, ...more });
-  const places = (await placesOf(w)).locations.filter((l) => !/remote|anywhere|worldwide/i.test(l));
+  const places = plainPlaces((await placesOf(w)).locations);
   const addBoards = (list: { source: string; board: string }[]) => {
+    // Its own board has all its jobs: job boards needn't be searched for its name as well.
+    stopSearching(store, w, companyId);
     // An item they'd added themselves before stays theirs: dropping the company won't remove it.
     return list.map((b) => {
       addCompanyKey(store, companyId, { kind: b.source, value: b.board });
@@ -260,7 +307,7 @@ export async function reachCompany(store: Store, w: SearchWho, entry: SearchComp
     if (site.boards.length) {
       return result("board", { items: addBoards(site.boards), ...(careersPage ? { careersPage } : {}) });
     }
-    if (site.site === "mismatch") notes.push("Its website doesn't seem to name it: check the address.");
+    if (site.site === "mismatch") notes.push(SITE_MISMATCH);
     maybeBoards = await boardsByName(company.name, boards, o);
   }
 
@@ -274,7 +321,7 @@ export async function reachCompany(store: Store, w: SearchWho, entry: SearchComp
     return result("none", more);
   }
   if (!country) {
-    notes.push("Job boards can be searched for its name once you say which country (--country gb).");
+    notes.push("Job boards can be searched for its name once you say which country.");
     return result("none", { ...more, needs: "country" });
   }
   const covering = usable.filter((s) => !s.countries || s.countries.includes(country));
@@ -290,7 +337,7 @@ export async function reachCompany(store: Store, w: SearchWho, entry: SearchComp
   const ordinary = all.filter((i) => i.companyId === undefined);
   const where = o.where?.trim() || one(ordinary.map((i) => i.where)) || places[0];
   // Once a place or country is given again, the old searches make way for the new ones.
-  if (o.where || o.country) store.db.prepare("DELETE FROM plan_items WHERE person = ? AND search = ? AND company_id = ? AND kind = 'search'").run(w.person, w.search, companyId);
+  if (o.where || o.country) stopSearching(store, w, companyId);
   if (!result("search").items.some((i) => i.kind === "search")) {
     const name = getCompany(store, companyId)?.name ?? company.name;
     for (const s of covering) addPlanItem(store, w, { kind: "search", source: s.id, words: name, ...(where && s.places ? { where } : {}), ...(s.countries ? { country } : {}), companyId }, now);
