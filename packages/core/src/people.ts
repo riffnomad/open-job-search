@@ -311,8 +311,11 @@ export async function addSearch(name: string, opts: { targetRoles?: string[]; wh
   const id = idFor(name, "search");
   const dir = join(searchesDir(env, person), id);
   if (existsSync(dir)) throw new PersonError(`${person} already has a search called "${id}". Use \`ojs search use ${id}\`.`);
+  const text = searchYamlTemplate(name.trim(), opts.targetRoles ?? [], opts.why ?? []);
+  // Read it back before anything is written, so a search is never left half made.
+  parseSearchYaml(text, join(dir, SEARCH_FILE));
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeProfileText(dir, SEARCH_FILE, searchYamlTemplate(name.trim(), opts.targetRoles ?? [], opts.why ?? []), "create");
+  await writeProfileText(dir, SEARCH_FILE, text, "create");
   if (opts.activate === false) return { id, name: name.trim(), targetRoles: opts.targetRoles ?? [], active: false };
   await useSearch(id, env);
   return { id, name: name.trim(), targetRoles: opts.targetRoles ?? [], active: true };
