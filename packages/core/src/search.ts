@@ -9,7 +9,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parse as parseYaml, stringify, YAMLParseError } from "yaml";
+import { parse as parseYaml, YAMLParseError } from "yaml";
 import { z } from "zod";
 import { SEARCH_FILE } from "./paths.ts";
 import { preferencesTemplateBody, preferenceShape, USUAL_PREFERENCES_FILE, UsualPreferences } from "./preferences.ts";
@@ -101,7 +101,14 @@ export async function loadSearch(dir: string): Promise<SearchData> {
   return parseSearchYaml(await readFile(join(dir, SEARCH_FILE), "utf8"), join(dir, SEARCH_FILE));
 }
 
-const yamlString = (s: string) => stringify(s).trimEnd();
+/**
+ * One line of YAML for any text, wherever it goes in the file: plain when that reads back the same, else quoted.
+ * Never folded over several lines, and a comma or bracket never splits a list.
+ */
+function yamlString(s: string): string {
+  const plain = /^[\p{L}\p{N}][^\n\r,:#[\]{}"\\]*$/u.test(s) && s === s.trim();
+  return plain && parseYaml(s) === s ? s : JSON.stringify(s);
+}
 
 /** search.yaml for a new search, with comments explaining each part. */
 export function searchYamlTemplate(name: string, targetRoles: string[] = [], why: string[] = []): string {

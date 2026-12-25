@@ -7,7 +7,7 @@ import { activePerson, PersonError, profileDir, searchDir } from "../src/paths.t
 import { addPerson, addSearch, listPeople, migrateLegacy } from "../src/people.ts";
 import { readHistory } from "../src/profile/history.ts";
 import { parseProfileYaml } from "../src/profile/load.ts";
-import { loadSearch } from "../src/search.ts";
+import { loadSearch, parseSearchYaml, searchYamlTemplate } from "../src/search.ts";
 
 const roots: string[] = [];
 async function workspace() {
@@ -80,5 +80,25 @@ describe("migrate", () => {
     const s = await loadSearch(searchDir(env));
     expect(s).toMatchObject({ targetRoles: ["Senior Backend Engineer", "Staff Engineer"], locations: ["London"], angle: { theyBuy: "Reliability" } });
     await expect(migrateLegacy("Sam", env)).rejects.toThrow(/nothing to migrate/);
+  });
+});
+
+describe("a new search's file", () => {
+  test("reads back whatever they said: long reasons, commas, quotes, line breaks", () => {
+    const why = [
+      "I have been covering for the shift manager for a long time now, and I want the title and the pay that go with the job",
+      'They said "not yet": twice, #annoying',
+      "First line\nSecond line, with a - dash\n  and an indent",
+      "true",
+      "2026",
+      "- starts with a dash",
+      "C:\\path {x} [y]",
+      "Café près d'ici",
+    ];
+    const roles = ["Operations manager, nights", "Shift manager [smaller site]", "Lead: warehouse", "Null"];
+    const name = "Warehouse shift manager, or operations manager at a smaller site: somewhere within half an hour's drive of home";
+    expect(parseSearchYaml(searchYamlTemplate(name, roles, why))).toMatchObject({ name, targetRoles: roles, why });
+    // An ordinary name stays unquoted: people read and edit this file.
+    expect(searchYamlTemplate("Warehouse manager", ["Shift manager"])).toContain("name: Warehouse manager\n\ntargetRoles: [Shift manager]");
   });
 });
