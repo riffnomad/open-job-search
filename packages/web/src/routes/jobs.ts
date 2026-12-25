@@ -57,6 +57,7 @@ import {
   sayEvery,
   todoFor,
   type TitleTag,
+  titleQueries,
   titleTags,
   withBoardPay,
 } from "@ojs/core";
@@ -401,7 +402,7 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
   if (path === "/api/jobs/where" && req.method === "GET") {
     const w = searchWho(whoFromQuery(env, url));
     const search = await loadSearch(who(env, w.person, w.search).searchDir!);
-    return Response.json({ sources: await sourcesView(w.env), plan: await planView(store, w), coreTitles: search.titles?.core ?? [], everyChoices: EVERY_CHOICES.map((h) => ({ hours: h, says: `every ${sayEvery(h)}` })) });
+    return Response.json({ sources: await sourcesView(w.env), plan: await planView(store, w), looksFor: titleQueries(search.titles), everyChoices: EVERY_CHOICES.map((h) => ({ hours: h, says: `every ${sayEvery(h)}` })) });
   }
 
   if (path === "/api/jobs/plan/add" && req.method === "POST") {

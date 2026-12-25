@@ -77,7 +77,7 @@ function fakeSearch() {
 const opts = (over: Partial<RunOptions>): RunOptions => ({
   boardFor: () => undefined,
   searchFor: () => undefined,
-  coreTitles: async () => [],
+  titleQueries: async () => [],
   toCheck: async () => [],
   check: { boardFor: () => undefined, detailsFor: () => undefined },
   sighting: companySighting,
@@ -132,7 +132,7 @@ describe("the plan", () => {
     expect(again[0]!.newToSearch).toBe(0);
   });
 
-  test("a search item with no words looks for the core titles (up to 5); one failing item never stops the others", async () => {
+  test("a search item with no words looks for the search's titles; one failing item never stops the others", async () => {
     const store = openStore(":memory:");
     const search = fakeSearch();
     const board = fakeBoard(() => []);
@@ -143,7 +143,7 @@ describe("the plan", () => {
       boardFor: () => board.source,
       searchFor: (s) => (s === "reed" ? search.source : { ...search.source, id: "linkedin", name: "LinkedIn" }),
       blocked: (s) => (s.id === "linkedin" ? "LinkedIn is switched off" : undefined),
-      coreTitles: async () => ["A", "B", "C", "D", "E", "F"],
+      titleQueries: async () => ["A", "B", "C", "D", "E"],
     }));
     expect(search.queries.map((q) => [q.what, q.where, q.country])).toEqual(["A", "B", "C", "D", "E"].map((w) => [w, "Leeds", "gb"]));
     expect(run!.items.map((i) => [i.ok, i.error ?? i.newToSearch])).toEqual([

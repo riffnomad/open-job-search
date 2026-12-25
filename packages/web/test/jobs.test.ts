@@ -189,7 +189,7 @@ describe("where to look", () => {
     const adzuna = r.sources.find((s: { id: string }) => s.id === "adzuna");
     expect(adzuna.needsKeys.env.length).toBeGreaterThan(0);
     expect(r.sources.find((s: { id: string }) => s.id === "linkedin").off).toBeTruthy();
-    expect(r.coreTitles).toEqual(["Shift Supervisor"]);
+    expect(r.looksFor).toEqual(["Shift Supervisor"]);
   });
 
   test("boards that need a key or are off are refused with what to do; others are added to the plan", async () => {

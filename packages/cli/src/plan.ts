@@ -28,6 +28,7 @@ import {
   setPlanEvery,
   SourceError,
   sourceForLink,
+  titleQueries,
   storePath,
   titlesFor,
 } from "@ojs/core";
@@ -46,7 +47,7 @@ interface Flags {
 export const PLAN_HELP = `  jobs plan                       This search's plan: the job boards and company boards to look at again, and
                                   how often (every ${sayEvery(PLAN_EVERY_HOURS)} unless changed), with how each look went
   jobs plan add search <job board> ["words"] [--where <place>] [--country <code>]
-                                  Search a job board each time (without words: the search's core titles)
+                                  Search a job board each time (without words: the search's titles)
   jobs plan add board <source> <board> | <link>
                                   Read a company's own board each time
   jobs plan remove <n>            Take item n out of the plan
@@ -118,7 +119,7 @@ async function addItem(args: string[], f: Flags): Promise<NewPlanItem & { notes:
     if (!words) {
       const t = await titlesFor().catch(() => undefined);
       if (!t?.titles.core.length) throw new SourceError(`what should it look for? Give words, or add core titles to the search first (\`ojs search titles\`).`);
-      notes.push(`Without words, each run looks for the search's core titles (up to 5): ${t.titles.core.slice(0, 5).join(", ")}.`);
+      notes.push(`Without words, each run looks for the search's titles: ${titleQueries(t.titles).join(", ")}.`);
     }
     return { kind: "search", source: s.id, ...(words ? { words } : {}), ...(where && s.places ? { where } : {}), ...(s.countries ? { country: country ?? s.countries[0]! } : {}), notes };
   }

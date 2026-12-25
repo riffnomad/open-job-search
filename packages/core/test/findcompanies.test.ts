@@ -287,7 +287,7 @@ describe("reaching a kept company's jobs", () => {
 
 describe("running the plan for one company", () => {
   const run = (store: Store, source: SearchSource, over = {}) =>
-    runPlans(store, [planFor(store, w, T)!], { boardFor: () => undefined, searchFor: () => source, coreTitles: async () => [], toCheck: async () => [], check: { boardFor: () => undefined, detailsFor: () => undefined }, sighting: companySighting, companyPauseMs: 0, now: T, ...over });
+    runPlans(store, [planFor(store, w, T)!], { boardFor: () => undefined, searchFor: () => source, titleQueries: async () => [], toCheck: async () => [], check: { boardFor: () => undefined, detailsFor: () => undefined }, sighting: companySighting, companyPauseMs: 0, now: T, ...over });
 
   test("its name is searched as a phrase; only its own ads are saved, and doubtful names wait for the person", async () => {
     const store = openStore(":memory:");

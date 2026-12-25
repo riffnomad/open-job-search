@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { searchDir } from "../src/paths.ts";
 import { addPerson, addSearch, setFit, setTitles, titlesFor } from "../src/people.ts";
 import { readHistory } from "../src/profile/history.ts";
-import { checkTitles, matchTitle, Titles, titlesUnexplained } from "../src/titles.ts";
+import { checkTitles, matchTitle, plainTitle, titleQueries, Titles, titlesUnexplained } from "../src/titles.ts";
 
 const titles = Titles.parse({
   core: ["Principal Software Engineer", "Staff Engineer"],
@@ -72,5 +72,24 @@ describe("saving titles", () => {
     expect((await readHistory(searchDir(env))).map((e) => e.action)).toEqual(["create", "titles: core, related, exclude", "titles: open, -related", "fit"]);
     await expect(setTitles("{open: [{title: MTS}]}", env)).rejects.toThrow(/nothing was saved/);
     await expect(setTitles("{levels: [x]}", env)).rejects.toThrow(/not a title list: levels/);
+  });
+});
+
+describe("what's typed into a job board", () => {
+  const t = (o: Record<string, unknown>) => Titles.parse(o);
+
+  test("core first, then related and open, written plainly and once, without ones they rule out", () => {
+    const titles = t({ core: ["Shift Manager", "Operations Manager (smaller site)"], related: ["operations manager", "Warehouse Manager [days]", "Night Shift Lead"], open: [{ title: "Operations Lead", if: "runs a site" }], exclude: ["Night"] });
+    expect(titleQueries(titles)).toEqual(["Shift Manager", "Operations Manager", "Warehouse Manager", "Operations Lead"]);
+    expect(titles.core[1]).toBe("Operations Manager (smaller site)");
+    expect(plainTitle("(Senior)")).toBe("(Senior)");
+  });
+
+  test("at most 6, with room kept for a related one; nothing without core titles", () => {
+    const core = ["A1", "B1", "C1", "D1", "E1", "F1", "G1"];
+    expect(titleQueries(t({ core }))).toEqual(core.slice(0, 6));
+    expect(titleQueries(t({ core, related: ["R1", "S1"] }))).toEqual([...core.slice(0, 5), "R1"]);
+    expect(titleQueries(t({ related: ["R1"] }))).toEqual([]);
+    expect(titleQueries(undefined)).toEqual([]);
   });
 });
