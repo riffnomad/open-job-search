@@ -31,6 +31,8 @@ import {
   settleBoard,
   SITE_MISMATCH,
   sourcesNaming,
+  type SponsorChecker,
+  sponsorsFor,
   startTask,
   type Store,
   suggestContext,
@@ -47,7 +49,7 @@ function searchWho(w: Who): SearchWho {
 
 const sourceName = (i: { kind: PlanItem["kind"]; source: string }) => (i.kind === "board" ? BOARD_SOURCES[i.source] : SEARCH_SOURCES[i.source])?.name ?? i.source;
 
-function companyView(store: Store, c: SearchCompany, plan: PlanItem[]) {
+function companyView(store: Store, c: SearchCompany, plan: PlanItem[], sponsors: SponsorChecker | undefined) {
   const base = { id: c.id, name: c.name, from: c.origin, ...(c.why ? { why: c.why } : {}), ...(c.website ? { website: c.website } : {}), site: c.site ?? "unchecked" };
   if (c.status !== "kept") return base;
   const items = plan.filter((i) => c.companyId !== undefined && i.companyId === c.companyId);
@@ -70,6 +72,7 @@ function companyView(store: Store, c: SearchCompany, plan: PlanItem[]) {
     // Asked as a question instead of said as a note; settled once something looks for its jobs.
     ...(r?.needs && !items.length ? { needs: r.needs } : {}),
     // The page says a mismatch beside the address already.
+    ...(sponsors ? { sponsor: sponsors.forCompany([c.name]) } : {}),
     notes: r && !r.needs ? r.notes.filter((n) => n !== SITE_MISMATCH) : [],
   };
 }
@@ -104,9 +107,10 @@ export const companyRoutes: Routes = async (req, url, { env, store }) => {
     const w = searchWho(whoFromQuery(env, url));
     const plan = planFor(store, w)?.items ?? [];
     const all = searchCompanies(store, w);
-    const of = (s: SearchCompany["status"]) => all.filter((c) => c.status === s).map((c) => companyView(store, c, plan));
+    const sponsors = await sponsorsFor(store, w);
+    const of = (s: SearchCompany["status"]) => all.filter((c) => c.status === s).map((c) => companyView(store, c, plan, sponsors));
     const running = suggesting(store, w);
-    return Response.json({ kept: of("kept"), suggested: of("suggested"), dropped: of("dropped"), met: companiesMet(store, w), countries: await searchable(w.env), ...(running ? { running: running.id } : {}) });
+    return Response.json({ ...(sponsors ? { registers: sponsors.registers } : {}), kept: of("kept"), suggested: of("suggested"), dropped: of("dropped"), met: companiesMet(store, w), countries: await searchable(w.env), ...(running ? { running: running.id } : {}) });
   }
 
   if (path === "/api/companies/estimate" && req.method === "GET") {
@@ -159,7 +163,7 @@ export const companyRoutes: Routes = async (req, url, { env, store }) => {
       entry = entryFor(store, w, entry.id);
     }
     const r = await reachCompany(store, w, entry, { on: (await loadConfig(configPath(w.env))).jobBoardsOn, ...(country ? { country } : {}) });
-    return Response.json({ how: r.how, company: companyView(store, r.company, planFor(store, w)?.items ?? []) });
+    return Response.json({ how: r.how, company: companyView(store, r.company, planFor(store, w)?.items ?? [], await sponsorsFor(store, w)) });
   }
 
   if (path === "/api/companies/drop" && req.method === "POST") {
@@ -175,7 +179,7 @@ export const companyRoutes: Routes = async (req, url, { env, store }) => {
     const w = searchWho(who(env, b.person, b.search));
     if (typeof b.source !== "string" || typeof b.board !== "string" || typeof b.theirs !== "boolean") throw new HttpError(400, "Say which board, and whether it's theirs.");
     const c = await settleBoard(store, w, entryFor(store, w, b.id), { source: b.source, board: b.board }, b.theirs);
-    return Response.json({ company: companyView(store, c, planFor(store, w)?.items ?? []) });
+    return Response.json({ company: companyView(store, c, planFor(store, w)?.items ?? [], await sponsorsFor(store, w)) });
   }
 
   return undefined;

@@ -28,6 +28,7 @@ import { FLOW_HELP, flowCommand } from "./flow.ts";
 import { JOBS_HELP, jobsCommand } from "./jobs.ts";
 import { PAY_HELP, payCommand } from "./pay.ts";
 import { COMPANIES_HELP, companiesCommand } from "./companies.ts";
+import { SPONSORS_HELP, sponsorsCommand } from "./sponsors.ts";
 import { CONTACTS_HELP, contactsCommand } from "./contacts.ts";
 import { APPLY_HELP, applyCommand } from "./apply.ts";
 import { TRACK_HELP, trackCommand } from "./track.ts";
@@ -78,6 +79,7 @@ ${TRACK_HELP}
 ${INTERVIEW_HELP}
 ${OFFER_HELP}
 ${COMPANIES_HELP}
+${SPONSORS_HELP}
 ${PRIVACY_HELP}
 Global options:
   --json                   Machine-readable output (for scripts and AI agents)
@@ -390,6 +392,8 @@ async function main(): Promise<void> {
     case "companies":
     case "company":
       return companiesCommand(cmd, rest, values, out);
+    case "sponsors":
+      return sponsorsCommand(rest, values, out);
     case "worker":
       return workerCommand(rest, values, out);
     case "web":

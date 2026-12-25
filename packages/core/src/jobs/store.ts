@@ -239,6 +239,30 @@ const MIGRATIONS: string[] = [
   // looked for (boards that only share its name, its careers page), so a page or a later session can still ask.
   `ALTER TABLE plan_items ADD COLUMN last_counts TEXT;
    ALTER TABLE search_companies ADD COLUMN reached TEXT;`,
+  // 12: governments' lists of employers licensed to sponsor visas, kept only where someone asked for one. Replaced
+  // whole when a newer list comes out; what a person says about a name is in company_name_verdicts, so it stays.
+  `CREATE TABLE sponsor_lists (
+     country TEXT PRIMARY KEY,
+     published TEXT NOT NULL,
+     employers INTEGER NOT NULL,
+     checked_at TEXT NOT NULL
+   );
+   CREATE TABLE sponsor_names (
+     country TEXT NOT NULL REFERENCES sponsor_lists(country) ON DELETE CASCADE,
+     key TEXT NOT NULL,
+     loose TEXT NOT NULL,
+     trading INTEGER NOT NULL,
+     name TEXT NOT NULL,
+     town TEXT NOT NULL,
+     can TEXT NOT NULL CHECK (can IN ('yes', 'not-now', 'other-visas'))
+   );
+   CREATE INDEX sponsor_names_key ON sponsor_names(country, key);
+   CREATE INDEX sponsor_names_loose ON sponsor_names(country, loose);
+   CREATE TABLE sponsor_places (
+     country TEXT NOT NULL REFERENCES sponsor_lists(country) ON DELETE CASCADE,
+     place TEXT NOT NULL,
+     PRIMARY KEY (country, place)
+   );`,
 ];
 
 export const STORE_VERSION = MIGRATIONS.length;

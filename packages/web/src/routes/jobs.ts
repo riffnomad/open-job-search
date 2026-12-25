@@ -9,6 +9,7 @@ import {
   addPlanItem,
   answerNudge,
   capPerCompany,
+  companyNames,
   compareEvaluations,
   configPath,
   DISMISS_REASON_IDS,
@@ -20,6 +21,7 @@ import {
   hasFullText,
   isOwnBoard,
   isSwitchedOn,
+  jobInCountry,
   judgeBatch,
   judgeRole,
   judgingContext,
@@ -46,6 +48,7 @@ import {
   setPlanEvery,
   setRoleState,
   SourceError,
+  sponsorsFor,
   startTask,
   type Store,
   sayEvery,
@@ -251,6 +254,10 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
     const ad = fullestAd(role.ads, isOwnBoard);
     const facts = savedFacts(store, role.roleId);
     const tag = (await titleTags(w, [v.title]))(v.title);
+    const sponsors = await sponsorsFor(store, w);
+    const sponsor = sponsors?.forJob(companyNames(store, role), role.ads.map((a) => a.job)) ?? [];
+    // Offered unless the job is known to be in another country.
+    const registers = sponsors?.registers.filter((r) => r.list || jobInCountry(store, r.country, role.ads.map((a) => a.job)) !== "no") ?? [];
     return Response.json({
       ...listItem(v, tag),
       ads: role.ads.map((a) => ({ source: a.job.source, url: a.job.url, locations: a.job.locations, ...(a.job.remote ? { remote: true } : {}), firstSeen: a.firstSeen, ...(a.closedAt ? { closedAt: a.closedAt } : {}) })),
@@ -261,6 +268,7 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
       ...(v.fitWhy.length ? { fitWhy: v.fitWhy } : {}),
       ...(v.current ? { evaluation: v.current.evaluation, fit: v.current.fit } : {}),
       handAdded: v.handAdded,
+      ...(sponsors ? { sponsor, registers } : {}),
       reasons: reasonList(),
       costPerJob: costPerJob(store, w.person) ?? null,
     });

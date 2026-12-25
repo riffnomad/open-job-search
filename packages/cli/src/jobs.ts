@@ -120,7 +120,12 @@ import {
   checkRoles,
   type RoleCheck,
   watchedRoles,
+  companyNames,
+  type RoleWithAds,
+  type SponsorAnswer,
+  sponsorsFor,
 } from "@ojs/core";
+import { sponsorLines, sponsorView } from "./sponsors.ts";
 
 type Out = (human: string, data: unknown) => void;
 
@@ -1030,6 +1035,7 @@ async function showCommand(args: string[], f: Flags, out: Out): Promise<void> {
     const closesAt = role.ads.map((a) => a.job.closesAt).filter(Boolean).sort()[0];
     const facts = savedFacts(store, role.roleId);
     const text = ad?.job.description?.trim() ?? "";
+    const sponsors = await jobSponsors(store, role);
     // Looked at closely: no longer new to the search.
     const who = activeWho();
     if (who) markSeen(store, who.person, who.search, [id, role.roleId]);
@@ -1064,6 +1070,7 @@ async function showCommand(args: string[], f: Flags, out: Out): Promise<void> {
       ...(readLine ? ["", `  ${readLine}`] : []),
       ...(textNote ? ["", `  ${textNote}`] : []),
       ...(facts ? ["", `  Facts read ${facts.at.slice(0, 10)}${factsAreCurrent(facts, text) ? "" : " (the ad has changed since: read again)"}:`, ...sayFacts(facts.facts).map((l) => `    ${l}`)] : []),
+      ...(sponsors.length ? ["", ...sponsors.flatMap((a) => sponsorLines(role.company, a)).map((l) => `  ${l}`)] : []),
       ...(text ? ["", ...text.split("\n").map((l) => (l ? `  ${l}` : ""))] : []),
     ];
     out(human.join("\n").trimEnd(), {
@@ -1078,10 +1085,23 @@ async function showCommand(args: string[], f: Flags, out: Out): Promise<void> {
       text: ad ? { adId: ad.job.id, source: ad.job.source, full, hash: adTextHash(text), text } : null,
       ...(read ? { read } : {}),
       ...(facts ? { facts: { adId: facts.adId, current: factsAreCurrent(facts, text), by: facts.by, ...(facts.model ? { model: facts.model } : {}), at: facts.at, facts: facts.facts } } : {}),
+      ...(sponsors.length ? { sponsor: sponsors.map((a) => sponsorView(role.company, a)) } : {}),
     });
   } finally {
     store.close();
   }
+}
+
+/** What the lists of visa sponsors say about a job's company, for someone whose profile makes that matter. */
+async function jobSponsors(store: Store, role: RoleWithAds): Promise<SponsorAnswer[]> {
+  let person: string;
+  try {
+    person = activePerson();
+  } catch {
+    return [];
+  }
+  const checker = await sponsorsFor(store, { env: process.env, person });
+  return checker?.forJob(companyNames(store, role), role.ads.map((a) => a.job)) ?? [];
 }
 
 async function briefCommand(out: Out): Promise<void> {
