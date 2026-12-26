@@ -211,6 +211,8 @@ export interface ViewOptions {
   brief: string;
   preferences: Preferences;
   isOwnBoard: (source: string) => boolean;
+  /** Whether a title is a job this search asks for, at that level (judging.ts, askedIn). */
+  asked: (title: string) => boolean;
   /** Only these roles; otherwise every role the search has seen. */
   roleIds?: number[];
   now?: Date;
@@ -250,7 +252,7 @@ export function roleViews(store: Store, o: ViewOptions): Map<number, RoleView> {
       if (saved && fit.state !== "stale") {
         const all = withBoardPay(facts.facts, board);
         const f = fitNow(saved.fit, all, o.preferences);
-        current = { fit: f, evaluation: combine({ facts: all, fit: f, preferences: o.preferences, fullText: !!ad && hasFullText(ad.job) }) };
+        current = { fit: f, evaluation: combine({ facts: all, fit: f, preferences: o.preferences, fullText: !!ad && hasFullText(ad.job), asked: o.asked(role.title) }) };
       }
     } else if (saved) fit = { state: "stale", why: [factsState === "stale" ? "the job's facts have changed" : "the job's facts are missing"], newPriorities: [] };
     out.set(id, {

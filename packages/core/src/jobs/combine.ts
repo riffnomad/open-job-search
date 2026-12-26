@@ -12,7 +12,9 @@
  *   experience covers, musts counting most, partly met as half. It never
  *   hides a job, and 60% of the list is still good: people who apply with
  *   60% get hired, and the ones who screen themselves out are
- *   disproportionately women. A job above their level is one band lower.
+ *   disproportionately women. A job above their level is one band lower,
+ *   unless it's the step up the search asks for: the requirements already
+ *   say how far off it is, and it's the job they came for.
  *
  * The band is the lower of the two: a job is worth an evening only if they
  * want it and could get it. A gate the brief doesn't settle (a registration,
@@ -140,6 +142,8 @@ export interface Evaluation {
     share: number;
     /** Set when the job is above their level, which took Fit down a band. */
     above?: true;
+    /** Set when it's above their level but the step up this search asks for, so the band wasn't lowered. */
+    stepUp?: true;
     missing: { id: string; text: string; importance: Importance }[];
     partial: { id: string; text: string; importance: Importance }[];
     /** Counts, as people read them: meets 4 of 6, 1 partly, 1 missing. */
@@ -197,10 +201,12 @@ export interface CombineInput {
   preferences: Preferences;
   /** Whether the AI read the whole ad, not a snippet or only the title. */
   fullText: boolean;
+  /** Whether the title is a job this search asks for, at the level it asks for (judge.ts, asksFor). */
+  asked?: boolean;
 }
 
 /** Adds up a role's facts and a search's fit into a band. */
-export function combine({ facts, fit, preferences, fullText }: CombineInput): Evaluation {
+export function combine({ facts, fit, preferences, fullText, asked }: CombineInput): Evaluation {
   const pay = payValue(facts.pay?.value, preferences.salary);
 
   // Want: their priorities, weighted by order, unknowns as a range.
@@ -232,7 +238,7 @@ export function combine({ facts, fit, preferences, fullText }: CombineInput): Ev
     want = { band, low, high, coverage, ...(cappedAt ? { cappedAt } : {}), unknown: parts.filter((p) => p.value === undefined).map((p) => p.priority), parts };
   }
 
-  // Fit: the share of the requirements met, by how much each matters; a band lower above their level.
+  // Fit: the share of the requirements met, by how much each matters; a band lower above their level, unless they asked for that step.
   let fitOut: Evaluation["fit"];
   if (fit.requirements.length) {
     const missing: NonNullable<Evaluation["fit"]>["missing"] = [];
@@ -242,9 +248,10 @@ export function combine({ facts, fit, preferences, fullText }: CombineInput): Ev
       (r.verdict === "missing" ? missing : partial).push({ id: r.id, text: r.text, importance: r.importance });
     }
     const share = fitShare(fit.requirements);
-    const above = fit.level.verdict === "above";
+    const stepUp = fit.level.verdict === "above" && !!asked;
+    const above = fit.level.verdict === "above" && !asked;
     const band = BANDS[Math.max(0, bandIndex(bandOf(share)) - (above ? 1 : 0))]!;
-    fitOut = { band, share, ...(above ? { above: true as const } : {}), missing, partial, counts: fitCounts(fit) };
+    fitOut = { band, share, ...(above ? { above: true as const } : {}), ...(stepUp ? { stepUp: true as const } : {}), missing, partial, counts: fitCounts(fit) };
   }
 
   // The band: the lower of Want and Fit; an unsettled gate holds it at maybe.

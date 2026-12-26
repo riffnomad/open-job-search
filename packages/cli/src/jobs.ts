@@ -1244,7 +1244,7 @@ function sayEvaluation(e: Evaluation, fit: SearchFit): string[] {
   }
   if (e.pay.flags.length) lines.push(`Pay: ${e.pay.flags.join("; ")}`);
   if (e.fit) lines.push(`Fit: ${e.fit.band}${e.fit.above ? " (a band lower: above your level)" : ""} · ${sayFitCounts(e.fit, fit)}`);
-  const level = { same: "about your level", below: "below your level: may be read as overqualified, so say why you want it", above: "above your level: a stretch", unclear: "level unclear" }[e.level.verdict];
+  const level = { same: "about your level", below: "below your level: may be read as overqualified, so say why you want it", above: e.fit?.stepUp ? "above your level: the step up this search asks for" : "above your level: a stretch", unclear: "level unclear" }[e.level.verdict];
   lines.push(`Level: ${level}${e.level.why ? ` (${e.level.why})` : ""}`);
   for (const x of fit.fits) lines.push(`+ ${x}`);
   for (const x of fit.missing) lines.push(`- ${x}`);
@@ -1278,7 +1278,7 @@ async function fitCommand(args: string[], f: Flags, out: Out): Promise<void> {
     const { role, ctx } = s;
     const before = savedFit(store, s.person, s.search, role.roleId);
     const state = fitState(before, s.hashes, ctx.preferences);
-    const evaluate = (fit: SearchFit) => combine({ facts: ctx.facts, fit, preferences: ctx.preferences, fullText: s.full });
+    const evaluate = (fit: SearchFit) => combine({ facts: ctx.facts, fit, preferences: ctx.preferences, fullText: s.full, asked: s.asked });
     const head = `${role.title} at ${role.company} (job ${role.roleId}), for ${s.person}'s "${s.search}" search`;
 
     const saved = (fit: SearchFit, check: { dropped: unknown[]; lowered: unknown[]; unmatched: string[]; quotes: { checked: number; failed: number } }, savedBy: "agent" | "ai" | "person", extra: Record<string, unknown> = {}) => {

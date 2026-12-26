@@ -120,6 +120,21 @@ export interface Judged {
   counts: { rule: number; stored: number; judged: number };
 }
 
+/**
+ * True when a title is a job the search asks for, at the level it asks for:
+ * one of their core or related kinds of job, no higher than their own title.
+ * "Head of Operations" isn't, for a search for "Operations Manager"; neither
+ * is an open title, whose level only the ad shows.
+ */
+export const asksFor = (c: TitleCall | undefined): boolean => (c?.verdict === "core" || c?.verdict === "related") && (c.level === "same" || c.level === "below");
+
+/** What's already known about any title: rules, then stored verdicts. No AI. */
+export async function callsIn(t: Titles, dir: string): Promise<(adTitle: string) => TitleCall | undefined> {
+  const store = await loadStore(dir);
+  const hash = titlesHash(t);
+  return (title) => ruleCall(title, t) ?? fromStore(store, title, hash);
+}
+
 /** What's already known: rules, then stored verdicts. No AI. */
 export async function knownCalls(adTitles: string[], t: Titles, dir: string): Promise<Judged> {
   const store = await loadStore(dir);
