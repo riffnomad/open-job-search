@@ -95,6 +95,7 @@ import {
   type SearchFit,
   saveFit,
   savedFit,
+  sayAskAbout,
   sayFitCounts,
   type SavedFacts,
   answerNudge,
@@ -721,6 +722,7 @@ function itemLines(v: RoleView): string[] {
     first.push(`confidence ${e.confidence.level}`);
     if (e.ruledOutBy[0]) first.push(`ruled out: ${e.ruledOutBy[0].rule}`);
     if (e.cantApplyBy[0]) first.push(`can't apply: ${e.cantApplyBy[0].text}`);
+    if (e.ask) first.push(`could be ${e.ask.couldBe}: ask about ${sayAskAbout(e.ask.about)}`);
   } else {
     const todo = todoFor(v);
     if (v.oldBand && todo) first.push(`was ${v.oldBand}; ${todo.why}`);
@@ -1238,6 +1240,7 @@ function sayEvaluation(e: Evaluation, fit: SearchFit): string[] {
   for (const g of e.cantApplyBy) lines.push(`Can't apply: ${g.text}${g.quote ? `: "${g.quote}"` : ""}${g.profile ? `; you: "${g.profile}"` : "; your profile doesn't show it"}`);
   for (const g of e.checkFirst) lines.push(`Check first: ${g.text}${g.quote ? `: "${g.quote}"` : ""}; your profile doesn't say, so this is held at maybe`);
   if (e.tooFar) lines.push(`Too far: ${e.tooFar.why.replace(/\.$/, "")}; held at maybe`);
+  if (e.ask) lines.push(`Could be ${e.ask.couldBe}: ask them about ${sayAskAbout(e.ask.about)}, which the ad doesn't say enough about`);
   if (e.want) {
     const parts = e.want.parts.map((p) => `${p.priority} ${p.from === "pay" ? `${Math.round(p.value! * 100) / 100} on your pay scale` : p.verdict}`);
     lines.push(`Want: ${e.want.band}${e.want.cappedAt ? ` (held at ${e.want.cappedAt}: the ad says little about what matters to you)` : ""} · ${parts.join(", ")}`);
