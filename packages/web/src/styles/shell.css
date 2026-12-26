@@ -11,6 +11,11 @@
 .side .brand { color: var(--side-fg); }
 .mark { width: 26px; height: 26px; border-radius: 7px; background: linear-gradient(135deg, var(--hero-b), var(--side-accent)); color: var(--hero-fg); display: grid; place-items: center; font-size: 0.75rem; font-weight: 800; }
 
+/* One bar on a narrow screen (below); here, only the name of the app shows. */
+.side-bar { display: grid; }
+.side-now, .menu-btn { display: none; }
+.side-menu { flex: 1; display: flex; flex-direction: column; gap: 1.1rem; }
+
 /* Whose search: initials, name, search, and Change. */
 .who { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 0.15rem 0.65rem; align-items: center; padding: 0.65rem; border-radius: var(--radius-sm); background: var(--side-2); font-size: 0.82rem; color: var(--side-muted); line-height: 1.3; }
 .avatar { grid-row: span 2; width: 32px; height: 32px; border-radius: 50%; background: var(--side); color: var(--side-fg); display: grid; place-items: center; font-weight: 700; font-size: 0.78rem; }
@@ -21,7 +26,7 @@
 .group { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--side-muted); padding: 0 0.6rem; margin: 0 0 0.4rem; }
 .nav { display: grid; gap: 1px; list-style: none; margin: 0; padding: 0; }
 .nav li { margin: 0; }
-.mainnav { display: grid; gap: 0.9rem; }
+.mainnav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.9rem; }
 .nav a { display: flex; align-items: center; gap: 0.6rem; min-height: 32px; padding: 0 0.6rem; border-radius: var(--radius-sm); color: var(--side-muted); text-decoration: none; font-size: 0.86rem; font-weight: 500; }
 .nav a:hover { background: var(--side-2); color: var(--side-fg); }
 .nav a[aria-current="page"] { background: var(--side-2); color: var(--side-fg); box-shadow: inset 2px 0 0 var(--side-accent); }
@@ -34,7 +39,6 @@
 
 /* Which search "This search" follows: its name, and a list of the others. */
 .switcher { position: relative; margin: 0 0 0.4rem; }
-.switcher.top { display: none; }
 .switcher-btn { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-height: 40px; padding: 0.4rem 0.6rem; border: 1px solid var(--side-2); border-radius: var(--radius-sm); background: var(--side-2); color: var(--side-fg); font: inherit; font-size: 0.86rem; font-weight: 600; text-align: left; cursor: pointer; box-shadow: none; }
 .switcher-btn:hover { border-color: var(--side-muted); background: var(--side-2); color: var(--side-fg); }
 .switcher-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -53,7 +57,6 @@
 .switcher.none { display: grid; gap: 0.15rem; padding: 0.5rem 0.6rem; border: 1px dashed var(--side-muted); border-radius: var(--radius-sm); font-size: 0.8rem; color: var(--side-muted); opacity: 0.8; }
 .switcher.none .switcher-name { color: var(--side-fg); font-weight: 600; }
 .switcher-sub { font-size: 0.74rem; line-height: 1.35; }
-.switcher.top.none { display: none; }
 
 /* How far along: one line and a bar, linking to Home where the steps are. */
 .overall { display: grid; gap: 0.4rem; padding: 0.6rem; border-radius: var(--radius-sm); text-decoration: none; }
@@ -82,15 +85,19 @@
 
 @media (max-width: 900px) {
   .app { flex-direction: column; }
-  .side { width: auto; height: auto; position: static; }
-  .mainnav { display: flex; gap: 0.25rem; overflow-x: auto; }
-  .mainnav .group { display: none; }
-  .switcher.nav { display: none; }
-  .switcher.top { display: block; }
-  .switcher.top.none { display: grid; }
-  .nav { grid-auto-flow: column; justify-content: start; }
-  .nav a { white-space: nowrap; }
-  .nav a.soon { display: none; }
+  .side { width: auto; height: auto; position: static; padding: 0.5rem 0.75rem; gap: 0; border-right: 0; border-bottom: 1px solid var(--side-2); }
+  .side-bar { display: flex; align-items: center; gap: 0.6rem; }
+  /* The mark alone: its name is still there for a screen reader. */
+  .side-bar .brand { font-size: 0; gap: 0; padding: 0.25rem; min-height: 44px; }
+  .side-now { display: grid; flex: 1; min-width: 0; font-size: 0.78rem; line-height: 1.3; color: var(--side-muted); }
+  .side-now strong { color: var(--side-fg); font-size: 0.86rem; }
+  .side-now > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .menu-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 1rem; border: 1px solid var(--side-muted); border-radius: var(--radius-sm); background: var(--side-2); color: var(--side-fg); font: inherit; font-size: 0.88rem; font-weight: 600; box-shadow: none; cursor: pointer; }
+  .menu-btn:hover { background: var(--side-2); color: var(--side-fg); border-color: var(--side-fg); }
+  .side-menu { display: none; }
+  .side-menu.open { display: flex; padding: 0.9rem 0 0.75rem; }
+  .nav { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); }
+  .nav a { min-height: 44px; }
   .side-foot { margin-top: 0; }
   .content { padding: 1.25rem 1rem 3rem; }
 }

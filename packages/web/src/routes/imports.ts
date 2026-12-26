@@ -174,7 +174,7 @@ export const importRoutes: Routes = async (req, url, ctx) => {
       document: r.file,
       documentChanged: doc.sha256 !== r.sha256,
       provider: r.provider,
-      files: plan.files.map((f) => ({ file: f.file, action: f.action, added: f.added.filter((l) => !isGuess(l)), guesses: f.added.filter(isGuess).map((l) => splitGuess(l.slice(GUESS.length).trim())), frontMatterChanges: f.frontMatterChanges, hash: textHash(f.text) })),
+      files: plan.files.map((f) => ({ file: f.file, name: f.name, titles: f.titles, action: f.action, added: f.added.filter((l) => !isGuess(l)), guesses: f.added.filter(isGuess).map((l) => splitGuess(l.slice(GUESS.length).trim())), frontMatterChanges: f.frontMatterChanges, hash: textHash(f.text) })),
       ...(plan.profileYaml ? { profileYaml: { filled: plan.profileYaml.filled, hash: textHash(plan.profileYaml.text) } } : {}),
       skipped: plan.skipped,
       notOnCv: await goneFrom(w, r),

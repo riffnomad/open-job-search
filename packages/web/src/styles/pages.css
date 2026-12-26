@@ -84,6 +84,10 @@
 .history { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.9rem; }
 .history > li { margin: 0; }
 .history h2 { font-size: 0.95rem; margin: 0; }
+.changed { list-style: none; padding: 0; margin: 0.5rem 0; display: grid; gap: 0.25rem; font-size: 0.9rem; }
+.changed li { margin: 0; padding: 0.3rem 0.6rem; border-radius: var(--radius-sm); overflow-wrap: anywhere; }
+.changed .add { background: var(--add); }
+.changed .del { background: var(--del); text-decoration: line-through; }
 
 /* Conversations: dig, roles to aim for, what you want */
 .talk { max-width: 46rem; }

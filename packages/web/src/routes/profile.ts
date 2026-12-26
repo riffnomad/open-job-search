@@ -24,19 +24,23 @@ import {
   listDocuments,
   loadProfile,
   planUndo,
+  ProfileError,
   PROFILE_FILE,
   readHistory,
   readTextOrNull,
   sectionBullets,
   StaleEditError,
   textHash,
+  UndoError,
   writeProfileText,
   writingSamplesDir,
   type FormLine,
+  type HistoryEntry,
   type ProfileEntry,
   type Source,
 } from "@ojs/core";
 import { join } from "node:path";
+import { changeView, namesOf } from "./changes.ts";
 import { HttpError, jsonBody, who, whoFromQuery, type Routes, type Who } from "../context.ts";
 
 /** Where a line came from, in plain words. */
@@ -91,6 +95,9 @@ async function guesses(w: Who, all: ProfileEntry[]) {
   }
   return out;
 }
+
+/** What each file is called. A broken file can't stop its own undo: the history's names do then. */
+const naming = async (w: Who, all: HistoryEntry[]) => namesOf(all, await loadFor(w).then(entries, () => []));
 
 /** The file a request names, only if it's one of this person's profile files: never any other path. */
 async function profileFile(w: Who, file: unknown): Promise<{ rel: string; entry?: ProfileEntry }> {
@@ -219,17 +226,25 @@ export const profileRoutes: Routes = async (req, url, { env }) => {
     const w = whoFromQuery(env, url);
     const all = await readHistory(w.profileDir);
     const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit")) || 30));
-    return Response.json({ entries: all.slice(-limit).reverse(), total: all.length });
+    const nameOf = await naming(w, all);
+    return Response.json({ entries: all.slice(-limit).reverse().map((e) => changeView(e, nameOf)), total: all.length });
   }
 
   if (path === "/api/profile/undo" && req.method === "POST") {
     const body = await jsonBody(req);
     const w = who(env, body.person);
     if (!Number.isInteger(body.n)) throw new HttpError(400, "Say which change to undo.");
-    const plan = await planUndo(w.profileDir, body.n as number);
-    if (body.apply !== true) return Response.json({ entry: plan.entry, removesFile: plan.text === null, written: false });
+    const all = await readHistory(w.profileDir);
+    const nameOf = await naming(w, all);
+    const plan = await planUndo(w.profileDir, body.n as number).catch((e) => {
+      // Core names the file; the page calls it what they do.
+      const file = all.find((x) => x.n === body.n)?.file;
+      throw file && (e instanceof UndoError || e instanceof ProfileError) ? new HttpError(422, e.message.replaceAll(file, nameOf(file))) : e;
+    });
+    const entry = changeView(plan.entry, nameOf);
+    if (body.apply !== true) return Response.json({ entry, removesFile: plan.text === null, written: false });
     const done = await applyUndo(plan, w.profileDir);
-    return Response.json({ entry: plan.entry, removesFile: plan.text === null, written: true, ...(done !== undefined ? { history: done } : {}) });
+    return Response.json({ entry, removesFile: plan.text === null, written: true, ...(done !== undefined ? { history: done } : {}) });
   }
 
   return undefined;

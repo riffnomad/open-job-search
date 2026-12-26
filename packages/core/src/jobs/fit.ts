@@ -20,7 +20,7 @@ import { type BoardSays, boardLines } from "./boardsays.ts";
 import type { AdPay, RoleFacts } from "./facts.ts";
 import { findQuote } from "./quotes.ts";
 
-/** Bump when the question asked of the AI changes, so old fits are judged again. */
+/** Bump when the question asked of the AI changes what it decides, so old fits are judged again. How it words its reasons doesn't count. */
 export const FIT_VERSION = 4;
 
 /** doubt: the ad's own words suggest it may break the rule, without settling it. unknown: the ad is silent. */
