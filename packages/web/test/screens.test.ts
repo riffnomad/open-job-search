@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createEntry, readHistory, textHash, type Task } from "@ojs/core";
+import { addBullets, createEntry, readHistory, textHash, type Task } from "@ojs/core";
 import { createApp } from "../src/app.ts";
 import { cookieName } from "../src/guard.ts";
 
@@ -156,7 +156,7 @@ describe("screen 3: a CV, read and checked before anything is written", () => {
     expect(existsSync(join(root, "data", "sam-taylor", "profile", role.file))).toBe(false);
 
     // Keep the role, leave the details out.
-    expect(await json(call("/api/import/apply", { json: { person: "sam-taylor", task, files: [{ file: role.file, hash: role.hash }] } }))).toEqual({ written: [role.file] });
+    expect(await json(call("/api/import/apply", { json: { person: "sam-taylor", task, files: [{ file: role.file, hash: role.hash }] } }))).toEqual({ written: [role.file], removed: [] });
     expect(readFileSync(join(root, "data", "sam-taylor", "profile", role.file), "utf8")).toContain("Cut late dispatches by 20%");
     const docs = (await json<{ documents: { file: string; status: string }[] }>(call("/api/profile?person=sam-taylor"))).documents;
     expect(docs.find((d) => d.file === "my-cv.txt")?.status).toBe("imported");
@@ -176,6 +176,28 @@ describe("screen 5: the profile, edited safely", () => {
     const v = await json<{ sections: { heading: string; bullets: { text: string; sourceLabel: string }[] }[] }>(call(`/api/profile/file?person=sam-taylor&file=${encodeURIComponent(acme.file)}`));
     const lines = v.sections.flatMap((s) => s.bullets);
     expect(lines.find((b) => b.text.includes("Cut late dispatches"))?.sourceLabel).toBe("From your CV");
+  });
+
+  test("a CV that leaves a job off lists it, and only the one ticked, as it was shown, is removed", async () => {
+    const dir = join(root, "data", "sam-taylor", "profile");
+    const { file: gone } = await createEntry("role", { employer: "Globex", positions: [{ title: "Clerk", start: "2014", end: "2015" }] }, dir);
+    await addBullets("globex", { section: "What I owned", texts: ["Kept the stock list"], source: { kind: "cv" } }, dir);
+    const { task } = await json<{ task: string }>(call("/api/import", { json: { person: "sam-taylor", file: "my-cv.txt" } }));
+    while ((await json<{ task: Task }>(call(`/api/tasks/${task}`))).task.status === "running") await Bun.sleep(20);
+    const { notOnCv } = await json<{ notOnCv: { file: string; employer: string; lines: number; hash: string }[] }>(call(`/api/import/plan?person=sam-taylor&task=${task}`));
+    expect(notOnCv).toMatchObject([{ file: gone, employer: "Globex", lines: 1 }]);
+    const apply = (remove: unknown) => call("/api/import/apply", { json: { person: "sam-taylor", task, files: [], remove } });
+    expect((await apply([{ file: gone, hash: "0000000000000000" }])).status).toBe(409);
+    expect((await apply([{ file, hash: notOnCv[0]!.hash }])).status).toBe(409); // never one that wasn't listed
+    expect(await json(apply([{ file: gone, hash: notOnCv[0]!.hash }]))).toEqual({ written: [], removed: ["Globex"] });
+    expect(existsSync(join(dir, gone))).toBe(false);
+  });
+
+  test("an earlier job is added from the short form, and says what's missing", async () => {
+    expect((await call("/api/profile/earlier-job", { json: { person: "sam-taylor", field: "Caring" } })).status).toBe(422);
+    expect(await json(call("/api/profile/earlier-job", { json: { person: "sam-taylor", field: "Caring", title: "Looked after my mum" } }))).toEqual({ file: "past-lives/caring.md", merged: false });
+    const p = await json<{ pastLives: { name: string; titles: string[] }[] }>(call("/api/profile?person=sam-taylor"));
+    expect(p.pastLives).toMatchObject([{ name: "Caring", titles: ["Looked after my mum"] }]);
   });
 
   test("only this person's profile files can be read or written", async () => {

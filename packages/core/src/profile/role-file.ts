@@ -484,6 +484,11 @@ export function slugify(text: string): string {
   );
 }
 
+/** Positions in the order they were held, the first one first: a promotion reads left to right however the file lists them. */
+export function inOrder<P extends { start: string; end?: string | undefined }>(positions: readonly P[]): P[] {
+  return [...positions].sort((a, b) => a.start.localeCompare(b.start) || (a.end ?? "9999").localeCompare(b.end ?? "9999"));
+}
+
 /** `2021-03-acme-logistics.md`: earliest position start + employer. */
 export function roleFileName(fm: RoleFrontMatter): string {
   const start = fm.positions.map((p) => p.start).sort()[0]!;

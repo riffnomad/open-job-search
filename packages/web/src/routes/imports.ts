@@ -20,9 +20,11 @@ import {
   loadConfig,
   loadProfile,
   markImported,
+  notOnCv,
   planImport,
   PROFILE_FILE,
   readTextOrNull,
+  removeEntry,
   resolveProvider,
   sha256File,
   slugify,
@@ -121,6 +123,12 @@ async function planFor(w: Who, r: ReadResult): Promise<ImportPlan> {
   return planImport(profile, ExtractedCv.parse(r.extracted), { kind: "cv" }, yaml);
 }
 
+/** Jobs from an earlier CV that this one doesn't mention, each with its file's hash so only what was shown can be removed. */
+async function goneFrom(w: Who, r: ReadResult) {
+  const gone = notOnCv(await loadProfile(w.profileDir), ExtractedCv.parse(r.extracted));
+  return Promise.all(gone.map(async (g) => ({ ...g, hash: textHash(await readTextOrNull(join(w.profileDir, g.file))) })));
+}
+
 export const importRoutes: Routes = async (req, url, ctx) => {
   const { env, store } = ctx;
   const path = url.pathname;
@@ -169,6 +177,7 @@ export const importRoutes: Routes = async (req, url, ctx) => {
       files: plan.files.map((f) => ({ file: f.file, action: f.action, added: f.added.filter((l) => !isGuess(l)), guesses: f.added.filter(isGuess).map((l) => splitGuess(l.slice(GUESS.length).trim())), frontMatterChanges: f.frontMatterChanges, hash: textHash(f.text) })),
       ...(plan.profileYaml ? { profileYaml: { filled: plan.profileYaml.filled, hash: textHash(plan.profileYaml.text) } } : {}),
       skipped: plan.skipped,
+      notOnCv: await goneFrom(w, r),
       notPickedUp: r.left ?? [],
     });
   }
@@ -192,10 +201,18 @@ export const importRoutes: Routes = async (req, url, ctx) => {
       if (!plan.profileYaml || textHash(plan.profileYaml.text) !== body.profileYaml) throw stale();
       profileYaml = plan.profileYaml;
     }
+    const asked = Array.isArray(body.remove) ? (body.remove as { file?: unknown; hash?: unknown }[]) : [];
+    const gone = asked.length ? await goneFrom(w, r) : [];
+    const remove = asked.map((c) => {
+      const g = gone.find((x) => x.file === c.file);
+      if (!g || g.hash !== c.hash) throw stale();
+      return g;
+    });
     await applyImport(w.profileDir, { files, ...(profileYaml ? { profileYaml } : {}), skipped: [] }, r.file);
+    for (const g of remove) await removeEntry(g.file, w.profileDir, { expectHash: g.hash });
     // Looked at and decided on, even if nothing was kept: it won't be offered again until it changes.
     await markImported(w.profileDir, r.file, r.sha256);
-    return Response.json({ written: files.map((f) => f.file).concat(profileYaml ? [PROFILE_FILE] : []) });
+    return Response.json({ written: files.map((f) => f.file).concat(profileYaml ? [PROFILE_FILE] : []), removed: remove.map((g) => g.employer) });
   }
 
   return undefined;

@@ -26,6 +26,9 @@ import {
   tidy,
   type ImportPlan,
   createEntry,
+  inOrder,
+  notOnCv,
+  removeEntry,
   ensureProfileYaml,
   findEntryFile,
   findGaps,
@@ -93,6 +96,8 @@ export const PROFILE_HELP = `Profile commands:
   profile move <role> --to past-life [--field "Hospitality"] [--dry-run]
                               Turn a role into a past life (an earlier career), keeping every line.
                               Adds to an existing past life with the same field
+  profile remove <role> [--yes]
+                              Take a role or past life out of the profile. Shows it first; removes with --yes
   profile history [role] [--limit n]   Every change to your profile, newest first
   profile undo [n] [--yes]    Reverse the latest change (or change #n). Shows it first; writes with --yes
   profile import [file]       Seed role files from a CV (PDF, DOCX, MD, TXT) using your AI provider.
@@ -129,7 +134,7 @@ function period(e: ProfileEntry): string {
 
 function titles(e: ProfileEntry): string {
   return e.kind === "role"
-    ? e.doc.frontMatter.positions.map((p) => p.title).join(" → ")
+    ? inOrder(e.doc.frontMatter.positions).map((p) => p.title).join(" → ")
     : e.doc.frontMatter.roles.map((r) => r.title).join(", ");
 }
 
@@ -289,6 +294,13 @@ async function moveCmd(ref: string | undefined, f: ProfileFlags, out: Out): Prom
   out(`${verb} ${res.from} to ${res.to}${res.merged ? " (adding to the past life already there)" : ""}: ${res.lines} line${res.lines === 1 ? "" : "s"}.\n${where}`, res);
 }
 
+async function removeCmd(ref: string | undefined, f: ProfileFlags, out: Out): Promise<void> {
+  if (!ref) throw new ProfileError("usage: ojs profile remove <role> [--yes]");
+  const res = await removeEntry(await findEntryFile(ref, profileDir()), profileDir(), { dryRun: !f.yes });
+  const lines = `${res.lines} line${res.lines === 1 ? "" : "s"}`;
+  out(res.written ? `Removed ${res.file} (${lines}). \`ojs profile undo\` brings it back.` : `Would remove ${res.file} (${lines}). Run again with --yes to remove it.`, res);
+}
+
 async function historyCmd(ref: string | undefined, f: ProfileFlags, out: Out): Promise<void> {
   const dir = profileDir();
   let entries = await readHistory(dir);
@@ -404,7 +416,9 @@ async function importOne(
   const plan = planImport(profile, extracted, { kind: "cv" }, yamlText);
   const nothing = !plan.files.length && !plan.profileYaml;
   const left = leftBehind(src.text, extracted);
-  const summary = planSummary(plan, left);
+  const gone = notOnCv(profile, extracted);
+  const goneText = gone.length ? `\n\nIn the profile, but not on this CV (kept; \`ojs profile remove <role>\` takes one out):\n${gone.map((g) => `  ${g.employer} (${g.file}): ${g.lines} line${g.lines === 1 ? "" : "s"}${g.yours ? `, ${g.yours} in their own words` : ""}`).join("\n")}` : "";
+  const summary = planSummary(plan, left) + goneText;
   const data = (written: boolean, extra: Record<string, unknown> = {}) => ({
     source: src.label,
     provider: providerId,
@@ -413,6 +427,7 @@ async function importOne(
     profileYaml: plan.profileYaml?.filled ?? [],
     skipped: plan.skipped,
     notPickedUp: left,
+    notOnCv: gone,
     ...extra,
   });
 
@@ -557,6 +572,8 @@ export async function profileCommand(rest: string[], f: ProfileFlags, out: Out):
       return correctCmd(args[0], f, out);
     case "move":
       return moveCmd(args[0], f, out);
+    case "remove":
+      return removeCmd(args[0], f, out);
     case "history":
       return historyCmd(args[0], f, out);
     case "undo":

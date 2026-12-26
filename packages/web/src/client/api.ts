@@ -191,5 +191,7 @@ export interface ImportPlanView {
   files: { file: string; action: "create" | "update"; added: string[]; guesses: { guess: string; because?: string }[]; frontMatterChanges: string[]; hash: string }[];
   profileYaml?: { filled: string[]; hash: string };
   skipped: { what: string; reason: string }[];
+  /** Jobs from an earlier CV that this one leaves out. */
+  notOnCv: { file: string; employer: string; titles: string[]; lines: number; yours: number; hash: string }[];
   notPickedUp: string[];
 }

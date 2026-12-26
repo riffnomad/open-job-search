@@ -65,7 +65,7 @@ Run `bun run ojs <command> --json` and read the JSON. If `node_modules/` is miss
 | `profile --json` | Overview: details, roles with depth and gap counts, documents with status (`new`, `changed`, `imported`) |
 | `profile text <file> --json` | Plain text of a CV (PDF, DOCX, MD, TXT). A bare file name is looked up in their documents folder. Use it even if you can read PDFs, so extraction is consistent |
 | `profile schema --json` | Shape of an extraction for `import --extracted` |
-| `profile import <file> --extracted <json> --json [--dry-run \| --yes]` | Plan and write role files from your extraction. Shows what changes; writes only with `--yes`. `skipped` says what can't go in and why; `notPickedUp` lists what's on the CV but not in your extraction: go back for anything that matters |
+| `profile import <file> --extracted <json> --json [--dry-run \| --yes]` | Plan and write role files from your extraction. Shows what changes; writes only with `--yes`. `skipped` says what can't go in and why; `notPickedUp` lists what's on the CV but not in your extraction: go back for anything that matters. `notOnCv` lists jobs from an earlier CV that this one leaves out (`yours`: lines in their own words): ask whether to keep each one, since people leave jobs off on purpose |
 | `profile gaps [role] --json` | What's missing per role: empty sections, projects with no outcome, no numbers, vague wording, unconfirmed guesses, open questions |
 | `profile show <role> --json` | One role or past life in full, every bullet with its source |
 | `profile add-bullets <role> --section <heading> [--sub <project>] [--as <position>] --source <s> --text "…" [--text "…"] [--dry-run] --json` | The only way to add experience. Appends, logs the change, checks the file. `--as` says which position at that employer it belongs to (a title or part of one) |
@@ -73,6 +73,7 @@ Run `bun run ojs <command> --json` and read the JSON. If `node_modules/` is miss
 | `profile history [role] --json` / `profile undo [n] [--yes] --json` | Every change, newest first. Undo previews unless `--yes` |
 | `profile add role --employer … --title … --start YYYY-MM\|YYYY [--end …] --json` | New role file |
 | `profile add past-life --field "…" [--title "…"] --json` | New past life |
+| `profile remove <role> [--yes] --json` | Take a role or past life out of the profile, only on their word. Without `--yes` it only shows what would go; `profile undo` brings it back |
 | `profile move <role> --to past-life [--field "…"] [--dry-run] --json` | Turn a role into a past life, keeping every line. Adds to an existing past life with the same field |
 
 When a role has more than one position (a promotion, a move to another team), say which one each line belongs to: `--as` in add-bullets, `position` in an extraction. It shows in the file as `[cv, as Team Lead]`.

@@ -6,6 +6,7 @@
 import { get, type ProfileView } from "../api.ts";
 import type { Who } from "../main.tsx";
 import { ErrorBox, Loading, Notice, plural, Tag, Title, useLoad } from "../ui.tsx";
+import { titleLine } from "./profile.tsx";
 import { Talk, useTalkTitle } from "./talk.tsx";
 
 // ---- Dig ----
@@ -22,7 +23,7 @@ export function DigPick({ who }: { who: Who }) {
       {all.length === 0 ? (
         <Notice>
           <p>
-            There's nothing to dig into yet. <a href="#/import">Add your CV</a> first, or add a role on <a href="#/profile">your profile</a>.
+            There's nothing to dig into yet. <a href="#/import">Add your CV</a> first, or <a href="#/profile/new-earlier-job">add an earlier job</a>.
           </p>
         </Notice>
       ) : (
@@ -32,7 +33,7 @@ export function DigPick({ who }: { who: Who }) {
               <h3>
                 <a href={`#/dig/${c.file}`}>{c.name}</a>
               </h3>
-              <p className="small">{[c.titles.join(" → "), c.period].filter(Boolean).join(" · ")}</p>
+              <p className="small">{[titleLine(c), c.period].filter(Boolean).join(" · ")}</p>
               <p>
                 {c.kind === "past-life" && <Tag>Earlier job</Tag>} {c.gapCount ? `${plural(c.gapCount, "thing")} to dig into` : "Nothing obvious missing"}
                 {c.depth.toConfirm ? `, ${plural(c.depth.toConfirm, "guess")} to confirm` : ""}
@@ -45,6 +46,11 @@ export function DigPick({ who }: { who: Who }) {
             </li>
           ))}
         </ul>
+      )}
+      {all.length > 0 && (
+        <p>
+          Did something else before, or alongside? <a href="#/profile/new-earlier-job">Add an earlier job</a>.
+        </p>
       )}
     </>
   );
