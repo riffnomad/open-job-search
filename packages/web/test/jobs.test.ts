@@ -48,6 +48,8 @@ beforeAll(async () => {
     fake,
     [
       "const p = await Bun.stdin.text();",
+      // Waits while a test holds it, so what's shown during a run can be checked.
+      `while (await Bun.file(${JSON.stringify(join(root, "hold"))}).exists()) await Bun.sleep(5);`,
       `await Bun.write(${JSON.stringify(join(root, "last-prompt.txt"))}, p);`,
       `const titles = [...p.matchAll(/^(\\d+)\\. "(.+)"$/gm)];`,
       `if (p.includes("You compare job ad titles")) console.log(JSON.stringify({ results: titles.map((m) => ({ n: Number(m[1]), verdict: m[2].includes("Payroll") ? "different" : "related", why: "by its title" })) }));`,
@@ -117,6 +119,7 @@ describe("the jobs list and judging", () => {
 
   test("judging the jobs they chose runs as a task: facts read from the ad, then the fit, each saved and said as it's done", async () => {
     expect((await call("/api/jobs/judge", who)).status).toBe(400);
+    writeFileSync(join(root, "hold"), "");
     // The same job twice is judged once.
     const res = await call("/api/jobs/judge", { ...who, roleIds: [ids[0], ids[1], ids[0]] });
     expect(res.status).toBe(202);
@@ -125,6 +128,7 @@ describe("the jobs list and judging", () => {
     expect((await json(call(`/api/jobs?${q}`))).judging).toMatchObject({ task });
     expect((await json(call(`/api/jobs/${ids[2]}?${q}`))).judging).toBe(true);
     const second = await call("/api/jobs/judge", { ...who, roleIds: [ids[2]] });
+    rmSync(join(root, "hold"));
     expect(second.status).toBe(409);
     const t = await finished(task);
     const items = taskEvents(app.store, task).filter((e) => e.type === "item").map((e) => e.data as Record<string, unknown>);
