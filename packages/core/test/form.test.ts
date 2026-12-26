@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { addToForm, applyLink, findBrowser, findForm, formChecklist, formFacts, formFromHtml, type FormQuestion, formUrl, givenForm, greenhouseJob, type Job, type LLMProvider, parseFormYaml, type Profile, ProfileData, readForm, readFormText, saveForm } from "../src/index.ts";
+import { addToForm, applyLink, findBrowser, findForm, formChecklist, formFacts, formFromHtml, type FormQuestion, formUrl, givenForm, greenhouseJob, type Job, type LLMProvider, parseFormYaml, type Profile, ProfileData, readForm, readFormText, readLooked, saveForm, saveLooked } from "../src/index.ts";
 
 // Synthetic examples. Not real people or companies.
 const job = (o: Partial<Job>): { job: Job; closedAt?: string } => ({ job: { id: "lever:acme:1", source: "lever", board: "acme", company: "Acme", title: "Engineer", locations: [], url: "https://jobs.lever.co/acme/1", pay: [], ...o } });
@@ -127,6 +127,38 @@ describe("finding the form", () => {
     expect(r.form).toBeUndefined();
     expect(r.tried[0]!.why).toMatch(/turned us away/);
     expect(refused.asked).toHaveLength(1);
+  });
+
+  test("says what's gone: the ad, its Apply link, or only the form's usual address", async () => {
+    const ad = "https://careers.example/1";
+    const at = (url: string) => [job({ source: "adzuna", id: "adzuna:gb:1", url })];
+    const render = async () => { throw new Error("not asked"); };
+    const link = `<h1>Engineer</h1><a href="/1/form">Apply</a>`;
+
+    expect((await findForm(at(ad), site({}))).tried).toMatchObject([{ gone: true, why: "the ad's page is gone, so the job may have closed" }]);
+    const dead = (await findForm(at(ad), { ...site({ [ad]: link }), render })).tried[0]!;
+    expect(dead).toMatchObject({ url: `${ad}/form`, why: "the ad still opens, but its Apply link didn't work" });
+    expect(dead.gone).toBeUndefined();
+    const refused = (await findForm(at(ad), { ...site({ [ad]: link, [`${ad}/form`]: { status: 403 } }), render })).tried[0]!;
+    expect(refused.why).toMatch(/^the ad still opens, but its Apply link didn't work: .*turned us away/);
+
+    // The hiring system's usual address fails: the ad decides, and may lead to the form another way.
+    const lever = "https://jobs.lever.co/acme/1";
+    const both = site({});
+    expect((await findForm([job({})], both)).tried[0]).toMatchObject({ gone: true });
+    expect(both.asked).toEqual([`${lever}/apply`, lever]);
+    expect((await findForm([job({})], site({ [lever]: "<h1>Engineer</h1>" }))).tried[0]!.why).toBe("the ad still opens, but its form isn't where this hiring system usually keeps it");
+    expect((await findForm([job({})], site({ [lever]: `<a href="/acme/1/start">Apply</a>`, [`${lever}/start`]: FORM }))).form!.url).toBe(`${lever}/start`);
+  });
+
+  test("what went wrong is kept until there's a form", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ojs-form-"));
+    expect(await readLooked(dir)).toBeUndefined();
+    await saveLooked(dir, [{ step: "page", found: false, gone: true, why: "the ad's page is gone" }], new Date("2026-12-26T10:00:00Z"));
+    expect(await readLooked(dir)).toEqual({ at: "2026-12-26T10:00:00.000Z", why: ["the ad's page is gone"], gone: true });
+    await saveForm(dir, givenForm([{ label: "Email", type: "text" }], "pasted").form);
+    expect(await readLooked(dir)).toBeUndefined();
+    await rm(dir, { recursive: true });
   });
 
   test("a browser loads the page only when it answered without a form", async () => {

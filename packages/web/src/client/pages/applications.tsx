@@ -338,19 +338,16 @@ function GiveForm({ c, start, busy }: { c: Ctx; start: (f: () => Promise<{ task:
 }
 
 function FormSection({ c }: { c: Ctx }) {
-  const [why, setWhy] = useState<string[]>([]);
   const [dropped, setDropped] = useState<string[]>([]);
-  const [looked, setLooked] = useState(false);
   const [adding, setAdding] = useState(false);
   const t = useTask((task) => {
-    const r = task.result as { found?: boolean; why?: string[]; dropped?: string[] } | undefined;
-    setWhy(r?.why ?? []);
+    const r = task.result as { dropped?: string[] } | undefined;
     setDropped(r?.dropped ?? []);
-    setLooked(true);
     setAdding(false);
     if (task.status === "done") c.reload();
   });
   const form = c.app.form;
+  const looked = c.app.looked;
   const group = (g: FormItem["group"], title: string, hint: string) => {
     const items = form?.items.filter((i) => i.group === g) ?? [];
     return items.length ? (
@@ -371,11 +368,24 @@ function FormSection({ c }: { c: Ctx }) {
     <section className="section">
       <h2>What the form asks</h2>
       {!form && !looked && <p>Every form is different, so start by finding out what this one wants. No AI is used for this.</p>}
-      {why.map((w) => (
-        <Notice key={w}>
-          <p>{w[0]!.toUpperCase() + w.slice(1)}.</p>
+      {looked && !t.busy && (
+        <Notice {...(looked.gone ? { kind: "warning" as const } : {})}>
+          {looked.why.map((w) => (
+            <p key={w}>{w[0]!.toUpperCase() + w.slice(1)}.</p>
+          ))}
+          <p className="small">
+            Looked on {day(looked.at)}.
+            {c.app.adUrl && (
+              <>
+                {" "}
+                <a href={c.app.adUrl} target="_blank" rel="noreferrer">
+                  {looked.gone ? "Check the ad yourself" : "Open the ad"}
+                </a>
+              </>
+            )}
+          </p>
         </Notice>
-      ))}
+      )}
       {dropped.length > 0 && (
         <Notice kind="warning">
           <p>Left out, because those words aren't in what you gave: {dropped.map((d) => `“${d}”`).join(", ")}.</p>
@@ -405,7 +415,14 @@ function FormSection({ c }: { c: Ctx }) {
       {((form && !form.whole) || (!form && looked) || adding) && (
         <>
           {form && !form.whole && <p>This may only be the first part of the form. If there's more, add it here.</p>}
-          <GiveForm c={c} start={t.start} busy={t.busy} />
+          {!form && looked?.gone ? (
+            <details>
+              <summary>Still open after all? Add its questions yourself</summary>
+              <GiveForm c={c} start={t.start} busy={t.busy} />
+            </details>
+          ) : (
+            <GiveForm c={c} start={t.start} busy={t.busy} />
+          )}
         </>
       )}
     </section>

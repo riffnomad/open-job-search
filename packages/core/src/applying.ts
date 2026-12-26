@@ -11,7 +11,7 @@ import { type ClaimResult, claimTasks, verifyClaims, type VerifyOptions } from "
 import type { CheckResult } from "./apply/checks.ts";
 import { type Draft, type DraftKind, isShortKind, shortText } from "./apply/draft.ts";
 import { type Choices, type EvidencePack, evidencePack, yearsWorked } from "./apply/entries.ts";
-import { findForm, type FormLookup, saveForm, workAuthText } from "./apply/form.ts";
+import { findForm, type FormLookup, saveForm, saveLooked, workAuthText } from "./apply/form.ts";
 import { assembleCv, assembleLetter, checkPdfText, chooseTypst, cvText, INSTALL_TYPST, letterText, type ParseCheck, renderDocx, renderLetterDocx, renderLetterPdf, renderPdf } from "./apply/render.ts";
 import { applicationDir, isReady, latest, markSent, readChoices, readSent, recordClaims, type Sent, uncheckedLines, type Version, versionFile } from "./apply/store.ts";
 import { parseDay, today, tracked } from "./apply/track.ts";
@@ -69,6 +69,7 @@ export async function lookForForm(s: Pick<ApplicationSetup, "ads" | "dir">, env:
   const render = browserRenderer(env);
   const found = await find(s.ads, render ? { render } : {});
   if (found.form) await saveForm(s.dir, found.form);
+  await saveLooked(s.dir, found.tried);
   return found;
 }
 

@@ -82,6 +82,8 @@ export interface AppView {
   gaps: string[];
   choices: Choices;
   form: { from: string; whole: boolean; url?: string; letter: "required" | "optional" | "none"; items: FormItem[] } | null;
+  /** How the last look for the form went, when it didn't give all of it. */
+  looked: { at: string; why: string[]; gone: boolean } | null;
   formAsks: { step: string; ask: string }[];
   pay: { posted?: { min?: number; max?: number; currency: string; period: string }; search?: { min?: number; target?: number; ask?: number; currency?: string; period?: string } };
   drafts: Partial<Record<Kind, DraftView>>;
