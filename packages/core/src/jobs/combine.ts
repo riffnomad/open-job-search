@@ -157,8 +157,17 @@ export interface Evaluation {
   checkFirst: { id: string; text: string; quote?: string }[];
   /** Set when it's clearly out of reach from where they'd work, which holds the band at maybe. */
   tooFar?: { why: string; places: string[] };
+  /**
+   * Set when what the ad leaves out is what keeps a listed job below good:
+   * the priorities to ask the employer about, and the band it would be if
+   * every answer suited them.
+   */
+  ask?: { about: string[]; couldBe: Band };
   confidence: { level: "low" | "medium" | "high"; why: string[] };
 }
+
+/** "pay, hours fitting round school and growth". */
+export const sayAskAbout = (about: string[]): string => (about.length > 1 ? `${about.slice(0, -1).join(", ")} and ${about.at(-1)}` : (about[0] ?? ""));
 
 export interface FitCounts {
   of: number;
@@ -269,6 +278,14 @@ export function combine({ facts, fit, preferences, fullText, asked }: CombineInp
     .map((g) => ({ id: g.id, text: g.text, ...(g.quote ? { quote: g.quote } : {}), ...(g.profile ? { profile: g.profile } : {}), ...(g.why ? { why: g.why } : {}) }));
   const status: Evaluation["status"] = ruledOutBy.length ? "ruled-out" : cantApplyBy.length ? "cant-apply" : "listed";
 
+  // Worth asking: only when good answers would lift it to good or better. Not
+  // when something else holds it down: the requirements, a gate, the distance.
+  let ask: Evaluation["ask"];
+  if (want?.unknown.length && status === "listed" && !checkFirst.length && !tooFar && bandIndex(band) < bandIndex("good")) {
+    const couldBe = BANDS[Math.min(bandIndex(bandOf(want.high)), fitOut ? bandIndex(fitOut.band) : BANDS.length - 1)]!;
+    if (bandIndex(couldBe) >= bandIndex("good")) ask = { about: want.unknown, couldBe };
+  }
+
   // How sure: what the band rests on.
   const why: string[] = [];
   let level: Evaluation["confidence"]["level"] = "high";
@@ -284,7 +301,7 @@ export function combine({ facts, fit, preferences, fullText, asked }: CombineInp
   if (unsure) why.push(`${unsure} requirement${unsure === 1 ? "" : "s"} judged differently on repeated runs`);
   if (level === "high" && (unknownMust || unknownRules || unsure)) level = "medium";
 
-  return { status, band, ...(want ? { want } : {}), ...(fitOut ? { fit: fitOut } : {}), pay, level: fit.level, ruledOutBy, cantApplyBy, checkFirst, ...(tooFar ? { tooFar } : {}), confidence: { level, why } };
+  return { status, band, ...(want ? { want } : {}), ...(fitOut ? { fit: fitOut } : {}), pay, level: fit.level, ruledOutBy, cantApplyBy, checkFirst, ...(tooFar ? { tooFar } : {}), ...(ask ? { ask } : {}), confidence: { level, why } };
 }
 
 /** Starting number: an ad first seen longer ago than this is likely filled or stale. */

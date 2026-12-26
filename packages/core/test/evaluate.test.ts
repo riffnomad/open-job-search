@@ -18,6 +18,7 @@ import {
   Preferences,
   type RoleFacts,
   RoleFitInput,
+  sayAskAbout,
   type SearchFit,
   STORE_VERSION,
 } from "../src/index.ts";
@@ -333,6 +334,20 @@ describe("adding it up", () => {
     expect(combine({ facts: noPay, fit: far, preferences: P, fullText: true, asked: true }).band).toBe("weak");
     // Asked for, but not above them: nothing to say.
     expect(combine({ facts: noPay, fit: full(), preferences: P, fullText: true, asked: true }).fit!.stepUp).toBeUndefined();
+  });
+
+  test("what to ask, only when good answers would make it good", () => {
+    const silent = full({ priorities: [{ priority: "growth", verdict: "meets", quote: "x" }] });
+    const e = run(silent);
+    expect(e).toMatchObject({ band: "maybe", ask: { about: ["pay", "flexibility"], couldBe: "strong" } });
+    expect(sayAskAbout(e.ask!.about)).toBe("pay and flexibility");
+    // Not when something else holds it down, or it's good already.
+    const missing = { requirements: [{ id: "r1", text: "Go", importance: "must" as const, verdict: "missing" as const }] };
+    expect(run({ ...silent, ...missing }).ask).toBeUndefined();
+    expect(run({ ...silent, gates: [{ id: "r4", text: "x", verdict: "unknown" }] }).ask).toBeUndefined();
+    expect(run({ ...silent, reach: { verdict: "no", why: "far", places: ["Goole"] } }).ask).toBeUndefined();
+    expect(run({ ...silent, hardRules: [{ rule: "No nights", verdict: "breaks", by: "ai" }] }).ask).toBeUndefined();
+    expect(run(full()).ask).toBeUndefined();
   });
 
   test("a gate the brief doesn't settle holds the band at maybe, to check first", () => {

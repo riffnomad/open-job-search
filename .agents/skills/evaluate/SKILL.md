@@ -34,6 +34,7 @@ For each strong or good job, in a few lines:
 - for an old ad (`age.stale`), that it **may be filled**: worth a quick check before writing anything;
 - for a job held at maybe by `checkFirst`, the gate to check ("it asks for NMC registration, which your profile doesn't mention: do you hold it?"). If they do, add it to their profile and judge the fit again;
 - for a job held at maybe by `tooFar`, the place and how far it is, and leave it to them: some would travel further for the right job. If so, change `locations` or `commute` on their yes;
+- for a job with `ask`, that it could be good and what to ask the employer first (pay, hours): only the ad's silence holds it down;
 - for someone who needs a visa, **sponsorship**: what the ad says first, then `sponsor` in `jobs show` (UK jobs). On the register means they can sponsor, not that they will for this job; not found means nothing, so suggest asking. For `ask`, put the names to the person. If the register isn't here yet (`sponsors --json`: `useful` with no `list`), offer to get it;
 - for a job above their level, that it's a stretch, not a no (`fit.above`), or the step up they're looking for (`fit.stepUp`).
 

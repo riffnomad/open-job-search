@@ -40,6 +40,8 @@ interface JobItem {
   pay?: PayRange;
   /** Why it's clearly out of reach, which holds it at maybe. */
   tooFar?: string;
+  /** What to ask the employer, when that's what keeps it from being good. */
+  ask?: string;
   band?: Band;
   status?: "listed" | "ruled-out" | "cant-apply";
   confidence?: "low" | "medium" | "high";
@@ -156,6 +158,7 @@ interface Evaluation {
   cantApplyBy: { id: string; text: string; quote?: string; profile?: string; why?: string }[];
   checkFirst: { id: string; text: string; quote?: string }[];
   tooFar?: { why: string; places: string[] };
+  ask?: { about: string[]; couldBe: Band };
   confidence: { level: "low" | "medium" | "high"; why: string[] };
 }
 
@@ -351,6 +354,7 @@ function JobCard({ who, job, reasons, onDone }: { who: Who; job: JobItem; reason
       </p>
       {job.blocker && <p>{job.blocker}</p>}
       {job.tooFar && <p>Too far: {job.tooFar.replace(/\.$/, "")}.</p>}
+      {job.ask && <p>{job.ask}</p>}
       {job.fitSays && <p className="small">{job.fitSays}</p>}
       {job.leftOut && <p className="small">{job.tag === "excluded" ? "Left out: its title has a word this search leaves out." : "Left out by its title: it looks like a different kind of job."} Open it to judge it anyway, or save it if we're wrong.</p>}
       {!job.band && job.todo && !job.leftOut && <p className="small">Next: {job.oldBand ? `it was ${BAND[job.oldBand].say.toLowerCase()}; ` : ""}{job.todo}.</p>}
@@ -748,6 +752,11 @@ function Verdict({ e, fit }: { e: Evaluation; fit: Fit }) {
           <b>Too far:</b> {e.tooFar.why.replace(/\.$/, "")}. It's held at maybe for that. If you'd travel that far for the right job, change where you want to work and judge this again.
         </p>
       )}
+      {e.ask && (
+        <p>
+          <b>Could be {e.ask.couldBe}. Ask them about:</b> {e.ask.about.join(", ")}. The ad doesn't say enough about {e.ask.about.length === 1 ? "it" : "these"}, and that's what holds it at {e.band}.
+        </p>
+      )}
       {fit.fits.length > 0 && (
         <>
           <h3>Why it fits</h3>
@@ -758,14 +767,14 @@ function Verdict({ e, fit }: { e: Evaluation; fit: Fit }) {
           </ul>
         </>
       )}
-      {(fit.missing.length > 0 || (e.want?.unknown.length ?? 0) > 0 || e.pay.flags.length > 0) && (
+      {(fit.missing.length > 0 || (!e.ask && (e.want?.unknown.length ?? 0) > 0) || e.pay.flags.length > 0) && (
         <>
           <h3>What's missing or not known</h3>
           <ul>
             {fit.missing.map((x) => (
               <li key={x}>{x}</li>
             ))}
-            {e.want?.unknown.map((x) => (
+            {!e.ask && e.want?.unknown.map((x) => (
               <li key={x}>The ad doesn't say enough about {x}.</li>
             ))}
             {e.pay.flags.map((x) => (
