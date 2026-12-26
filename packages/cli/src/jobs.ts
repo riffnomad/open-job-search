@@ -722,6 +722,8 @@ function itemLines(v: RoleView): string[] {
     first.push(`confidence ${e.confidence.level}`);
     if (e.ruledOutBy[0]) first.push(`ruled out: ${e.ruledOutBy[0].rule}`);
     if (e.cantApplyBy[0]) first.push(`can't apply: ${e.cantApplyBy[0].text}`);
+    if (e.status === "listed" && e.doubts[0]) first.push(`may break a rule: ${e.doubts[0].rule}`);
+    if (e.status === "listed" && e.noRequirements) first.push("no requirements to compare: read the whole ad");
     if (e.ask) first.push(`could be ${e.ask.couldBe}: ask about ${sayAskAbout(e.ask.about)}`);
   } else {
     const todo = todoFor(v);
@@ -1239,6 +1241,10 @@ function sayEvaluation(e: Evaluation, fit: SearchFit): string[] {
   for (const r of e.ruledOutBy) lines.push(`Ruled out: ${r.rule}${r.quote ? `: "${r.quote}"` : ""}${r.why ? ` (${r.why})` : ""}`);
   for (const g of e.cantApplyBy) lines.push(`Can't apply: ${g.text}${g.quote ? `: "${g.quote}"` : ""}${g.profile ? `; you: "${g.profile}"` : "; your profile doesn't show it"}`);
   for (const g of e.checkFirst) lines.push(`Check first: ${g.text}${g.quote ? `: "${g.quote}"` : ""}; your profile doesn't say, so this is held at maybe`);
+  for (const r of e.doubts) lines.push(`May break a rule: ${r.rule}${r.quote ? `: "${r.quote}"` : ""}${r.why ? ` (${r.why})` : ""}; held at maybe until you ask`);
+  if (e.noRequirements) lines.push(`${e.noRequirements.partAd ? "Only part of the ad was read, and it" : "The ad"} lists no requirements, so it's no higher than maybe: read the whole ad`);
+  for (const x of e.against) lines.push(`Against a preference (${{ jobTypes: "kind of contract", companies: "kind of company", industries: "industry" }[x.want]})${x.quote ? `: "${x.quote}"` : ""}${x.why ? ` (${x.why})` : ""}; a band lower on Want`);
+  if (e.status === "listed" && e.silentOn.length) lines.push(`Ask before applying: the ad says nothing about ${e.silentOn.join("; ")}`);
   if (e.tooFar) lines.push(`Too far: ${e.tooFar.why.replace(/\.$/, "")}; held at maybe`);
   if (e.ask) lines.push(`Could be ${e.ask.couldBe}: ask them about ${sayAskAbout(e.ask.about)}, which the ad doesn't say enough about`);
   if (e.want) {

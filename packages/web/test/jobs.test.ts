@@ -27,6 +27,7 @@ const FACTS = {
 };
 const FIT = {
   hardRules: [],
+  wants: [],
   gates: [],
   priorities: [],
   requirements: [{ id: "r1", verdict: "strong", profile: "Shift Supervisor", why: "they supervised a shift" }],

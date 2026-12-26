@@ -157,6 +157,10 @@ interface Evaluation {
   ruledOutBy: { rule: string; quote?: string; why?: string }[];
   cantApplyBy: { id: string; text: string; quote?: string; profile?: string; why?: string }[];
   checkFirst: { id: string; text: string; quote?: string }[];
+  against: { want: "jobTypes" | "companies" | "industries"; quote?: string; why?: string }[];
+  doubts: { rule: string; quote?: string; why?: string }[];
+  silentOn: string[];
+  noRequirements?: { partAd: boolean };
   tooFar?: { why: string; places: string[] };
   ask?: { about: string[]; couldBe: Band };
   confidence: { level: "low" | "medium" | "high"; why: string[] };
@@ -719,6 +723,8 @@ function FactsList({ f }: { f: Facts }) {
   );
 }
 
+const AGAINST = { jobTypes: "kind of contract", companies: "kind of employer", industries: "industry" } as const;
+
 function Verdict({ e, fit }: { e: Evaluation; fit: Fit }) {
   return (
     <div className="card">
@@ -747,6 +753,23 @@ function Verdict({ e, fit }: { e: Evaluation; fit: Fit }) {
           <Quote q={g.quote} />
         </p>
       ))}
+      {e.doubts.map((r) => (
+        <p key={r.rule}>
+          <b>Ask first:</b> it may break your rule “{r.rule}”.{r.why ? ` ${r.why}` : ""} It's held at maybe for that.
+          <Quote q={r.quote} />
+        </p>
+      ))}
+      {e.noRequirements && (
+        <p>
+          <b>Read the whole ad first:</b> {e.noRequirements.partAd ? "we could only read part of it, and that part lists no requirements" : "it lists no requirements"}, so we can't say whether you could get it. It's no higher than maybe for that.
+        </p>
+      )}
+      {e.against.map((x) => (
+        <p key={x.want}>
+          <b>Not the {AGAINST[x.want]} you prefer:</b> {x.why ?? "the ad says so."} It's a band lower for that, not ruled out.
+          <Quote q={x.quote} />
+        </p>
+      ))}
       {e.tooFar && (
         <p>
           <b>Too far:</b> {e.tooFar.why.replace(/\.$/, "")}. It's held at maybe for that. If you'd travel that far for the right job, change where you want to work and judge this again.
@@ -755,6 +778,11 @@ function Verdict({ e, fit }: { e: Evaluation; fit: Fit }) {
       {e.ask && (
         <p>
           <b>Could be {e.ask.couldBe}. Ask them about:</b> {e.ask.about.join(", ")}. The ad doesn't say enough about {e.ask.about.length === 1 ? "it" : "these"}, and that's what holds it at {e.band}.
+        </p>
+      )}
+      {e.status === "listed" && e.silentOn.length > 0 && (
+        <p>
+          <b>Ask before you apply:</b> the ad says nothing about your {e.silentOn.length === 1 ? "rule" : "rules"} {e.silentOn.map((r) => `“${r}”`).join(", ")}.
         </p>
       )}
       {fit.fits.length > 0 && (

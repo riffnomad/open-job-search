@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile, copyFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LLMProvider } from "../src/llm/types.ts";
+import { profileBrief } from "../src/profile/brief.ts";
 import { normalizeDate } from "../src/profile/dates.ts";
 import { addToDocuments, applyImport, extractCv, extractCvCached, listDocuments, markImported, planImport, type ExtractedCv } from "../src/profile/import.ts";
 import { loadProfile } from "../src/profile/load.ts";
@@ -119,6 +120,21 @@ describe("planImport", () => {
     const again = planImport(p, extracted, cv, await readFile(join(dir, "profile.yaml"), "utf8"));
     expect(again.files).toEqual([]);
     expect(again.profileYaml).toBeUndefined();
+  });
+
+  test("a degree with no university named is kept, once", async () => {
+    const dir = await temp();
+    const degree = { institution: "", qualification: "BSc (Hons)", field: "Adult Nursing", start: "2016", end: "2019" };
+    const nurse = { ...extracted, education: [degree, { institution: "" }] };
+    const plan = planImport(await loadProfile(dir), nurse, cv);
+    expect(plan.profileYaml!.filled).toContain("education: BSc (Hons), Adult Nursing");
+    await applyImport(dir, plan);
+    const p = await loadProfile(dir);
+    expect(p.data.education).toEqual([{ qualification: "BSc (Hons)", field: "Adult Nursing", start: "2016", end: "2019" }]);
+    expect(profileBrief(p)).toContain("Education: BSc (Hons), Adult Nursing\n");
+    // Once they've said where, the same CV doesn't add it again.
+    p.data.education[0]!.institution = "Example University";
+    expect(planImport(p, nurse, cv, await readFile(join(dir, "profile.yaml"), "utf8")).profileYaml).toBeUndefined();
   });
 
   test("adds to an existing role without touching what's there", async () => {
