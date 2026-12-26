@@ -18,6 +18,9 @@ import {
   addPastedAd,
   giveAdText,
   parsePastedFields,
+  parseTold,
+  saveTold,
+  toldFor,
   HANDED_SOURCES,
   parseHandedJobs,
   type Job,
@@ -158,6 +161,9 @@ export const JOBS_HELP = `Jobs (fetching job ads from the sources):
                                   A job they found themselves: the file holds the ad's whole text, as they
                                   pasted it. Only title and company are needed. It's kept with their saved jobs
   jobs text <id> --file <path>    The whole ad for a job that only has its start, as they pasted it
+  jobs told <id> [--yaml '{pay: "£60,000 a year", growth: "…"}']
+                                  What the employer told them that the ad doesn't say, by what it's about, in
+                                  their words; null takes one away. It counts when the job is judged
   jobs list                       The jobs this search has found, by band: saved ones, then up to 10 strong and
                                   good (newest first, at most 2 per company), then jobs not judged yet; the rest
                                   counted. --band <strong|good|maybe|weak>, --ruled-out, --dismissed, --all.
@@ -653,6 +659,25 @@ async function fromCommand(args: string[], f: Flags, out: Out): Promise<void> {
     f,
     out,
   );
+}
+
+/** What an employer told them about a job. */
+async function toldCommand(args: string[], f: Flags, out: Out): Promise<void> {
+  const who = activeWho();
+  if (!who) throw new SourceError("which search? Answers belong to a search: `ojs search use <name>`, or --search");
+  const roleId = Number(args[0]);
+  if (!(roleId > 0)) throw new SourceError(`usage: ojs jobs told <id> [--yaml '{pay: "£60,000 a year", growth: "…"}']`);
+  const store = openStore(storePath());
+  try {
+    const view = async () => (await searchViews(store, who, [roleId])).get(roleId);
+    if (!(await view())) throw new SourceError(`job ${roleId} isn't one this search has found`);
+    const told = f.yaml ? saveTold(store, who, roleId, parseTold(f.yaml)) : toldFor(store, who, roleId);
+    const todo = todoFor((await view())!);
+    const lines = told.length ? told.map((t) => `  ${t.about}: ${t.said}`) : ["  Nothing noted yet."];
+    out([`What they were told about job ${roleId}:`, ...lines, ...(f.yaml && todo ? ["", `Next: ${todo.run} (${todo.why})`] : [])].join("\n"), { roleId, told, ...(todo ? { needs: { why: todo.why, run: todo.run } } : {}) });
+  } finally {
+    store.close();
+  }
 }
 
 /** An ad they pasted, for a new job (add) or one already found (text). */
@@ -1479,6 +1504,8 @@ export async function jobsCommand(rest: string[], f: Flags, out: Out): Promise<v
       return settleCommand(sub, args, f, out);
     case "from":
       return fromCommand(args, f, out);
+    case "told":
+      return toldCommand(args, f, out);
     case "add":
     case "text":
       return pastedCommand(sub, args, f, out);

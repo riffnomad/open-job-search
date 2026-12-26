@@ -234,7 +234,7 @@ export function checkFit(input: RoleFitInput, ctx: { facts: RoleFacts; adText: s
   let reach: SearchFit["reach"];
   if (input.reach) {
     const places = ctx.board?.places ?? [];
-    const known = (places.length > 0 || !!ctx.facts.places) && (p.locations.length > 0 || !!p.commute);
+    const known = (places.length > 0 || !!ctx.facts.places || !!ctx.board?.told) && (p.locations.length > 0 || !!p.commute);
     const verdict: ReachVerdict = input.reach.verdict === "no" && (!known || !input.reach.why?.trim()) ? "unclear" : input.reach.verdict;
     reach = { verdict, ...(input.reach.why ? { why: input.reach.why } : {}), places };
   }

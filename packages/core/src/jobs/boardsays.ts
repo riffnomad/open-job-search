@@ -14,6 +14,8 @@ export interface BoardSays {
   remote?: true;
   /** The pay its open ads give, as one spread. Without a period when no board says it. */
   pay?: Pay;
+  /** What the employer told the person since (told.ts), with the pay when it has a figure and its period. */
+  told?: { says: { about: string; said: string }[]; pay?: { value: Pay; said: string } };
 }
 
 /** "3 Locations" says how many places, not where. */
@@ -53,19 +55,21 @@ export function sayBoardPay(p: Pay): string {
 /**
  * The ad's facts with the board's pay filled in when the ad's words give
  * none. Only pay with its period: "35,000 to 40,000" with nothing else can't
- * be compared without guessing. The ad's own words always win.
+ * be compared without guessing. The ad's own words win over the board's; what
+ * the employer told them since wins over both.
  */
 export function withBoardPay(facts: RoleFacts, board: BoardSays | undefined): RoleFacts {
-  const p = board?.pay;
-  if (facts.pay || !p?.period) return facts;
+  const told = board?.told?.pay;
+  const p = told?.value ?? board?.pay;
+  if ((facts.pay && !told) || !p?.period) return facts;
   const value: AdPay = { ...(p.min ? { min: p.min } : {}), ...(p.max ? { max: p.max } : {}), currency: p.currency.toUpperCase(), period: p.period };
   if (!value.min && !value.max) return facts;
-  return { ...facts, pay: { value, quote: sayBoardPay(p), from: "board" } };
+  return { ...facts, pay: told ? { value, quote: told.said, from: "told" } : { value, quote: sayBoardPay(p), from: "board" } };
 }
 
 /** The board's place and pay as the AI reads them, one a line. Quotes from these lines count, as the ad's words do. */
 export function boardLines(board: BoardSays | undefined): string[] {
   if (!board) return [];
   const where = [...board.places, ...(board.remote && !board.places.some((l) => /\bremote\b/i.test(l)) ? ["Remote"] : [])];
-  return [...(where.length ? [`Place: ${where.slice(0, 12).join("; ")}`] : []), ...(board.pay ? [`Pay: ${sayBoardPay(board.pay)}`] : [])];
+  return [...(where.length ? [`Place: ${where.slice(0, 12).join("; ")}`] : []), ...(board.pay ? [`Pay: ${sayBoardPay(board.pay)}`] : []), ...(board.told?.says ?? []).map((t) => `The employer told them, about ${t.about}: ${t.said}`)];
 }

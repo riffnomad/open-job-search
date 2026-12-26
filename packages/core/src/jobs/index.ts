@@ -30,6 +30,7 @@ export * from "./xml.ts";
 export * from "./mcp.ts";
 export * from "./handed.ts";
 export * from "./pasted.ts";
+export * from "./told.ts";
 export * from "./store.ts";
 export * from "./companies.ts";
 export * from "./saved.ts";

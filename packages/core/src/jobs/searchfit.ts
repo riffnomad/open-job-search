@@ -106,6 +106,7 @@ export function fitPrompt(c: FitContext, only?: string[]): string {
     : { dealBreakers: aiRules(c.preferences), priorities, ...wantsForAi(c.preferences) };
   return [
     `<job>\n${[`Title: ${c.title}`, `Company: ${c.company}`, ...boardLines(c.board)].join("\n")}\n</job>`,
+    ...(c.board?.told ? [`The lines under <job> that start "The employer told them" are answers the person got after the ad was posted. Judge from them as you do from the ad, quoting only what comes after the colon. Where one differs from the ad, it wins; it settles only what it says.`] : []),
     ...(only ? [] : [`<facts>\n${toYaml(facts).trim()}\n</facts>`, `<requirements>\n${requirements.map((r) => `${r.id} [${r.kind}, ${r.importance}] ${r.text}${r.quote ? ` (ad: "${r.quote}")` : " (guessed, not in the ad)"}`).join("\n") || "none"}\n</requirements>`]),
     `<search>\n${toYaml(search).trim()}\n</search>`,
     `<ad>\n${c.adText.trim()}\n</ad>`,
@@ -169,6 +170,8 @@ export interface FitHashes {
   facts: string;
   profile: string;
   prefs: string;
+  /** Changes when the employer's answers do (toldHash); "" when there are none. */
+  told?: string;
   /** The board's places now. Not saved as a hash: only a job judged too far is judged again for a new one. */
   places?: string[];
 }
@@ -198,7 +201,8 @@ export function savedFit(store: Store, person: string, search: string, roleId: n
     person,
     search,
     roleId,
-    hashes: { facts: r.facts_hash, profile: r.profile_hash, prefs: r.prefs_hash },
+    // The two share a column: a fit saved before there were answers has no second part.
+    hashes: { facts: r.facts_hash.split("+")[0]!, told: r.facts_hash.split("+")[1] ?? "", profile: r.profile_hash, prefs: r.prefs_hash },
     fit: JSON.parse(r.fit) as SearchFit,
     band: r.band,
     status: r.status,
@@ -223,6 +227,7 @@ export function fitState(saved: SavedFit | undefined, now: FitHashes, p: Prefere
   const why: string[] = [];
   if (saved.version !== FIT_VERSION) why.push("the question has changed");
   if (saved.hashes.facts !== now.facts) why.push("the job's facts have changed");
+  if ((saved.hashes.told ?? "") !== (now.told ?? "")) why.push("the employer's answers have changed");
   if (saved.hashes.profile !== now.profile) why.push("the profile has changed");
   if (saved.hashes.prefs !== now.prefs) why.push("preferences have changed");
   // The same job advertised somewhere new: too far no longer holds.
@@ -275,7 +280,7 @@ export function saveFit(
         `INSERT INTO search_fits (person, search, role_id, facts_hash, profile_hash, prefs_hash, fit, band, status, by, model, at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (person, search, role_id) DO UPDATE SET facts_hash = excluded.facts_hash, profile_hash = excluded.profile_hash, prefs_hash = excluded.prefs_hash, fit = excluded.fit, band = excluded.band, status = excluded.status, by = excluded.by, model = excluded.model, at = excluded.at, version = excluded.version`,
       )
-      .run(f.person, f.search, f.roleId, f.hashes.facts, f.hashes.profile, f.hashes.prefs, JSON.stringify(f.fit), f.evaluation.band, f.evaluation.status, f.by, f.model ?? null, at, FIT_VERSION);
+      .run(f.person, f.search, f.roleId, f.hashes.told ? `${f.hashes.facts}+${f.hashes.told}` : f.hashes.facts, f.hashes.profile, f.hashes.prefs, JSON.stringify(f.fit), f.evaluation.band, f.evaluation.status, f.by, f.model ?? null, at, FIT_VERSION);
     if (f.quotes) countQuotes(store, f.model ?? f.by, "fit", f.quotes);
   });
   return { person: f.person, search: f.search, roleId: f.roleId, hashes: f.hashes, fit: f.fit, band: f.evaluation.band, status: f.evaluation.status, by: f.by, ...(f.model ? { model: f.model } : {}), at, version: FIT_VERSION };

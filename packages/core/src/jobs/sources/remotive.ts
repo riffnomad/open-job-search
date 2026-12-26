@@ -110,6 +110,17 @@ export function parseSalary(text: string | null | undefined): Pay | undefined {
   return { min, max: max!, currency, ...(period ? { period } : {}) };
 }
 
+const SHORT = { yr: "year", mo: "month", hr: "hour" } as const;
+/** Pay as LinkedIn writes it, "£80K/yr - £95K/yr", put the way pay is read: "£80K - £95K a year". */
+export const plainPay = (s: string): string =>
+  s
+    .trim()
+    .replace(/\/(yr|mo|hr)\b(?=\s*(?:-|–|—|to\b).*\/\1\b)/i, "")
+    .replace(/\/(yr|mo|hr)\b/i, (_, u: string) => ` ${u.toLowerCase() === "hr" ? "an" : "a"} ${SHORT[u.toLowerCase() as keyof typeof SHORT]}`);
+
+/** Pay as people and sites write it, or nothing when it can't be read for sure. */
+export const readPay = (s: string): Pay | undefined => parseSalary(plainPay(s));
+
 /** "full_time" as "Full time". */
 const jobType = (t: string) => {
   const s = t.replace(/[_-]+/g, " ").trim().toLowerCase();

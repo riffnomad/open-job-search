@@ -4,10 +4,11 @@
  * for me), judging with the cost said first, and where to look. Ad text and
  * the AI's words are shown as text, never as HTML.
  */
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { get, post, type Task } from "../api.ts";
 import { GetRegisters, type Register, RegisterCredit, type SponsorAnswer, Sponsors } from "./sponsors.tsx";
 import { GiveText, PasteAd } from "./paste.tsx";
+import { type Told, TheyTold } from "./told.tsx";
 import { WayInLine } from "./waysin.tsx";
 import type { Who } from "../main.tsx";
 import { ErrorBox, Loading, Notice, plural, Tag, TaskView, Title, useAction, useLoad, usageLine, type TagKind } from "../ui.tsx";
@@ -152,7 +153,7 @@ interface Facts {
   contract?: Quoted<string>;
   hours?: Quoted<string>;
   start?: Quoted<string>;
-  pay?: Quoted<PayRange> & { from?: "board" };
+  pay?: Quoted<PayRange> & { from?: "board" | "told" };
   level?: { years?: Quoted<number>; scope?: Quoted<string>; leads?: Quoted<number>; reportsTo?: Quoted<string>; mixed?: Quoted<string> };
   visa?: Quoted<"yes" | "no">;
   languages?: Quoted<string[]>;
@@ -197,6 +198,9 @@ interface JobView extends JobItem {
   evaluation?: Evaluation;
   fit?: Fit;
   handAdded: boolean;
+  /** What the employer told them, and what's worth asking. */
+  told: Told[];
+  toAsk: string[];
   /** No whole ad here, or one they pasted: they can paste it. */
   canPaste?: boolean;
   pasted?: boolean;
@@ -883,9 +887,19 @@ export function Jobs({ who }: { who: Who }) {
 
 // ---- One job ----
 
+/** What the employer told them, so a quote is never put in the ad's mouth. */
+const Said = createContext<Told[]>([]);
+const plain = (s: string) => s.toLowerCase().replace(/[\s"“”'‘’]+/g, " ").trim();
+
 function Quote({ q }: { q?: string }) {
+  const told = useContext(Said);
   if (!q) return null;
-  return <span className="small"> The ad says: “{q}”</span>;
+  return (
+    <span className="small">
+      {" "}
+      {told.some((t) => plain(t.said).includes(plain(q))) ? "They told you" : "The ad says"}: “{q}”
+    </span>
+  );
 }
 
 function FactsList({ f }: { f: Facts }) {
@@ -896,7 +910,7 @@ function FactsList({ f }: { f: Facts }) {
   if (f.contract) rows.push(["Contract", f.contract.value, f.contract.quote]);
   if (f.hours) rows.push(["Hours", f.hours.value, f.hours.quote]);
   if (f.start) rows.push(["Start", f.start.value, f.start.quote]);
-  if (f.pay) rows.push(["Pay", `${payText(f.pay.value)}${f.pay.from ? " (from the job board: the ad's text doesn't say)" : ""}`, f.pay.from ? undefined : f.pay.quote]);
+  if (f.pay) rows.push(["Pay", `${payText(f.pay.value)}${f.pay.from === "board" ? " (from the job board: the ad's text doesn't say)" : ""}`, f.pay.from === "board" ? undefined : f.pay.quote]);
   if (f.level?.years) rows.push(["Experience asked for", plural(f.level.years.value, "year"), f.level.years.quote]);
   if (f.level?.scope) rows.push(["Scope", f.level.scope.value, f.level.scope.quote]);
   if (f.level?.leads) rows.push(["Leads", plural(f.level.leads.value, "person").replace("persons", "people"), f.level.leads.quote]);
@@ -1098,7 +1112,7 @@ export function JobPage({ who, id }: { who: Who; id: string }) {
   const facts = job.facts;
   const fitOf = new Map(job.fit?.requirements.map((r) => [r.id, r]) ?? []);
   return (
-    <>
+    <Said value={job.told}>
       <a className="crumb" href="#/jobs">
         ← Back to jobs
       </a>
@@ -1128,6 +1142,7 @@ export function JobPage({ who, id }: { who: Who; id: string }) {
           <p>{job.leftOut ? `${job.tag === "excluded" ? "Left out: its title has a word this search leaves out" : "Left out by its title: it looks like a different kind of job"}. You can still judge it, or save it.` : job.todo ? `Not judged yet: ${job.todo}.` : job.handAdded ? "Added by hand, with no ad to read." : "Not judged."}</p>
         </Notice>
       )}
+      {!job.handAdded && job.state !== "dismissed" && <TheyTold who={who} id={job.roleId} told={job.told} toAsk={job.toAsk} onDone={reload} />}
       {job.canPaste && !job.pasted && <GiveText who={who} id={job.roleId} again={false} onDone={reload} />}
       {!job.handAdded && job.open && <JudgeOne who={who} job={job} onDone={reload} />}
 
@@ -1228,7 +1243,7 @@ export function JobPage({ who, id }: { who: Who; id: string }) {
         )}
         {job.canPaste && job.pasted && <GiveText who={who} id={job.roleId} again onDone={reload} />}
       </section>
-    </>
+    </Said>
   );
 }
 
