@@ -11,6 +11,7 @@
  *
  * Code only: nothing here asks an AI.
  */
+import { type AgencyAd, postedByAgency, saysClosed } from "./agency.ts";
 import type { Preferences } from "../preferences.ts";
 import { briefHash } from "../profile/brief.ts";
 import { fullestAd, hasFullText, roleWithAds } from "./adtext.ts";
@@ -178,6 +179,10 @@ export interface RoleView {
   board: BoardSays;
   /** The pay the employer told them, or as read from the ad when its facts are current and it gives one; the board's is in `board`. */
   pay?: AdPay;
+  /** Set when a recruitment agency posted it, or likely did. */
+  agency?: AgencyAd;
+  /** The open ad's own words saying it has closed. */
+  saysClosed?: string;
   /** Added by hand for an application made outside ojs (`track add`), with no ad text to read. */
   handAdded: boolean;
   /** What the employer told them about it. */
@@ -261,6 +266,8 @@ export function roleViews(store: Store, o: ViewOptions): Map<number, RoleView> {
       }
     } else if (saved) fit = { state: "stale", why: [factsState === "stale" ? "the job's facts have changed" : "the job's facts are missing"], newPriorities: [] };
     const pay = withBoardPay(factsState === "current" && facts ? facts.facts : { requirements: [], notes: [] }, { places: [], ...(board.told ? { told: board.told } : {}) }).pay?.value;
+    const agency = postedByAgency(role.company, role.ads, o.isOwnBoard);
+    const closed = open ? saysClosed(text) : undefined;
     out.set(id, {
       roleId: id,
       title: role.title,
@@ -279,6 +286,8 @@ export function roleViews(store: Store, o: ViewOptions): Map<number, RoleView> {
       newPriorities: fit.newPriorities,
       fullText: !!ad && hasFullText(ad.job),
       board,
+      ...(agency ? { agency } : {}),
+      ...(closed ? { saysClosed: closed } : {}),
       ...(pay ? { pay } : {}),
       told,
       handAdded: !text && role.ads.every((a) => a.job.source === "self"),

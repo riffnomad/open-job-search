@@ -21,6 +21,12 @@
  * contract type and the closing date. It's one call per job, so it's made only
  * for a job being looked at closely (`details`), never for a whole search.
  * For a job that's gone it answers 200 with every field empty (jobId 0).
+ *
+ * No reply says who posted an ad, but the search can be asked for agencies'
+ * ads only (postedByRecruitmentAgency). So each search is asked a second time
+ * that way, and the ads in both are marked. Checked December 2026: every ad
+ * was either an agency's or an employer's, never both, though a few agencies
+ * list themselves as employers.
  */
 import { z } from "zod";
 import { decodeEntities, htmlToText } from "../html.ts";
@@ -180,18 +186,14 @@ async function search(query: SearchQuery, opts: SearchOptions = {}): Promise<Sea
   const what = "Reed";
   const auth = `Basic ${btoa(`${key}:`)}`;
 
-  const jobs: Job[] = [];
-  let total = 0;
-  /** Entries read, ads or not: what tells us whether we stopped before the end. */
-  let seen = 0;
-  for (let page = 0; seen < limit; page++) {
-    if (page > 0 && pause > 0) await sleep(pause);
+  const getPage = async (skip: number, agenciesOnly = false) => {
     const params = new URLSearchParams();
     if (query.what.trim()) params.set("keywords", query.what.trim());
     // Reed searches 10 miles round the place unless told otherwise; we keep its default.
     if (query.where?.trim()) params.set("locationName", query.where.trim());
     params.set("resultsToTake", String(perPage));
-    params.set("resultsToSkip", String(seen));
+    params.set("resultsToSkip", String(skip));
+    if (agenciesOnly) params.set("postedByRecruitmentAgency", "true");
     let raw: unknown;
     try {
       raw = await getJson(`${API}?${params}`, what, opts, { authorization: auth });
@@ -202,15 +204,40 @@ async function search(query: SearchQuery, opts: SearchOptions = {}): Promise<Sea
     if (raw === null) throw new SourceError(`${what} has no such search (404)`);
     const parsed = ReedPage.safeParse(raw);
     if (!parsed.success) throw new SourceError(`${what} sent jobs in a shape we don't recognise`);
-    if (page === 0) total = parsed.data.totalResults ?? 0;
-    const list = parsed.data.results.slice(0, limit - seen);
+    return parsed.data;
+  };
+
+  const jobs: Job[] = [];
+  let total = 0;
+  /** Entries read, ads or not: what tells us whether we stopped before the end. */
+  let seen = 0;
+  for (let page = 0; seen < limit; page++) {
+    if (page > 0 && pause > 0) await sleep(pause);
+    const got = await getPage(seen);
+    if (page === 0) total = got.totalResults ?? 0;
+    const list = got.results.slice(0, limit - seen);
     seen += list.length;
     for (const item of list) {
       const r = ReedJob.safeParse(item);
       const job = r.success ? toJob(r.data) : undefined;
       if (job) jobs.push(job);
     }
-    if (parsed.data.results.length < perPage || seen >= total) break;
+    if (got.results.length < perPage || seen >= total) break;
+  }
+  // The same search, agencies' ads only, in the same order: no more pages than were read above.
+  const byId = new Map(jobs.map((j) => [j.id, j]));
+  try {
+    for (let skip = 0; jobs.length && skip < seen; skip += perPage) {
+      if (pause > 0) await sleep(pause);
+      const { results } = await getPage(skip, true);
+      for (const item of results) {
+        const job = byId.get(`reed:gb:${(item as { jobId?: unknown } | null)?.jobId}`);
+        if (job) job.agency = true;
+      }
+      if (results.length < perPage) break;
+    }
+  } catch {
+    // Who posted them is an extra: the jobs are still good without it.
   }
   return {
     source: "reed",

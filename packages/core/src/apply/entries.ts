@@ -327,7 +327,8 @@ export interface PackAim {
 }
 
 export interface EvidencePack {
-  job: { roleId: number; title: string; company: string };
+  /** `agency`: a recruitment agency posted it, or likely did, and why we think so. */
+  job: { roleId: number; title: string; company: string; agency?: string };
   /** Set when it's a CV to give out, not one for a job: `job` is then empty. */
   aim?: PackAim;
   facts: FixedFacts;
@@ -356,10 +357,14 @@ export function evidencePack(p: Profile, job: EvidencePack["job"], o: { facts?: 
   return { job, ...(o.aim ? { aim: o.aim } : {}), facts: fixedFacts(p), entries, requirements: matched, gaps, gates, choices, writingSamples: p.writingSamples };
 }
 
+/** For any AI writing about a job an agency posted: the company given isn't who they'd work for. */
+export const agencyLine = (job: EvidencePack["job"]): string =>
+  job.agency ? `About ${job.company}: ${job.agency} Unless the ad itself names ${job.company} as the employer, ${job.company} is only advertising the job: write of "the role you're advertising", never of joining or working for ${job.company}, and never guess who the employer is.` : "";
+
 /** The pack as the writer reads it: entries by role, requirements with their entries, gaps, and the rules. */
 export function packText(pack: EvidencePack): string {
   const about = !pack.aim
-    ? [`Job ${pack.job.roleId}: ${pack.job.title} at ${pack.job.company}`]
+    ? [`Job ${pack.job.roleId}: ${pack.job.title} at ${pack.job.company}`, ...(pack.job.agency ? [agencyLine(pack.job)] : [])]
     : [pack.aim.work ? `The kind of work they want next (not work they've necessarily done): ${pack.aim.work}` : "An all-round CV, for no kind of work in particular", ...(pack.aim.leadWith?.length ? [`What they'd like to lead with: ${pack.aim.leadWith.join("; ")}`] : [])];
   const lines: string[] = [...about, ""];
   lines.push("## Entries (cite these by id; nothing else may be claimed)");

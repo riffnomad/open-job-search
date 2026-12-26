@@ -135,7 +135,9 @@ export async function readFullAd(store: Store, roleId: number, o: FullAdOptions)
  * The ad as saved again by a later fetch, keeping the whole text read before
  * when the fetch sends only its start (or none).
  */
-export function keepReadText(saved: Job | undefined, fresh: Job): Job {
+export function keepReadText(saved: Job | undefined, found: Job): Job {
+  // Who posted it is asked separately, and that can fail one time and not the next.
+  const fresh: Job = saved?.agency && !found.agency ? { ...found, agency: true } : found;
   if (!saved?.textReadAt || hasFullText(fresh) || !hasFullText(saved)) return fresh;
   const { partialText: _, ...rest } = fresh;
   return {

@@ -151,6 +151,37 @@ describe("finding the form", () => {
     expect((await findForm([job({})], site({ [lever]: `<a href="/acme/1/start">Apply</a>`, [`${lever}/start`]: FORM }))).form!.url).toBe(`${lever}/start`);
   });
 
+  test("a page that opens but says the job is over, or has left it for the company's list, counts as gone", async () => {
+    const ad = "https://careers.example/jobs/123-chef";
+    const at = (url: string, source = "adzuna") => [job({ source, id: `${source}:gb:1`, url })];
+    const says = (html: string) => findForm(at(ad), site({ [ad]: html })).then((r) => r.tried[0]!);
+
+    expect(await says("<h1>Chef</h1><p>Sorry, this job has expired.</p>")).toMatchObject({ gone: true, why: "the ad's page says it has closed: “Sorry, this job has expired.”" });
+    expect((await says("<h1>Chef</h1><p>Once this job is filled, we'll take the ad down.</p>")).gone).toBeUndefined();
+    // Words in a script are for when they're needed, not said to anyone.
+    expect((await says(`<h1>Chef</h1><script>const t = "This job has expired"</script>`)).gone).toBeUndefined();
+    // Drawn by JavaScript: read once a browser has loaded it.
+    const render = async () => "<p>The page you are looking for doesn't exist.</p>";
+    expect((await findForm(at(ad), { ...site({ [ad]: "<div id=root></div>" }), render })).tried).toMatchObject([{ gone: true }]);
+    // A working form beats what the page says elsewhere.
+    expect((await findForm(at(ad), site({ [ad]: `<p>This job has expired</p>${FORM}` }))).form).toBeDefined();
+    // Reed's answer for an expired ad.
+    expect((await findForm(at(ad), site({ [ad]: { status: 410 } }))).tried).toMatchObject([{ gone: true, why: "the ad's page is gone, so the job may have closed" }]);
+
+    const moves = (from: string, to: string, page: string) => {
+      const f = (async (u: string) => (u === from ? new Response(null, { status: 302, headers: { location: to } }) : new Response(page, { headers: { "content-type": "text/html" } }))) as unknown as typeof fetch;
+      return findForm(at(from), { fetch: f });
+    };
+    expect((await moves("https://apply.workable.com/acme/j/0A1B2C/", "/acme/?not_found=true", "<h1>Jobs</h1>")).tried).toMatchObject([{ gone: true, why: expect.stringContaining("list of jobs") }]);
+    // Only the title dropped from the address: still the ad.
+    expect((await moves("https://careers.example/jobs/123/chef", "/jobs/123", FORM)).form).toBeDefined();
+
+    // Greenhouse says it's gone: its page isn't asked.
+    const gh = site({});
+    expect((await findForm([job({ id: "greenhouse:acme:7", source: "greenhouse", url: "https://job-boards.greenhouse.io/acme/jobs/7" })], gh)).tried).toEqual([{ step: "api", found: false, gone: true, why: "Greenhouse no longer lists this job" }]);
+    expect(gh.asked).toHaveLength(1);
+  });
+
   test("what went wrong is kept until there's a form", async () => {
     const dir = await mkdtemp(join(tmpdir(), "ojs-form-"));
     expect(await readLooked(dir)).toBeUndefined();

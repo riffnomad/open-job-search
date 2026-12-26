@@ -17,7 +17,9 @@ import { applicationDir, isReady, latest, markSent, readChoices, readSent, recor
 import { parseDay, today, tracked } from "./apply/track.ts";
 import { noteKnown } from "./apply/due.ts";
 import { spoken } from "./apply/note.ts";
+import { postedByAgency } from "./jobs/agency.ts";
 import { roleWithAds, type RoleAd } from "./jobs/adtext.ts";
+import { isOwnBoard } from "./jobs/index.ts";
 import { savedFacts } from "./jobs/rolefacts.ts";
 import { savedFit } from "./jobs/searchfit.ts";
 import { sightingOf } from "./jobs/companies.ts";
@@ -61,7 +63,8 @@ export async function applicationSetup(store: Store, w: SearchWho, roleId: numbe
   const fit = savedFit(store, w.person, w.search, r.roleId);
   const dir = applicationDir(personDir(w.env, w.person), w.search, r.roleId, r.company);
   const role = { roleId: r.roleId, title: r.title, company: r.company };
-  const pack = evidencePack(profile, role, { ...(facts ? { facts: facts.facts } : {}), ...(fit ? { fit: fit.fit } : {}), choices: o.choices ?? (await readChoices(dir)) });
+  const agency = postedByAgency(r.company, r.ads, isOwnBoard);
+  const pack = evidencePack(profile, { ...role, ...(agency ? { agency: agency.why } : {}) }, { ...(facts ? { facts: facts.facts } : {}), ...(fit ? { fit: fit.fit } : {}), choices: o.choices ?? (await readChoices(dir)) });
   return { person: w.person, search: w.search, role, dir, pack, profile, ads: r.ads, adText: r.ads[0]?.job.description ?? "", factsRead: !!facts, fitJudged: !!fit };
 }
 

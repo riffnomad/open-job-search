@@ -35,6 +35,8 @@ interface JobItem {
   why?: string;
   open: boolean;
   tag: string;
+  /** A recruitment agency posted it, or likely did. */
+  agency?: { sure: boolean; says: string };
   /** Not judged because its title is a different kind of job. */
   leftOut?: true;
   places: string[];
@@ -376,7 +378,7 @@ function JobCard({ who, job, reasons, onDone }: { who: Who; job: JobItem; reason
         ) : null}{" "}
         {job.state === "saved" && <Tag kind="good">Saved</Tag>}
         {job.state === "applied" && <Tag kind="good">Applied</Tag>}
-        {job.state === "new" && <Tag kind="info">New</Tag>}
+        {job.state === "new" && <Tag kind="info">New</Tag>} {job.agency && <Tag>{job.agency.sure ? "Agency" : "Likely an agency"}</Tag>}
       </p>
       {job.blocker && <p>{job.blocker}</p>}
       {job.tooFar && <p>Too far: {job.tooFar.replace(/\.$/, "")}.</p>}
@@ -1119,6 +1121,7 @@ export function JobPage({ who, id }: { who: Who; id: string }) {
       <Title>{job.title}</Title>
       <p className="lead">{job.company}</p>
       {wherePay(job) && <p>{wherePay(job)}</p>}
+      {job.agency && <p>{job.agency.says}</p>}
       {job.notes.map((n) => (
         <Notice kind="warning" key={n}>
           <p>{n}</p>
@@ -1157,7 +1160,7 @@ export function JobPage({ who, id }: { who: Who; id: string }) {
             </p>
           )}
           <Sponsors who={who} company={job.company} answers={job.sponsor ?? []} onDone={reload} />
-          {!!job.sponsor?.length && <p className="small">If a recruitment agency posted this, it's the employer's licence that counts, not the agency's.</p>}
+          {!!job.sponsor?.length && <p className={job.agency ? "" : "small"}>{job.agency ? `This looks like an agency's ad. It's the employer's licence that counts, not ${job.company}'s, so ask who the employer is.` : "If a recruitment agency posted this, it's the employer's licence that counts, not the agency's."}</p>}
           <GetRegisters who={who} registers={job.registers} onDone={reload} />
           {!!job.sponsor?.length && <RegisterCredit registers={job.registers} />}
         </section>

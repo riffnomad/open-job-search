@@ -66,7 +66,10 @@ import {
   adTextHash,
   briefHash,
   hasFullText,
+  AGENCY_MEANS,
   isOwnBoard,
+  postedByAgency,
+  saysClosed,
   loadProfile,
   profileBrief,
   readFullAd,
@@ -788,7 +791,9 @@ function itemLines(v: RoleView): string[] {
   const notes: string[] = [];
   if (v.state.state === "saved") notes.push(`saved ${v.state.at?.slice(0, 10) ?? ""}`.trim());
   if (v.state.state === "dismissed") notes.push(`dismissed${v.state.reason ? `: ${DISMISS_REASONS[v.state.reason].says}` : ""}${v.state.why ? ` (${v.state.why})` : ""}`);
-  if (!v.open) notes.push(`the ad closed ${v.closedAt?.slice(0, 10) ?? ""}`.trim());
+  if (v.agency) notes.push(v.agency.sure ? "agency's ad" : "likely an agency's ad");
+  if (v.saysClosed) notes.push(`the ad says it has closed: "${v.saysClosed}"`);
+  else if (!v.open) notes.push(`the ad closed ${v.closedAt?.slice(0, 10) ?? ""}`.trim());
   else if (v.closesAt) notes.push(v.closesAt < new Date().toISOString().slice(0, 10) ? `closing date ${v.closesAt} has passed` : `closes ${v.closesAt}`);
   else if (v.age.stale) notes.push(`may be filled: first seen ${v.age.days} days ago`);
   return [first.join(" · "), ...(notes.length ? [notes.join(" · ")] : [])];
@@ -908,6 +913,8 @@ function showTriage(r: Read, t: Triage, groups: Shown[], st: { person: string; s
         ...(view.state.why ? { stateWhy: view.state.why } : {}),
         age: view.age,
         open: view.open,
+        ...(view.agency ? { agency: view.agency } : {}),
+        ...(view.saysClosed ? { saysClosed: view.saysClosed } : {}),
         ...(e
           ? { band: e.band, status: e.status, confidence: e.confidence.level, ...(e.fit ? { fit: fitCounts(view.current!.fit) } : {}) }
           : { needs: todoFor(view) ?? null, ...(view.oldBand ? { oldBand: view.oldBand } : {}) }),
@@ -1126,10 +1133,14 @@ async function showCommand(args: string[], f: Flags, out: Out): Promise<void> {
           : read.result === "no text"
             ? `Asked ${read.adId.split(":")[0]} for the whole ad: it had no text.`
             : `Couldn't read the whole ad from ${read.adId.split(":")[0]}: ${read.why}`;
+    const agency = postedByAgency(role.company, role.ads, isOwnBoard);
+    const closedSays = ad && !ad.closedAt ? saysClosed(text) : undefined;
     const textNote = !ad ? "No ads saved for this job." : full ? "" : text ? "Only the start of the ad: judge it with low confidence, or open the link." : "No ad text from these sources: open the link to read it.";
     const human = [
       `${role.title} at ${role.company}  (job ${role.roleId})`,
       `  ${[places.slice(0, 3).join("; ") || "no location given", pay, `first seen ${role.firstSeen.slice(0, 10)} (${age.days} day${age.days === 1 ? "" : "s"} ago${age.stale ? ", likely stale" : ""})`, closesAt ? `closes ${closesAt}` : ""].filter(Boolean).join(" · ")}`,
+      ...(agency ? [`  ${agency.why} ${AGENCY_MEANS}`] : []),
+      ...(closedSays ? [`  The ad says it has closed: "${closedSays}"`] : []),
       "  Ads:",
       ...ads.map((a) => `    ${a.source.padEnd(16)}${a.closedAt ? `closed ${a.closedAt.slice(0, 10)}` : "open".padEnd(17)}  ${a.url}`),
       ...(readLine ? ["", `  ${readLine}`] : []),
@@ -1146,6 +1157,8 @@ async function showCommand(args: string[], f: Flags, out: Out): Promise<void> {
       lastSeen: role.lastSeen,
       age,
       ...(closesAt ? { closesAt } : {}),
+      ...(agency ? { agency } : {}),
+      ...(closedSays ? { saysClosed: closedSays } : {}),
       ads,
       text: ad ? { adId: ad.job.id, source: ad.job.source, full, hash: adTextHash(text), text } : null,
       ...(read ? { read } : {}),

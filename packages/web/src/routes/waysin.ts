@@ -73,7 +73,7 @@ function jobLine(w: JobWayIn) {
   return { roleId: w.roleId, title: w.title, company: w.company, ...(w.band ? { band: w.band } : {}), saved: w.saved, people: people.map((p) => p.name), worked: worked.length > 0, toSettle: toSettle(w).length };
 }
 
-const jobView = (w: JobWayIn, contacts: Contact[]) => ({ roleId: w.roleId, title: w.title, company: w.company, ...(w.band ? { band: w.band } : {}), saved: w.saved, ...wayView(w, contacts) });
+const jobView = (w: JobWayIn, contacts: Contact[]) => ({ roleId: w.roleId, title: w.title, company: w.company, ...(w.band ? { band: w.band } : {}), saved: w.saved, ...(w.agency ? { agency: w.agency } : {}), ...wayView(w, contacts) });
 
 function wayView(w: WayIn, contacts: Contact[]) {
   const byId = new Map(contacts.map((c) => [c.id, c]));
