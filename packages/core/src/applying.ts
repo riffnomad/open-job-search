@@ -28,6 +28,7 @@ import { SourceError } from "./jobs/source.ts";
 import { type Store, storePath } from "./jobs/store.ts";
 import type { SearchWho } from "./judging.ts";
 import type { LLMProvider } from "./llm/types.ts";
+import { languageText } from "./profile/schema.ts";
 import { checkNote, offerKnown } from "./offers/drafts.ts";
 import { offerDraftContext } from "./offers/store.ts";
 import { personDir, profileDir, searchesDir } from "./paths.ts";
@@ -86,7 +87,7 @@ export function formFacts(p: Profile): { question: string; answer?: string }[] {
     { question: "Where they're based", ...(d.basics.location ? { answer: d.basics.location } : {}) },
     ...d.eligibility.securityClearance.map((c) => ({ question: `Security clearance (${c.country})`, answer: `${c.level}${c.active ? "" : ", lapsed"}` })),
     ...d.eligibility.constraints.map((c) => ({ question: `Limit: ${c.kind}`, answer: c.note })),
-    ...(d.languages.length ? [{ question: "Languages", answer: d.languages.map((l) => `${l.language} (${l.level})`).join(", ") }] : []),
+    ...(d.languages.length ? [{ question: "Languages", answer: d.languages.map(languageText).join(", ") }] : []),
     { question: "Years of experience in paid roles", answer: `${Math.round(yearsWorked(p))} (for years in one skill, count the roles that show it, and ask them)` },
   ];
 }

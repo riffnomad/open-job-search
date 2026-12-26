@@ -141,12 +141,12 @@ describe("screen 3: a CV, read and checked before anything is written", () => {
     }
     expect(t.status).toBe("done");
 
-    const plan = await json<{ files: { file: string; action: string; added: string[]; hash: string }[]; profileYaml?: { filled: string[]; hash: string } }>(call(`/api/import/plan?person=sam-taylor&task=${task}`));
+    const plan = await json<{ files: { file: string; action: string; added: string[]; guesses: { guess: string; because?: string }[]; hash: string }[]; profileYaml?: { filled: string[]; hash: string } }>(call(`/api/import/plan?person=sam-taylor&task=${task}`));
     expect(plan.files).toHaveLength(1);
     const role = plan.files[0]!;
     expect(role.action).toBe("create");
     expect(role.added.some((l) => l.includes("Cut late dispatches by 20%"))).toBe(true);
-    expect(role.added.some((l) => l.startsWith("To confirm:"))).toBe(true);
+    expect(role.guesses).toEqual([{ guess: "Trained new starters", because: "a supervisor of 8" }]);
     expect(plan.profileYaml?.filled).toContain("basics.name");
 
     // A hash that no longer matches what would be written (the profile changed) writes nothing.
@@ -244,12 +244,13 @@ describe("screen 5: the profile, edited safely", () => {
   });
 
   test("guesses from every role in one list; one confirmed in their words, one rejected, each in history", async () => {
-    type G = { file: string; hash: string; name: string; id: string; text: string; headings: string[]; home: string };
+    type G = { file: string; hash: string; name: string; id: string; guess: string; because?: string; headings: string[]; home: string };
     const list = async () => (await json<{ guesses: G[] }>(call("/api/profile?person=sam-taylor"))).guesses;
     const before = await list();
     expect(before.length).toBeGreaterThan(0);
     const g = before[0]!;
     expect(g.name).toBe("Acme Logistics");
+    expect(g).toMatchObject({ guess: "Trained new starters", because: "a supervisor of 8" });
     expect(g.headings).not.toContain("To confirm");
     expect(g.headings).toContain(g.home);
 
@@ -259,7 +260,7 @@ describe("screen 5: the profile, edited safely", () => {
     const text = readFileSync(join(root, "data", "sam-taylor", "profile", g.file), "utf8");
     expect(text).toContain(`## ${g.home}`);
     expect(text).toContain("- Checked by me [you]");
-    expect(text).not.toContain(g.text);
+    expect(text).not.toContain(g.guess);
     // The old hash is out of date now: refused, nothing changed.
     expect((await call("/api/profile/guess", { json: { person: "sam-taylor", file: g.file, expectHash: g.hash, id: g.id, confirm: false } })).status).toBe(409);
 
@@ -268,7 +269,7 @@ describe("screen 5: the profile, edited safely", () => {
     if (after.length) {
       const next = after[0]!;
       expect((await json<{ saved: boolean }>(call("/api/profile/guess", { json: { person: "sam-taylor", file: next.file, expectHash: next.hash, id: next.id, confirm: false } }))).saved).toBe(true);
-      expect(readFileSync(join(root, "data", "sam-taylor", "profile", next.file), "utf8")).not.toContain(next.text);
+      expect(readFileSync(join(root, "data", "sam-taylor", "profile", next.file), "utf8")).not.toContain(next.guess);
     }
     expect((await call("/api/profile/guess", { json: { person: "sam-taylor", file: "profile.yaml", expectHash: "x", id: "0:0" } })).status).toBe(400);
   });

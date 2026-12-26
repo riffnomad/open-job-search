@@ -301,9 +301,24 @@ const LIMITS: [string, string][] = [
 ];
 const DATE_HINT = "For example 2021 or 2021-03";
 
+/** "Go, AWS (ECS, RDS)" as a list: a comma inside brackets doesn't split. */
+const skillList = (v: unknown): string[] =>
+  String(v ?? "")
+    .split(/,(?![^(]*\))/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+const OUTSIDE: [string, string][] = [
+  ["project", "A project"],
+  ["talk", "A talk or writing"],
+  ["volunteering", "Volunteering"],
+  ["award", "An award"],
+];
+
 /** Your details: everything in profile.yaml, as a form. */
 export function DetailsForm({ who, view, onDone }: { who: Who; view: FileView; onDone: (message?: string) => void }) {
-  const f = useDraft(view.details ?? {});
+  const d = view.details ?? {};
+  const f = useDraft({ ...d, skills: ((d.skills as string[] | undefined) ?? []).join(", ") });
   return (
     <Ctx.Provider value={f}>
       <form className="form" onSubmit={(e) => e.preventDefault()} noValidate>
@@ -330,6 +345,27 @@ export function DetailsForm({ who, view, onDone }: { who: Who; view: FileView; o
           />
         </Group>
 
+        <Group title="Skills" about="Skills you have that aren't tied to one job. They can go in a CV's list of skills. To say where you used one, add it to that job.">
+          <div className="fields">
+            <TextField path={["skills"]} label="Skills" hint="Separated by commas" wide />
+          </div>
+        </Group>
+
+        <Group title="Outside work" about="Personal and open-source projects, talks, volunteering, awards. They count: they can go in your CVs and letters.">
+          <Rows
+            path={["outsideWork"]}
+            title="What you've done"
+            thing="thing"
+            empty={{ kind: "project", text: "" }}
+            render={(row) => (
+              <>
+                <ChoiceField path={[...row, "kind"]} label="Kind" choices={OUTSIDE} />
+                <TextField path={[...row, "text"]} label="What it was" hint='For example "Code Club mentor at a primary school, 2019 to 2021"' wide />
+              </>
+            )}
+          />
+        </Group>
+
         <Group title="Languages">
           <Rows
             path={["languages"]}
@@ -339,7 +375,7 @@ export function DetailsForm({ who, view, onDone }: { who: Who; view: FileView; o
             render={(row) => (
               <>
                 <TextField path={[...row, "language"]} label="Language" />
-                <ChoiceField path={[...row, "level"]} label="How well" choices={LEVELS} />
+                <ChoiceField path={[...row, "level"]} label="How well" choices={LEVELS} blank="Not said" />
               </>
             )}
           />
@@ -442,7 +478,7 @@ export function DetailsForm({ who, view, onDone }: { who: Who; view: FileView; o
           </div>
         </Group>
 
-        <ReviewSave who={who} view={view} payload={() => ({ details: f.draft })} changed={f.changed} dirty={f.changed > 0} onErrors={f.onErrors} onDone={onDone} />
+        <ReviewSave who={who} view={view} payload={() => ({ details: { ...f.draft, skills: skillList(f.draft.skills) } })} changed={f.changed} dirty={f.changed > 0} onErrors={f.onErrors} onDone={onDone} />
       </form>
     </Ctx.Provider>
   );
@@ -500,12 +536,8 @@ export function EntryForm({ who, view, onDone }: { who: Who; view: FileView; onD
     requestAnimationFrame(() => document.getElementById(`line-${k}`)?.focus());
   };
   const payload = () => {
-    const skills = String(f.draft.skills ?? "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
     return {
-      details: { ...f.draft, skills },
+      details: { ...f.draft, skills: skillList(f.draft.skills) },
       lines: lines.map((l) => ({ ...(l.id ? { id: l.id } : {}), section: l.section, text: l.text, ...(l.confirm ? { confirm: true } : {}) })),
     };
   };
@@ -579,7 +611,7 @@ export function EntryForm({ who, view, onDone }: { who: Who; view: FileView; onD
                       {l.sourceLabel ? <Tag kind={SOURCE_TAG[l.source ?? ""] ?? "neutral"}>{l.sourceLabel}</Tag> : <Tag kind="good">New, yours</Tag>}
                       {l.source === "inferred" && (
                         <span className="inline-check">
-                          <input id={`ok-${l.key}`} type="checkbox" checked={Boolean(l.confirm)} onChange={(e) => changeLine(l.key, { confirm: e.target.checked, ...(e.target.checked && HOLDING.includes(l.section.toLowerCase()) ? { section: headings.find((x) => !HOLDING.includes(x.toLowerCase())) ?? l.section } : {}) })} />
+                          <input id={`ok-${l.key}`} type="checkbox" checked={Boolean(l.confirm)} onChange={(e) => changeLine(l.key, { confirm: e.target.checked, ...(e.target.checked ? { text: l.text.replace(/\s*\(because: .+\)$/, "") } : {}), ...(e.target.checked && HOLDING.includes(l.section.toLowerCase()) ? { section: headings.find((x) => !HOLDING.includes(x.toLowerCase())) ?? l.section } : {}) })} />
                           <label htmlFor={`ok-${l.key}`}>This is right</label>
                         </span>
                       )}

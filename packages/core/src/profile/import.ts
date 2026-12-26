@@ -19,6 +19,7 @@ import { normalizeDate } from "./dates.ts";
 import { PROFILE_FILE, ROLES_DIR, type Profile } from "./load.ts";
 import {
   appendBullets,
+  guessLine,
   matchPosition,
   newProfileFile,
   parseProfileFile,
@@ -32,7 +33,7 @@ import {
   type RoleFile,
   type Source,
 } from "./role-file.ts";
-import { LANGUAGE_LEVELS } from "./schema.ts";
+import { LANGUAGE_LEVELS, OUTSIDE_KINDS, type OutsideKind } from "./schema.ts";
 import { PROFILE_YAML_TEMPLATE, writeProfileText } from "./store.ts";
 
 // What the AI returns. Dates are free text here (CVs write them every way)
@@ -49,6 +50,18 @@ const Line = z.union([
       .describe("Title of the position this line is listed under, exactly as in positions. Use when the role has more than one position."),
   }),
 ]);
+
+/** A guess, apart from why it was made. Plain text still reads: agents may send it. */
+const Guess = z.union([
+  z.object({
+    guess: z.string().describe("The guess alone, as a plain statement of their work that would stand as a CV line if it's true. No \"probably\", no reason."),
+    because: z.string().describe("What in the CV suggests it, in a few words"),
+  }),
+  z.string(),
+]);
+
+/** What's on a CV outside its jobs. The last three are read so they can be shown, not kept. */
+const ELSEWHERE_KINDS = [...OUTSIDE_KINDS, "summary", "interest", "other"] as const;
 
 export const ExtractedCv = z.object({
   basics: z.object({
@@ -78,7 +91,7 @@ export const ExtractedCv = z.object({
       achievements: z.array(Line).default([]).describe("Results and achievements, as stated"),
       projects: z.array(z.object({ name: z.string(), bullets: z.array(Line) })).default([]),
       inferred: z
-        .array(z.string())
+        .array(Guess)
         .default([])
         .describe("Things that seem likely but the CV does not actually say. The user will confirm or reject them."),
     }),
@@ -95,7 +108,12 @@ export const ExtractedCv = z.object({
     )
     .default([]),
   certifications: z.array(z.object({ name: z.string(), issuer: z.string().optional(), date: z.string().optional() })).default([]),
-  languages: z.array(z.object({ language: z.string(), level: z.enum(LANGUAGE_LEVELS).optional() })).default([]),
+  languages: z.array(z.object({ language: z.string(), level: z.enum(LANGUAGE_LEVELS).optional().describe("Only when the CV says how well. Never guess it") })).default([]),
+  skills: z.array(z.string()).default([]).describe("Every skill and tool in the CV's own skills section, one each, in its words, whether or not a job shows it"),
+  outside: z
+    .array(z.object({ kind: z.enum(ELSEWHERE_KINDS), text: z.string().describe("The whole line, in the CV's words, with its name and dates") }))
+    .default([])
+    .describe("Everything outside the jobs: personal and open-source projects, talks and writing (talk), volunteering, awards, the summary at the top, interests, and any line that fits nowhere else (other)"),
 });
 export type ExtractedCv = z.infer<typeof ExtractedCv>;
 type Line = z.infer<typeof Line>;
@@ -111,7 +129,9 @@ Rules:
 - Only what the CV states. Keep the CV's own wording. Keep each CV bullet as one bullet; don't split a line into fragments. Never embellish, strengthen, or add detail.
 - Numbers exactly as written. Never estimate or round.
 - Set "type" (full-time, part-time, contract...) only if the CV says it.
-- "inferred" is for useful guesses about the person's own work that the CV implies but doesn't state, with the reason (e.g. "Probably trained new starters, as a supervisor of 8"). Not facts about the company or its industry. Never put a guess in the other lists.
+- "inferred" is for useful guesses about the person's own work that the CV implies but doesn't state. "guess" is the statement alone ("Trained new starters"); "because" is the reason ("supervised a team of 8"). Not facts about the company or its industry. Never guess that a skill listed on its own was used in a job. Never put a guess in the other lists.
+- Leave nothing out. Skills listed on their own go in the top-level "skills". Certificates, licences and registrations always go in "certifications", wherever the CV lists them. A line that fits nowhere else goes in "outside".
+- "roles" are only for work done for an employer or clients, or running their own business. Personal and open-source projects, talks and volunteering listed apart from the jobs go in "outside": never make a role of them.
 - One entry per employer stint. Promotions at the same employer are several positions in one role. Then give each line the position it's listed under ({ "text", "position" }), with the title exactly as in positions.
 - Include every job, including ones outside the person's main field (bar work, retail, trades). Don't judge relevance.
 - Never "he" or "she", or anything else about who they are: write guesses without a pronoun, or with "they".
@@ -151,6 +171,42 @@ export async function extractCvCached(
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await writeFile(path, JSON.stringify(extracted), { mode: 0o600 });
   return { extracted, cached: false };
+}
+
+/** Words of a CV's headings, and words too common to say anything was read. */
+const HEADING_WORDS = new Set(
+  "about achievements additional and awards background career certificates certifications contact curriculum cv details education employment experience history hobbies information interests key languages licences me memberships objective of on open other page personal phone email address present professional profile projects publications qualifications references request available resume side skills source statement summary talks technical tools training vitae volunteering work writing".split(" "),
+);
+const COMMON = new Set("a an and as at by for from i in is it my of on or our some the to uk was we were with present".split(" "));
+const MAX_LEFT = 30;
+
+const wordsIn = (s: string) => (s.toLowerCase().match(/[\p{L}\p{N}+#%]+(?:\.[\p{L}\p{N}]+)*/gu) ?? []);
+const stringsIn = (v: unknown): string[] => (typeof v === "string" ? [v] : v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => (k === "inferred" ? [] : stringsIn(x))) : []);
+
+/**
+ * What's on the CV and not in what was read from it, by code: a line, or one
+ * item of a list, when a good part of its words appear nowhere in the
+ * reading. Guesses don't count as read. For the person to look over: it can't
+ * tell a missed fact from a page footer.
+ */
+export function leftBehind(text: string, extracted: ExtractedCv): string[] {
+  const have = new Set(wordsIn(stringsIn(extracted).join(" ")));
+  const out: string[] = [];
+  for (const raw of text.split("\n")) {
+    if (/^#{1,6} /.test(raw)) continue;
+    const line = raw.replace(/^[\s\-*•·–]+/, "").trim();
+    // "Go, Python, AWS (ECS, RDS)" is a list, each item on its own; a sentence with commas isn't.
+    const items = line.split(/[,;|•·](?![^(]*\))/).map((s) => s.trim()).filter(Boolean);
+    const list = items.length > 1 && items.every((s) => s.split(/\s+/).length <= 4);
+    for (const part of list ? items : [line]) {
+      const all = wordsIn(part);
+      if (all.every((w) => HEADING_WORDS.has(w) || /^\d{1,2}$/.test(w))) continue;
+      const words = all.filter((w) => !COMMON.has(w));
+      const missing = words.filter((w) => !have.has(w));
+      if (missing.length && missing.length / words.length >= 0.4 && !out.includes(part)) out.push(part);
+    }
+  }
+  return out.slice(0, MAX_LEFT);
 }
 
 export interface PlannedFile {
@@ -292,7 +348,8 @@ export function planImport(profile: Profile, extracted: ExtractedCv, source: Sou
     add("What I owned", role.owned, source);
     for (const p of role.projects) add("Projects", p.bullets, source, p.name.trim() || "Untitled project");
     add("Achievements", role.achievements, source);
-    add("To confirm", role.inferred, { kind: "inferred", from: source.kind === "inferred" ? source.from : source.kind });
+    // The same CV read again words its guesses differently: with nothing else new, they'd only repeat ones already settled.
+    if (!existingEntry || added.length || frontMatterChanges.length) add("To confirm", role.inferred.map((g) => (typeof g === "string" ? g : g.guess.trim() ? guessLine(g.guess, g.because) : "")), { kind: "inferred", from: source.kind === "inferred" ? source.from : source.kind });
 
     if (!existingEntry || added.length || frontMatterChanges.length) {
       const text = renderProfileFile(doc);
@@ -301,13 +358,26 @@ export function planImport(profile: Profile, extracted: ExtractedCv, source: Sou
     }
   }
 
-  const yaml = planProfileYaml(profile, extracted, profileYamlText);
+  const yaml = planProfileYaml(profile, extracted, plan.skipped, profileYamlText);
   if (yaml) plan.profileYaml = yaml;
   return plan;
 }
 
-/** Fill only what's empty in profile.yaml; add education, certifications and languages not already there. Keeps comments. */
-function planProfileYaml(profile: Profile, ex: ExtractedCv, existingText?: string): ImportPlan["profileYaml"] {
+const NOT_KEPT: Record<Exclude<(typeof ELSEWHERE_KINDS)[number], OutsideKind>, string> = {
+  summary: "a CV's summary isn't kept, because each new CV gets its own. If it says something your jobs don't, add that to the job",
+  interest: "interests aren't kept, because nothing here uses them",
+  other: "there's nowhere in a profile for this. If it matters, add it to the job it belongs to",
+};
+
+/** An address as a CV writes it ("github.com/sam"), whole; undefined when it isn't one. */
+function wholeUrl(raw: string): string | undefined {
+  const t = raw.trim();
+  const url = /^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`;
+  return /^https?:\/\/[^\s/]+\.[^\s]+$/i.test(url) && z.url().safeParse(url).success ? url : undefined;
+}
+
+/** Fill only what's empty in profile.yaml; add skills, languages and the like not already there. Keeps comments. What can't go in is added to `skipped`. */
+function planProfileYaml(profile: Profile, ex: ExtractedCv, skipped: ImportPlan["skipped"], existingText?: string): ImportPlan["profileYaml"] {
   const doc = parseDocument(existingText ?? PROFILE_YAML_TEMPLATE);
   const data = profile.data;
   const filled: string[] = [];
@@ -315,13 +385,16 @@ function planProfileYaml(profile: Profile, ex: ExtractedCv, existingText?: strin
   for (const key of ["name", "headline", "location", "email", "phone"] as const) {
     const v = ex.basics[key]?.trim();
     if (v && !data.basics[key]) {
-      if (key === "email" && !z.email().safeParse(v).success) continue;
+      if (key === "email" && !z.email().safeParse(v).success) {
+        skipped.push({ what: v, reason: "it doesn't look like a whole email address" });
+        continue;
+      }
       doc.setIn(["basics", key], v);
       filled.push(`basics.${key}`);
     }
   }
 
-  const appendTo = (path: string[], items: Record<string, unknown>[], label: (i: Record<string, unknown>) => string, flowItems = true) => {
+  const appendTo = (path: string[], items: (Record<string, unknown> | string)[], label: (i: any) => string, flowItems = true) => {
     if (!items.length) return;
     let seq = doc.getIn(path, true);
     if (!isSeq(seq)) {
@@ -337,10 +410,13 @@ function planProfileYaml(profile: Profile, ex: ExtractedCv, existingText?: strin
     }
   };
 
-  const haveLinks = new Set(data.basics.links.map((l) => l.url.toLowerCase()));
+  const sameUrl = (u: string) => u.toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/$/, "");
+  const haveLinks = new Set(data.basics.links.map((l) => sameUrl(l.url)));
+  const links = ex.basics.links.filter((l) => l.url.trim()).map((l) => ({ label: l.label, url: wholeUrl(l.url), raw: l.url }));
+  for (const l of links) if (!l.url) skipped.push({ what: l.raw, reason: "it doesn't look like a whole web address" });
   appendTo(
     ["basics", "links"],
-    ex.basics.links.filter((l) => z.url().safeParse(l.url).success && !haveLinks.has(l.url.toLowerCase())).map((l) => ({ label: l.label, url: l.url })),
+    links.flatMap((l) => (l.url && !haveLinks.has(sameUrl(l.url)) ? [{ label: l.label, url: l.url }] : [])),
     (i) => String(i.label),
   );
 
@@ -386,9 +462,37 @@ function planProfileYaml(profile: Profile, ex: ExtractedCv, existingText?: strin
   const haveLangs = new Set(data.languages.map((l) => norm(l.language)));
   appendTo(
     ["languages"],
-    ex.languages.filter((l) => l.level && l.language.trim() && !haveLangs.has(norm(l.language))).map((l) => ({ language: l.language.trim(), level: l.level })),
-    (i) => String(i.language),
+    ex.languages.filter((l) => l.language.trim() && !haveLangs.has(norm(l.language))).map((l) => ({ language: l.language.trim(), ...(l.level ? { level: l.level } : {}) })),
+    (i) => `${i.language}${i.level ? "" : " (the CV doesn't say how well)"}`,
   );
+
+  // The whole list, even what a job shows too: that job might not be added, or might go.
+  // A certificate in the skills section is a certificate, listed once.
+  const certs = [...data.certifications, ...ex.certifications].map((c) => norm(c.name));
+  const haveSkills = new Set(data.skills.map((s) => s.trim().toLowerCase()));
+  const skills: string[] = [];
+  for (const s of ex.skills.map((x) => x.trim())) {
+    if (!s || haveSkills.has(s.toLowerCase()) || certs.includes(norm(s))) continue;
+    haveSkills.add(s.toLowerCase());
+    skills.push(s);
+  }
+  appendTo(["skills"], skills, String);
+
+  const bullets = [...profile.roles, ...profile.pastLives].flatMap((r) => r.doc.sections.flatMap((s) => sectionBullets(s).map((b) => norm(b.text))));
+  const haveOutside = new Set([...bullets, ...data.outsideWork.map((o) => norm(o.text))]);
+  const outside: { kind: OutsideKind; text: string }[] = [];
+  for (const o of ex.outside) {
+    const text = o.text.replace(/\s+/g, " ").trim();
+    if (!text) continue;
+    if (o.kind === "summary" || o.kind === "interest" || o.kind === "other") {
+      skipped.push({ what: text, reason: NOT_KEPT[o.kind] });
+      continue;
+    }
+    if (haveOutside.has(norm(text))) continue;
+    haveOutside.add(norm(text));
+    outside.push({ kind: o.kind, text });
+  }
+  appendTo(["outsideWork"], outside, (i) => String(i.text), false);
 
   if (!filled.length) return undefined;
   return { text: doc.toString(), filled };

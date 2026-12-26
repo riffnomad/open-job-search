@@ -25,6 +25,7 @@ import {
   ROLE_SECTIONS,
   RoleFrontMatter,
   sectionBullets,
+  splitGuess,
   type FileKind,
   type ProfileFile,
   type Source,
@@ -305,7 +306,9 @@ function withLines(doc: ProfileFile<unknown>, lines: FormLine[]): ProfileFile<un
     for (const [bi, b] of [...spans.entries()].reverse()) {
       const sent = byId.get(`${si}:${bi}`);
       byId.delete(`${si}:${bi}`);
-      const text = sent ? norm(sent.text) : "";
+      // Confirmed as it stands: the guess becomes theirs, never the reasoning behind it.
+      const asIs = sent?.confirm === true && b.source.kind === "inferred" && norm(sent.text) === norm(b.text);
+      const text = sent ? norm(asIs ? splitGuess(b.text).guess : sent.text) : "";
       if (!sent || !text) {
         out.splice(b.start, b.end - b.start);
         continue;

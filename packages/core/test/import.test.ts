@@ -5,9 +5,9 @@ import { join } from "node:path";
 import type { LLMProvider } from "../src/llm/types.ts";
 import { profileBrief } from "../src/profile/brief.ts";
 import { normalizeDate } from "../src/profile/dates.ts";
-import { addToDocuments, applyImport, extractCv, extractCvCached, listDocuments, markImported, planImport, type ExtractedCv } from "../src/profile/import.ts";
+import { addToDocuments, applyImport, extractCv, extractCvCached, listDocuments, markImported, leftBehind, planImport, type ExtractedCv } from "../src/profile/import.ts";
 import { loadProfile } from "../src/profile/load.ts";
-import { findSection, parseProfileFile, sectionBullets } from "../src/profile/role-file.ts";
+import { findSection, guessLine, parseProfileFile, sectionBullets, splitGuess } from "../src/profile/role-file.ts";
 
 const fixtures = join(import.meta.dir, "fixtures");
 const dirs: string[] = [];
@@ -53,6 +53,8 @@ const extracted: ExtractedCv = {
   education: [{ institution: "Example College", qualification: "BTEC", field: "Engineering", start: "2006", end: "2008" }],
   certifications: [{ name: "AWS Solutions Architect", date: "2022" }],
   languages: [{ language: "Spanish", level: "conversational" }, { language: "French" }],
+  skills: [],
+  outside: [],
 };
 
 describe("normalizeDate", () => {
@@ -104,6 +106,7 @@ describe("planImport", () => {
       "education: Example College",
       "certifications: AWS Solutions Architect",
       "languages: Spanish",
+      "languages: French (the CV doesn't say how well)",
     ]);
     expect(plan.profileYaml!.text).toContain("# Your profile: the short, structured part."); // comments kept
   });
@@ -177,6 +180,82 @@ describe("planImport", () => {
     await applyImport(dir, plan, "cv.pdf");
     expect((await loadProfile(dir)).roles[0]!.doc.frontMatter.positions.every((p) => p.title)).toBe(true);
   });
+});
+
+describe("what isn't tied to a job", () => {
+  const dev: ExtractedCv = {
+    ...extracted,
+    basics: { name: "Jo Marsh", email: "jo.marsh at example", links: [{ label: "GitHub", url: "github.com/example-jo" }, { label: "Site", url: "my site" }] },
+    skills: ["TypeScript", "Kubernetes", "AWS (ECS, RDS)", "kubernetes"],
+    outside: [
+      { kind: "project", text: "tidepool: an open-source CLI for replaying Kafka topics, 1.2k GitHub stars" },
+      { kind: "talk", text: '"Queues are not databases", PyCon UK 2023' },
+      { kind: "volunteering", text: "Code Club mentor at a primary school, 2019 - 2021" },
+      { kind: "interest", text: "Bouldering" },
+      { kind: "summary", text: "Engineer who likes queues" },
+    ],
+  };
+
+  test("skills, projects, talks and languages with no level are kept; what isn't is said", async () => {
+    const dir = await temp();
+    const plan = planImport(await loadProfile(dir), dev, cv);
+    expect(plan.skipped.map((s) => s.what)).toEqual(["Mystery Co", "jo.marsh at example", "my site", "Bouldering", "Engineer who likes queues"]);
+    await applyImport(dir, plan);
+    const p = await loadProfile(dir);
+    expect(p.data.skills).toEqual(["TypeScript", "Kubernetes", "AWS (ECS, RDS)"]);
+    expect(p.data.outsideWork.map((o) => o.kind)).toEqual(["project", "talk", "volunteering"]);
+    expect(p.data.languages).toEqual([{ language: "Spanish", level: "conversational" }, { language: "French" }]);
+    expect(p.data.basics.links).toEqual([{ label: "GitHub", url: "https://github.com/example-jo" }]);
+
+    // Judged with what they are: a skill a role lists isn't repeated.
+    const brief = profileBrief(p);
+    expect(brief).toContain("can show one in use): Kubernetes, AWS (ECS, RDS)\n");
+    expect(brief).toContain("## Outside work\n- Project: tidepool");
+    expect(brief).toContain("French");
+
+    const again = planImport(p, dev, cv, await readFile(join(dir, "profile.yaml"), "utf8"));
+    expect([again.files, again.profileYaml]).toEqual([[], undefined]);
+  });
+
+  test("a profile.yaml from before these fields gains them, comments kept", async () => {
+    const dir = await temp();
+    const old = "version: 1\nbasics:\n  name: Jo # as on my passport\nlanguages: []\n\n# What you're looking for lives in each search\n";
+    await writeFile(join(dir, "profile.yaml"), old);
+    await applyImport(dir, planImport(await loadProfile(dir), dev, cv, old));
+    const text = await readFile(join(dir, "profile.yaml"), "utf8");
+    expect(text).toContain("name: Jo # as on my passport");
+    expect(text).toContain("# What you're looking for lives in each search");
+    expect((await loadProfile(dir)).data.skills).toContain("Kubernetes");
+  });
+
+  test("the same CV read again adds no reworded guesses", async () => {
+    const dir = await temp();
+    await applyImport(dir, planImport(await loadProfile(dir), extracted, cv));
+    const reworded = { ...extracted, roles: [{ ...extracted.roles[0]!, inferred: [{ guess: "Mentored junior engineers", because: "senior on the team" }] }] };
+    const again = planImport(await loadProfile(dir), reworded, cv, await readFile(join(dir, "profile.yaml"), "utf8"));
+    expect(again.files).toEqual([]);
+  });
+
+  test("leftBehind: what the reading missed, not headings, dates or what's there", () => {
+    const text = "Jo Marsh\nCurriculum Vitae\nSKILLS\nTypeScript, Kubernetes, AWS (ECS, RDS), Terraform\n• Cut planning time from 40 to 3 minutes\n• Ran the on-call rota for nine services\nPage 1 of 2\nReferences available on request";
+    expect(leftBehind(text, dev)).toEqual(["Terraform", "Ran the on-call rota for nine services"]);
+    // A guess isn't the CV being read.
+    const guessed = { ...dev, roles: [{ ...dev.roles[0]!, inferred: ["Used Terraform"] }] };
+    expect(leftBehind("Terraform", guessed)).toEqual(["Terraform"]);
+  });
+});
+
+describe("splitGuess", () => {
+  const cases: [string, string, string | undefined][] = [
+    ["Trained new starters (because: supervised a team of 8)", "Trained new starters", "supervised a team of 8"],
+    ["Probably handles production incidents, as they are on call one week in five", "Handles production incidents", "they are on call one week in five"],
+    ["Possibly acts as the link nurse, having done the course in 2023", "Acts as the link nurse", "having done the course in 2023"],
+    ["May have used AWS here, as both are listed under Skills", "Used AWS here", "both are listed under Skills"],
+    ["Probably mentored juniors.", "Mentored juniors.", undefined],
+    ["Worked, as lead, on billing", "Worked, as lead, on billing", undefined],
+  ];
+  for (const [text, guess, because] of cases) test(text, () => expect(splitGuess(text)).toEqual({ guess, ...(because ? { because } : {}) }));
+  test("written and read back", () => expect(splitGuess(guessLine("Ran the rota.", "on call. "))).toEqual({ guess: "Ran the rota", because: "on call" }));
 });
 
 describe("extractCv", () => {

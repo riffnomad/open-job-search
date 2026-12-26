@@ -66,8 +66,13 @@ export function Profile({ who }: { who: Who }) {
         </p>
       )}
       <p>
-        <a href={fileHref("profile.yaml")}>Your details</a>: name, contact, languages, education, and right to work.
+        <a href={fileHref("profile.yaml")}>Your details</a>: name, contact, skills, languages, education, projects outside work, and right to work.
       </p>
+      {d.noLevel.length > 0 && (
+        <p className="small">
+          Your CV doesn't say how well you speak {new Intl.ListFormat("en-GB").format(d.noLevel)}. <a href={fileHref("profile.yaml")}>Add it</a>, since some jobs ask.
+        </p>
+      )}
       <h2>Roles</h2>
       {d.roles.length ? <Cards cards={d.roles} /> : <p className="muted">None yet.</p>}
       <h2>Past lives</h2>
@@ -152,7 +157,7 @@ export function Entry({ who, file }: { who: Who; file: string }) {
       ) : details ? (
         !f.problem && (
           <>
-            <p className="lead">Your name, how to reach you, languages, education and right to work. Everything is optional; fill in what you'd like.</p>
+            <p className="lead">Your name, how to reach you, skills, languages, education, what you've done outside work, and right to work. Everything is optional; fill in what you'd like.</p>
             <DetailsForm key={f.hash} who={who} view={f} onDone={done} />
           </>
         )

@@ -8,6 +8,7 @@ import {
   applyImport,
   extractCvCached,
   ExtractedCv,
+  leftBehind,
   extractedCvJsonSchema,
   ensureProfileDirs,
   ExtractError,
@@ -335,7 +336,7 @@ async function edit(ref: string | undefined, f: ProfileFlags, out: Out): Promise
   }
 }
 
-function planSummary(plan: ImportPlan): string {
+function planSummary(plan: ImportPlan, left: string[]): string {
   const lines: string[] = [];
   const creates = plan.files.filter((f) => f.action === "create");
   const updates = plan.files.filter((f) => f.action === "update");
@@ -351,7 +352,8 @@ function planSummary(plan: ImportPlan): string {
   if (creates.length) lines.push("New role files:", ...creates.map(describe));
   if (updates.length) lines.push(...(lines.length ? [""] : []), "Adding to existing roles:", ...updates.map(describe));
   if (plan.profileYaml) lines.push(...(lines.length ? [""] : []), `profile.yaml: ${plan.profileYaml.filled.join(", ")}`);
-  if (plan.skipped.length) lines.push(...(lines.length ? [""] : []), "Couldn't import:", ...plan.skipped.map((s) => `  ${s.what}: ${s.reason}`));
+  if (plan.skipped.length) lines.push(...(lines.length ? [""] : []), "Not added:", ...plan.skipped.map((s) => `  ${s.what}: ${s.reason}`));
+  if (left.length) lines.push(...(lines.length ? [""] : []), "On the CV, but not in what was read (add anything that matters yourself):", ...left.map((s) => `  ${s}`));
   if (!plan.files.length && !plan.profileYaml) lines.unshift("Nothing new: everything in this CV is already in your profile.");
   return lines.join("\n");
 }
@@ -401,7 +403,8 @@ async function importOne(
   const yamlText = profile.exists ? await readFile(join(dir, PROFILE_FILE), "utf8") : undefined;
   const plan = planImport(profile, extracted, { kind: "cv" }, yamlText);
   const nothing = !plan.files.length && !plan.profileYaml;
-  const summary = planSummary(plan);
+  const left = leftBehind(src.text, extracted);
+  const summary = planSummary(plan, left);
   const data = (written: boolean, extra: Record<string, unknown> = {}) => ({
     source: src.label,
     provider: providerId,
@@ -409,6 +412,7 @@ async function importOne(
     files: plan.files.map(({ text: _t, ...rest }) => rest),
     profileYaml: plan.profileYaml?.filled ?? [],
     skipped: plan.skipped,
+    notPickedUp: left,
     ...extra,
   });
 

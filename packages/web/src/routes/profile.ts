@@ -15,6 +15,7 @@ import {
   headingsFor,
   settledHeadings,
   settleGuess,
+  splitGuess,
   parseProfileYaml,
   profileYamlFromForm,
   findGaps,
@@ -84,7 +85,7 @@ async function guesses(w: Who, all: ProfileEntry[]) {
     const name = e.kind === "role" ? e.doc.frontMatter.employer : e.doc.frontMatter.field;
     for (const [si, s] of e.doc.sections.entries())
       for (const [bi, b] of sectionBullets(s).entries())
-        if (b.source.kind === "inferred") out.push({ file: e.file, hash, name, id: `${si}:${bi}`, text: b.text, headings: settledHeadings(e.doc), home: guessHome(e.kind) });
+        if (b.source.kind === "inferred") out.push({ file: e.file, hash, name, id: `${si}:${bi}`, ...splitGuess(b.text), headings: settledHeadings(e.doc), home: guessHome(e.kind) });
   }
   return out;
 }
@@ -107,6 +108,7 @@ export const profileRoutes: Routes = async (req, url, { env }) => {
     return Response.json({
       exists: p.exists,
       basics: p.data.basics,
+      noLevel: p.data.languages.filter((l) => !l.level).map((l) => l.language),
       roles: p.roles.map((r) => card({ kind: "role", ...r })),
       pastLives: p.pastLives.map((l) => card({ kind: "past-life", ...l })),
       guesses: await guesses(w, entries(p)),

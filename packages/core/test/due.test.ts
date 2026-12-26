@@ -126,7 +126,7 @@ describe("what's due", () => {
 describe("checking a note", () => {
   const pack = {
     job: { roleId: 1, title: "Backend Engineer", company: "Northwind Labs" },
-    facts: { name: "Alex Doe", links: [], roles: [], education: [], certifications: [], languages: [], skills: [] },
+    facts: { name: "Alex Doe", links: [], roles: [], education: [], certifications: [], languages: [], skills: [], listedSkills: [] },
     entries: [],
     requirements: [],
     gaps: [],

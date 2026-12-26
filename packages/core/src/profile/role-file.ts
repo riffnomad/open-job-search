@@ -131,6 +131,32 @@ export interface Bullet {
   position?: string;
 }
 
+const GUESS_BECAUSE = /\s*\(because: (.+)\)$/;
+
+/** A guess as it's kept in a file: the statement, then why it was made. */
+export const guessLine = (guess: string, because?: string): string => {
+  const why = because?.replace(/\s+/g, " ").trim().replace(/\.$/, "");
+  const said = guess.replace(/\s+/g, " ").trim();
+  return why ? `${said.replace(/\.$/, "")} (because: ${why})` : said;
+};
+
+/**
+ * A guess and the reasoning behind it, apart: only the guess can become a
+ * fact. Guesses kept before they were written apart read "Probably trained new
+ * starters, as a supervisor of 8": those are cut where the reason starts.
+ */
+export function splitGuess(text: string): { guess: string; because?: string } {
+  const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+  const t = text.replace(/\s+/g, " ").trim();
+  const m = GUESS_BECAUSE.exec(t);
+  if (m) return { guess: t.slice(0, m.index).trim(), because: m[1]! };
+  const hedged = /^(?:probably|likely|possibly|perhaps|maybe|may have|might have)\b[,:]?\s+/i.exec(t);
+  if (!hedged) return { guess: t };
+  const said = t.slice(hedged[0].length);
+  const cut = /,\s+(?:as|since|because|given|having)\s+/i.exec(said);
+  return cut ? { guess: capital(said.slice(0, cut.index).trim()), because: said.slice(cut.index + 1).trim().replace(/^(?:as|since|because)\s+/i, "").replace(/\.$/, "") } : { guess: capital(said) };
+}
+
 export class ProfileFileError extends Error {
   constructor(
     readonly file: string,

@@ -17,6 +17,7 @@
 import { createHash } from "node:crypto";
 import type { Profile } from "./load.ts";
 import { sectionBullets } from "./role-file.ts";
+import { languageText, looseSkills } from "./schema.ts";
 
 /** Sections that are notes for the interview, not experience. */
 const SKIP = new Set(["To confirm", "Still to ask"]);
@@ -62,9 +63,12 @@ export function profileBrief(p: Profile, now: Date = new Date()): string {
   for (const c of d.eligibility.securityClearance) lines.push(`Security clearance: ${c.level} (${c.country})${c.active ? "" : ", lapsed"}`);
   for (const c of d.eligibility.constraints) lines.push(`Limit: ${c.note}`);
   if (d.eligibility.noticePeriod) lines.push(`Notice period: ${d.eligibility.noticePeriod}`);
-  if (d.languages.length) lines.push(`Languages: ${d.languages.map((l) => `${l.language} (${l.level})`).join(", ")}`);
+  if (d.languages.length) lines.push(`Languages: ${d.languages.map(languageText).join(", ")}`);
   for (const e of d.education) lines.push(`Education: ${[e.qualification, e.field].filter(Boolean).join(", ") || "studied"}${e.institution ? ` at ${e.institution}` : ""}`);
   for (const c of d.certifications) lines.push(`Certification: ${c.name}${c.issuer ? ` (${c.issuer})` : ""}`);
+
+  const loose = looseSkills(d.skills, [...p.roles, ...p.pastLives].flatMap((r) => r.doc.frontMatter.skills ?? []));
+  if (loose.length) lines.push(`Skills they list on their own, not tied to a job (only another line here can show one in use): ${loose.join(", ")}`);
 
   const latest = (r: Profile["roles"][number]) => Math.max(...r.doc.frontMatter.positions.map((x) => monthsOf(x.start)));
   for (const { doc } of [...p.roles].sort((a, b) => latest(b) - latest(a))) {
@@ -94,6 +98,7 @@ export function profileBrief(p: Profile, now: Date = new Date()): string {
       lines.push(`### ${s.heading}`, ...bullets.map((b) => `- ${scrub(b.text)}`));
     }
   }
+  if (d.outsideWork.length) lines.push("", "## Outside work", ...d.outsideWork.map((o) => `- ${o.kind[0]!.toUpperCase()}${o.kind.slice(1)}: ${scrub(o.text)}`));
   return lines.join("\n").trim();
 }
 

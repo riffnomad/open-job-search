@@ -134,7 +134,17 @@ export function ImportTask({ who, id }: { who: Who; id: string }) {
   );
 }
 
-const isGuess = (line: string) => line.startsWith("To confirm:");
+const DETAILS: Record<string, string> = { basics: "About you", education: "Education", certifications: "Certificates and licences", languages: "Languages", skills: "Skills", outsideWork: "Outside work" };
+
+/** "skills: Go" and "basics.name" as one line for each kind of detail. */
+function detailLines(filled: string[]): [string, string[]][] {
+  const by = new Map<string, string[]>();
+  for (const f of filled) {
+    const [, group = "", rest = ""] = /^(\w+)(?:\.\w+:\s*|[.:]\s*)(.*)$/.exec(f) ?? [];
+    by.set(group, [...(by.get(group) ?? []), rest]);
+  }
+  return [...by].map(([g, items]) => [DETAILS[g] ?? g, items]);
+}
 
 function CheckAnswers({ who, task }: { who: Who; task: string }) {
   const plan = useLoad(() => get<ImportPlanView>("/api/import/plan", { person: who.person, task }), [task]);
@@ -204,7 +214,7 @@ function CheckAnswers({ who, task }: { who: Who; task: string }) {
       {nothing ? (
         <p>Nothing new: everything in this CV is already in your profile.</p>
       ) : (
-        <p>Untick anything you don't want added. Lines marked “To confirm” are guesses: they're kept apart and never used until you confirm them.</p>
+        <p>Untick anything you don't want added. Lines marked “A guess” are kept apart and never used until you say they're right.</p>
       )}
       {p.files.map((f) => (
         <div className="card" key={f.file}>
@@ -213,13 +223,14 @@ function CheckAnswers({ who, task }: { who: Who; task: string }) {
           <ul className="lines">
             {f.added.map((line, i) => (
               <li key={i}>
+                <span>{line}</span>
+              </li>
+            ))}
+            {f.guesses.map((g, i) => (
+              <li key={`g${i}`}>
                 <span>
-                  {isGuess(line) && (
-                    <>
-                      <Tag kind="caution">To confirm</Tag>{" "}
-                    </>
-                  )}
-                  {isGuess(line) ? line.slice("To confirm:".length).trim() : line}
+                  <Tag kind="caution">A guess</Tag> {g.guess}
+                  {g.because && <span className="small guess-why">Why we think so: {g.because}</span>}
                 </span>
               </li>
             ))}
@@ -233,7 +244,24 @@ function CheckAnswers({ who, task }: { who: Who; task: string }) {
       {p.profileYaml && (
         <div className="card">
           <h3>Your details</h3>
-          <p>Fills in: {p.profileYaml.filled.map((f) => f.replace(/^basics\./, "")).join(", ")}</p>
+          <dl className="found-details">
+            {detailLines(p.profileYaml.filled).map(([group, items]) => (
+              <div key={group}>
+                <dt>{group}</dt>
+                <dd>
+                  {group === DETAILS.outsideWork ? (
+                    <ul>
+                      {items.map((x) => (
+                        <li key={x}>{x}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    items.join(", ")
+                  )}
+                </dd>
+              </div>
+            ))}
+          </dl>
           <div className="choice">
             <input type="checkbox" id="keep-profile-yaml" checked={!skip.has("profile.yaml")} onChange={() => toggle("profile.yaml")} />
             <label htmlFor="keep-profile-yaml">Add these to my details</label>
@@ -242,7 +270,7 @@ function CheckAnswers({ who, task }: { who: Who; task: string }) {
       )}
       {p.skipped.length > 0 && (
         <>
-          <h3>Couldn't add</h3>
+          <h3>Not added</h3>
           <ul>
             {p.skipped.map((s, i) => (
               <li key={i}>
@@ -251,6 +279,17 @@ function CheckAnswers({ who, task }: { who: Who; task: string }) {
             ))}
           </ul>
         </>
+      )}
+      {p.notPickedUp.length > 0 && (
+        <Notice kind="warning">
+          <h3>Not picked up</h3>
+          <p>These are on your CV, but not in what the AI read. If any of them matter, add them yourself afterwards, in the job they belong to or in your details.</p>
+          <ul>
+            {p.notPickedUp.map((s) => (
+              <li key={s}>{s}</li>
+            ))}
+          </ul>
+        </Notice>
       )}
       <ErrorBox error={act.error} />
       <div className="actions">

@@ -23,6 +23,9 @@ No documents: ask them to put their CV in their documents folder, `documents/<pe
    - The CV's own wording. One CV bullet stays one bullet. Numbers exactly as written. Dates as written.
    - Several positions at one employer go in one role, with every position listed. Give each line the position it's listed under: `{ "text": "…", "position": "<title as in positions>" }`.
    - Set `type` only when the document says it.
+   - `roles` are for employers, clients and their own business only. Personal and open-source projects, talks, volunteering and awards go in `outside`, whole lines in the CV's words.
+   - Everything in the CV's own skills section goes in the top-level `skills`, even when a job shows it too. Certificates and licences go in `certifications` wherever they're listed.
+   - A language's `level` only when the CV says it.
 4. While extracting, keep a list of **open points**: anything you'd otherwise have to guess. Typically:
    - a job with no title, or a missing or unclear date
    - skills listed on their own that the CV doesn't tie to a job
@@ -41,7 +44,7 @@ Before showing any preview, tell them in one or two sentences what you found ("T
   - A correction of something the document states badly or leaves out (title, date, employer name): fix it in your extraction.
   - A new fact ("yes, I used Python every day at Acme"): note it, to add with `--source dig` after the import.
   - "No" or "not really": drop it.
-  - "Not sure" or "skip": put it in the role's `inferred` list, with the reason. It lands under **To confirm**.
+  - "Not sure" or "skip": put it in the role's `inferred` list as `{ "guess": "…", "because": "…" }`, the guess written as a plain statement. It lands under **To confirm**.
 - Stop asking when the list is done, or sooner if they want. Whatever's left goes in `inferred`.
 
 Don't dig for depth here. Collect anything interesting they mention in passing for the dig skill.
@@ -50,7 +53,7 @@ Don't dig for depth here. Collect anything interesting they mention in passing f
 
 1. Save the extraction as `data/<person>/cache/extracted-<file>.json`.
 2. `bun run ojs profile import <file> --extracted data/<person>/cache/extracted-<file>.json --dry-run --json`
-3. Tell them in plain words: which files will be created or added to, how many lines each, what goes into `profile.yaml`, and what's still to confirm. Offer to show any file in full.
+3. Tell them in plain words: which files will be created or added to, how many lines each, what goes into `profile.yaml`, and what's still to confirm. Look at `notPickedUp` first: anything there that matters goes into the extraction before you go on. Tell them what's in `skipped`. Offer to show any file in full.
 4. On a yes, run the same command with `--yes` instead of `--dry-run`.
 5. Add the new facts from step 3 with `bun run ojs profile add-bullets <role> --section "<heading>" --source dig --text "…" --json`, showing them the lines first.
 
