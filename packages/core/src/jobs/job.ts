@@ -42,6 +42,8 @@ export interface Job {
   partialText?: true;
   /** ISO 8601: when the whole ad was read with the source's details call. */
   textReadAt?: string;
+  /** Set when the person pasted the text themselves. */
+  textFrom?: "person";
   /** ISO date: when applications close, if the source says. */
   closesAt?: string;
   /** The company's own page at this source, where the ad links one ("https://www.linkedin.com/company/acme"). The same for all its ads. */

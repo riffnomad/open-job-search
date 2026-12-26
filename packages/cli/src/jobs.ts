@@ -15,6 +15,9 @@ import {
   type BoardResult,
   groupJobs,
   handedSource,
+  addPastedAd,
+  giveAdText,
+  parsePastedFields,
   HANDED_SOURCES,
   parseHandedJobs,
   type Job,
@@ -151,6 +154,10 @@ export const JOBS_HELP = `Jobs (fetching job ads from the sources):
                                   Jobs your AI found itself, from a source ojs can't reach (indeed: through
                                   Indeed's connector in Claude), judged and shown like any other.
                                   A YAML or JSON list of {title, company, url, location, pay, postedAt}
+  jobs add --file <path> --yaml "{title, company, place, pay, link}"
+                                  A job they found themselves: the file holds the ad's whole text, as they
+                                  pasted it. Only title and company are needed. It's kept with their saved jobs
+  jobs text <id> --file <path>    The whole ad for a job that only has its start, as they pasted it
   jobs list                       The jobs this search has found, by band: saved ones, then up to 10 strong and
                                   good (newest first, at most 2 per company), then jobs not judged yet; the rest
                                   counted. --band <strong|good|maybe|weak>, --ruled-out, --dismissed, --all.
@@ -646,6 +653,28 @@ async function fromCommand(args: string[], f: Flags, out: Out): Promise<void> {
     f,
     out,
   );
+}
+
+/** An ad they pasted, for a new job (add) or one already found (text). */
+async function pastedCommand(sub: "add" | "text", args: string[], f: Flags, out: Out): Promise<void> {
+  const who = activeWho();
+  if (!who) throw new SourceError("which search? Jobs belong to a search: `ojs search use <name>`, or --search");
+  const usage = sub === "add" ? 'usage: ojs jobs add --file <the ad\'s text> --yaml "{title: …, company: …, place: …, pay: …, link: …}"' : "usage: ojs jobs text <id> --file <the ad's text>";
+  if (!f.file || (sub === "add" ? !f.yaml : !Number(args[0]))) throw new SourceError(usage);
+  const text = await readFile(f.file, "utf8").catch(() => { throw new SourceError(`couldn't read ${f.file}`); });
+  const store = openStore(storePath());
+  try {
+    if (sub === "text") {
+      const roleId = Number(args[0]);
+      if (!(await searchViews(store, who, [roleId])).has(roleId)) throw new SourceError(`job ${roleId} isn't one this search has found`);
+      giveAdText(store, roleId, text, isOwnBoard);
+      return out(`Kept the whole ad for job ${roleId}. Next: ojs jobs facts ${roleId}`, { roleId, saved: true });
+    }
+    const r = addPastedAd(store, who, { ...parsePastedFields(f.yaml!), text });
+    out(`${r.already ? "This search had that job already: the ad you gave was added to it" : "Saved"} (job ${r.roleId}). Next: ojs jobs facts ${r.roleId}`, r);
+  } finally {
+    store.close();
+  }
 }
 
 /** "7d", "24h", or a date: the moment it means, as ISO 8601. */
@@ -1450,6 +1479,9 @@ export async function jobsCommand(rest: string[], f: Flags, out: Out): Promise<v
       return settleCommand(sub, args, f, out);
     case "from":
       return fromCommand(args, f, out);
+    case "add":
+    case "text":
+      return pastedCommand(sub, args, f, out);
     case "on":
     case "off":
       return switchCommand(sub === "on", args, f, out);

@@ -259,3 +259,38 @@ describe("where to look", () => {
     expect((await json(call(`/api/jobs/estimate?${q}`))).newTitles).toBe(0);
   });
 });
+
+describe("an ad they paste", () => {
+  const POSTED = AD.replaceAll("Northgate Freight", "Harbour Foods").replace("Leeds depot", "Hull depot, which runs day and night all year round");
+  const add = (o: object) => call("/api/jobs/paste", { ...who, text: POSTED, title: "Night Shift Lead", company: "Harbour Foods", place: "Hull", ...o });
+
+  test("is saved, shown with no link, and judged like any other", async () => {
+    expect((await call("/api/jobs/paste/read", { ...who, text: "https://example.com/1" })).status).toBe(422);
+    expect((await add({ company: "" })).status).toBe(422);
+    const { roleId, already } = await json(add({}));
+    expect(already).toBe(false);
+    const v = await json(call(`/api/jobs/${roleId}?${q}`));
+    expect(v).toMatchObject({ state: "saved", handAdded: false, fullText: true, pasted: true, canPaste: true, places: ["Hull"], todo: "read the ad's facts", ads: [{ source: "self", url: "" }] });
+    expect((await json(call(`/api/applications/${roleId}?${q}`))).adUrl).toBeNull();
+    const { task } = await json<{ task: string }>(call("/api/jobs/judge", { ...who, roleIds: [roleId] }));
+    expect((await finished(task)).status).toBe("done");
+    expect((await json(call(`/api/jobs/${roleId}?${q}`))).evaluation).toBeDefined();
+  });
+
+  test("is asked for only when ojs can't get the whole ad itself", async () => {
+    const at = new Date().toISOString();
+    const part = (source: string): Job => ({ id: `${source}:gb:7`, source, board: "gb", company: `${source} Test Co`, title: "Shift Lead", locations: ["Leeds"], url: `https://example.com/${source}`, pay: [], description: "Lead a shift", partialText: true });
+    const store = openStore(join(root, "data", "jobs.db"));
+    const saved = saveJobs(store, [part("reed"), part("adzuna")], { seenAt: at, sighting: (j) => companySighting(j, at), search: who });
+    store.close();
+    const view = (s: string) => json(call(`/api/jobs/${saved.byJob.get(`${s}:gb:7`)!.roleId}?${q}`));
+    expect((await view("reed")).canPaste).toBeUndefined();
+    expect((await view("adzuna")).canPaste).toBe(true);
+  });
+
+  test("can't replace the whole ad a company's own board gave, or reach another search's job", async () => {
+    expect((await json(call(`/api/jobs/${ids[1]}?${q}`))).canPaste).toBeUndefined();
+    expect((await call(`/api/jobs/${ids[1]}/text`, { ...who, text: POSTED })).status).toBe(422);
+    expect((await call("/api/jobs/999999/text", { ...who, text: POSTED })).status).toBe(404);
+  });
+});
