@@ -30,8 +30,8 @@ export interface Task {
 
 export interface TaskEvent {
   seq: number;
-  /** text: model output as it streams; usage: what a call used; step: a line saying what's happening; end: the task finished. */
-  type: "text" | "usage" | "step" | "end";
+  /** text: model output as it streams; usage: what a call used; step: a line saying what's happening; item: one piece of the work, started or done; end: the task finished. */
+  type: "text" | "usage" | "step" | "item" | "end";
   data: unknown;
   at: string;
 }
@@ -41,6 +41,8 @@ export interface TaskContext {
   signal: AbortSignal;
   /** A line for the page saying what's happening ("Reading the ad for Data Engineer at Acme"). */
   step(text: string): void;
+  /** One piece of the work (a job judged), for a page that shows results as they come. */
+  item(data: unknown): void;
   /** Hand to a provider call as `onEvent`: its text and usage go into the task's log. */
   onEvent(e: ProviderEvent): void;
 }
@@ -157,6 +159,10 @@ export function startTask(
     step: (line) => {
       flush();
       addEvent(store, id, "step", line);
+    },
+    item: (data) => {
+      flush();
+      addEvent(store, id, "item", data);
     },
     onEvent: (e) => {
       if (e.type === "text") {

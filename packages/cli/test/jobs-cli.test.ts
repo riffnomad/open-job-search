@@ -376,9 +376,9 @@ describe("ojs jobs todo / list / save / dismiss", async () => {
     const todo = run("jobs", "todo").json;
     expect(todo.total).toBe(4);
     expect(todo.todo[0]).toMatchObject({ need: "facts", run: expect.stringMatching(/^ojs jobs facts \d+$/) });
-    // No provider set up: the same failure twice stops it, and nothing is lost.
+    // No provider set up: it stops, says why for each job it tried, and nothing is lost.
     const judged = run("jobs", "todo", "--judge").json;
-    expect(judged.judged).toHaveLength(2);
+    expect(judged.judged).toHaveLength(4);
     expect(judged.judged.every((x: { error?: string }) => x.error === judged.judged[0].error)).toBe(true);
     expect(judged.left).toBe(4);
 

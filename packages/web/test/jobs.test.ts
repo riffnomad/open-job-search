@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { companySighting, createEntry, type Job, openStore, saveJobs, type Task } from "@ojs/core";
+import { companySighting, createEntry, type Job, openStore, saveJobs, type Task, taskEvents } from "@ojs/core";
 import { createApp } from "../src/app.ts";
 import { cookieName } from "../src/guard.ts";
 
@@ -48,6 +48,8 @@ beforeAll(async () => {
     fake,
     [
       "const p = await Bun.stdin.text();",
+      // Waits while a test holds it, so what's shown during a run can be checked.
+      `while (await Bun.file(${JSON.stringify(join(root, "hold"))}).exists()) await Bun.sleep(5);`,
       `await Bun.write(${JSON.stringify(join(root, "last-prompt.txt"))}, p);`,
       `const titles = [...p.matchAll(/^(\\d+)\\. "(.+)"$/gm)];`,
       `if (p.includes("You compare job ad titles")) console.log(JSON.stringify({ results: titles.map((m) => ({ n: Number(m[1]), verdict: m[2].includes("Payroll") ? "different" : "related", why: "by its title" })) }));`,
@@ -109,14 +111,30 @@ describe("the jobs list and judging", () => {
 
   test("the estimate counts the AI calls first; there's no cost to go on yet", async () => {
     const e = await json(call(`/api/jobs/estimate?${q}`));
-    expect(e).toMatchObject({ todo: 3, batch: 3, calls: { least: 6, most: 12 } });
-    expect(e.cost).toBeUndefined();
+    expect(e).toMatchObject({ todo: 3, max: 25, newTitles: 0 });
+    expect(e.jobs).toHaveLength(3);
+    expect(e.jobs[0]).toMatchObject({ title: "Shift Supervisor", company: expect.any(String), places: ["Leeds"], calls: { least: 2, most: 4 } });
+    expect(e.costPerJob).toBeUndefined();
   });
 
-  test("judging runs as a task: facts read from the ad, then the fit, each saved", async () => {
-    const res = await call("/api/jobs/judge", { ...who, limit: 2 });
+  test("judging the jobs they chose runs as a task: facts read from the ad, then the fit, each saved and said as it's done", async () => {
+    expect((await call("/api/jobs/judge", who)).status).toBe(400);
+    writeFileSync(join(root, "hold"), "");
+    // The same job twice is judged once.
+    const res = await call("/api/jobs/judge", { ...who, roleIds: [ids[0], ids[1], ids[0]] });
     expect(res.status).toBe(202);
-    const t = await finished((await json(res)).task);
+    const { task } = await json(res);
+    // While it runs: the page is told, so it can pick it up again, and a second run is refused.
+    expect((await json(call(`/api/jobs?${q}`))).judging).toMatchObject({ task });
+    expect((await json(call(`/api/jobs/${ids[2]}?${q}`))).judging).toBe(true);
+    const second = await call("/api/jobs/judge", { ...who, roleIds: [ids[2]] });
+    rmSync(join(root, "hold"));
+    expect(second.status).toBe(409);
+    const t = await finished(task);
+    const items = taskEvents(app.store, task).filter((e) => e.type === "item").map((e) => e.data as Record<string, unknown>);
+    expect(items[0]).toEqual({ total: 2 });
+    expect(items.filter((i) => i.state === "judging")).toHaveLength(2);
+    expect(items.filter((i) => i.state === "done" && i.band).map((i) => i.roleId).sort()).toEqual([ids[0], ids[1]].sort());
     expect(t.status, t.error).toBe("done");
     expect(t.result as unknown[]).toHaveLength(2);
     expect((t.result as { band?: string; error?: string }[]).every((x) => x.band && !x.error)).toBe(true);
@@ -127,6 +145,7 @@ describe("the jobs list and judging", () => {
     expect(judged[0].fitSays).toContain("Meets 1 of 1 requirement");
     expect(r.groups.notJudged).toHaveLength(1);
     expect(r.todo).toBe(1);
+    expect(r.judging).toBeUndefined();
   });
 
   test("one job shows its facts with the ad's words, the band and its reasons", async () => {
@@ -150,7 +169,13 @@ describe("the jobs list and judging", () => {
   test("the cost of judging so far is shown before the next batch", async () => {
     // The stand-in AI reports no cost, so there's still none to go on.
     const e = await json(call(`/api/jobs/estimate?${q}`));
-    expect(e.cost).toBeUndefined();
+    expect(e.costPerJob).toBeUndefined();
+  });
+
+  test("new titles are checked on their own, before choosing", async () => {
+    const t = await finished((await json(call("/api/jobs/titles", who))).task);
+    expect(t.status, t.error).toBe("done");
+    expect(t.result).toEqual({ checked: 0, different: 0 });
   });
 });
 

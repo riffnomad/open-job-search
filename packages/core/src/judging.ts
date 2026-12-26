@@ -10,13 +10,13 @@ import { combine, type Evaluation } from "./jobs/combine.ts";
 import { readFullAd } from "./jobs/adtext.ts";
 import { type AdDetails, isOwnBoard } from "./jobs/index.ts";
 import { asksFor, callsIn, judgeTitles, knownCalls, type TitleCall } from "./jobs/judge.ts";
-import { factsAreCurrent, readFacts, type SavedFacts, saveFacts, savedFacts } from "./jobs/rolefacts.ts";
+import { factsAreCurrent, FactsReadError, readFacts, type SavedFacts, saveFacts, savedFacts } from "./jobs/rolefacts.ts";
 import { type FitContext, type FitHashes, factsHash, fitNow, fitState, mergePriorities, prefsHash, readFit, saveFit, savedFit } from "./jobs/searchfit.ts";
 import type { SearchFit } from "./jobs/fit.ts";
 import { SourceError } from "./jobs/source.ts";
 import type { Store } from "./jobs/store.ts";
 import { type RoleView, roleViews, type TodoItem, todoFor } from "./jobs/triage.ts";
-import type { GenerateRequest, LLMProvider } from "./llm/types.ts";
+import { type GenerateRequest, type LLMProvider, ProviderAbortError, ProviderError } from "./llm/types.ts";
 import { personDir, profileDir, searchesDir } from "./paths.ts";
 import { preferencesFor } from "./people.ts";
 import type { Preferences } from "./preferences.ts";
@@ -268,30 +268,80 @@ export interface BatchItem {
   error?: string;
 }
 
+/** How many jobs a batch judges at once. */
+export const JUDGE_AT_ONCE = 3;
+
+export interface BatchOptions extends RoleJudgeOptions {
+  /** How many at once (3 unless said). */
+  atOnce?: number;
+  onStart?: (item: { roleId: number; title: string; company: string }) => void;
+  /** A job judged and saved, or given up on (with its error). */
+  onDone?: (item: BatchItem) => void;
+  /** A job whose AI call failed while others were running: it waits to be tried once more. */
+  onRetry?: (item: { roleId: number; title: string; company: string }) => void;
+  /** The AI kept failing with several at once, so the rest go one at a time. */
+  onSlow?: () => void;
+  isStop?: (e: unknown) => boolean;
+}
+
 /**
- * Judges jobs one at a time. One failing never stops the rest, unless the
- * same failure comes twice running (a provider that isn't set up): the
- * rest would fail too. A stop (the signal) ends it at once.
+ * Judges jobs a few at a time, saving each as it's done. An AI call that
+ * fails while others are running is tried once more, and a second such
+ * failure drops to one job at a time (some AIs limit how much they do at
+ * once). One job failing never stops the rest, unless the same failure comes
+ * twice running (a provider that isn't set up): the rest would fail too. A
+ * stop (the signal) ends it at once. Results are in the order given.
  */
-export async function judgeBatch(
-  store: Store,
-  w: SearchWho,
-  items: { roleId: number; title: string; company: string }[],
-  o: RoleJudgeOptions & { onItem?: (i: number, item: { title: string; company: string }) => void; isStop?: (e: unknown) => boolean },
-): Promise<BatchItem[]> {
-  const done: BatchItem[] = [];
-  for (const [i, x] of items.entries()) {
-    o.onItem?.(i, x);
-    try {
-      const r = await judgeRole(store, w, x.roleId, { ...o, again: false });
-      done.push({ roleId: x.roleId, title: x.title, company: x.company, band: r.band, status: r.status });
-    } catch (e) {
-      if (o.call?.signal?.aborted || o.isStop?.(e)) throw e;
-      const error = (e as Error).message;
-      const again = done.at(-1)?.error === error;
-      done.push({ roleId: x.roleId, title: x.title, company: x.company, error });
-      if (again) break;
+export async function judgeBatch(store: Store, w: SearchWho, items: { roleId: number; title: string; company: string }[], o: BatchOptions): Promise<BatchItem[]> {
+  const queue = [...items];
+  const done = new Map<number, BatchItem>();
+  /** Failed once with others running, to try again: the job's error so far. */
+  const retrying = new Map<number, BatchItem>();
+  let width = Math.max(1, o.atOnce ?? JUDGE_AT_ONCE);
+  let failedTogether = 0;
+  let lastError: string | undefined;
+  let halted = false;
+  let stop: { error: unknown } | undefined;
+
+  const finish = (r: BatchItem) => {
+    retrying.delete(r.roleId);
+    done.set(r.roleId, r);
+    if (r.error !== undefined && r.error === lastError) halted = true;
+    lastError = r.error;
+    o.onDone?.(r);
+  };
+  const worker = async (n: number) => {
+    while (n < width && !halted && !stop) {
+      const x = queue.shift();
+      if (!x) return;
+      const together = width > 1;
+      const job = { roleId: x.roleId, title: x.title, company: x.company };
+      o.onStart?.(job);
+      try {
+        const r = await judgeRole(store, w, x.roleId, { ...o, again: false });
+        finish({ ...job, band: r.band, status: r.status });
+      } catch (e) {
+        if (o.call?.signal?.aborted || e instanceof ProviderAbortError || o.isStop?.(e)) {
+          stop ??= { error: e };
+          return;
+        }
+        const failed = { ...job, error: (e as Error).message };
+        if (together && (e instanceof ProviderError || e instanceof FactsReadError) && !retrying.has(x.roleId)) {
+          retrying.set(x.roleId, failed);
+          queue.push(x);
+          o.onRetry?.(job);
+          if (++failedTogether === 2) {
+            width = 1;
+            o.onSlow?.();
+          }
+        } else finish(failed);
+      }
     }
-  }
-  return done;
+  };
+  // Again while there's work: a job can go back in the queue after a worker has found it empty.
+  while (queue.length && !halted && !stop) await Promise.all(Array.from({ length: width }, (_, n) => worker(n)));
+  if (stop) throw (stop as { error: unknown }).error;
+  // Halted before their second try: they did fail, so they're said too.
+  for (const r of [...retrying.values()]) finish(r);
+  return items.flatMap((x) => done.get(x.roleId) ?? []);
 }

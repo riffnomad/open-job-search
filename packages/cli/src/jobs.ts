@@ -6,6 +6,7 @@ import {
   activeSearch,
   fitSetup as coreFitSetup,
   type FitSetup,
+  type BatchItem,
   judgeBatch,
   judgingTodo,
   searchViews as coreSearchViews,
@@ -876,22 +877,27 @@ async function todoCommand(f: Flags, out: Out): Promise<void> {
     if (!f.judge) {
       const lines = items.map((x) => `  job ${String(x.roleId).padEnd(5)} ${x.title} at ${x.company}: ${x.why}  (${x.run})`);
       return out(
-        [head, ...(items.length ? ["", ...lines, "", "Each command shows the question and the ad; --judge has your AI do them one at a time."] : ["", "Nothing to do: every open job has a band that holds."])].join("\n"),
+        [head, ...(items.length ? ["", ...lines, "", "Each command shows the question and the ad; --judge has your AI do them, three at a time."] : ["", "Nothing to do: every open job has a band that holds."])].join("\n"),
         { search: who, total: all.length, todo: items },
       );
     }
 
-    // The provider path: each job's facts (if needed) and fit, one at a time, as `jobs fit <id> --judge` does.
+    // The provider path: each job's facts (if needed) and fit, a few at a time, as `jobs fit <id> --judge` does.
     const config = await loadConfig();
     const models = () => ({ light: resolveProvider(config, f.provider, process.env, { light: true }), strong: resolveProvider(config, f.provider, process.env) });
+    const said = (d: BatchItem) => (d.error ? `not judged: ${d.error}` : d.status === "ruled-out" ? "ruled out" : d.status === "cant-apply" ? "can't apply" : d.band);
+    const say = (line: string) => {
+      if (!f.json) process.stderr.write(`  ${line}\n`);
+    };
+    let n = 0;
+    if (items.length) say(`Judging ${items.length === 1 ? "1 job" : `${items.length} jobs, a few at a time`}…`);
     const done = await judgeBatch(store, w, items, {
       models,
       detailsFor: f["no-fetch"] ? () => undefined : (s) => adDetailsFor(s, config.jobBoardsOn),
-      onItem: (i, x) => {
-        if (!f.json) process.stderr.write(`  ${i + 1}/${items.length} ${x.title} at ${x.company}…\n`);
-      },
+      onDone: (d) => say(`${++n}/${items.length} ${d.title} at ${d.company}: ${said(d)}`),
+      onSlow: () => say("Your AI didn't manage several at once, so the rest go one at a time."),
     });
-    const lines = done.map((d) => `  job ${String(d.roleId).padEnd(5)} ${d.title} at ${d.company}: ${d.error ? `not judged: ${d.error}` : d.status === "ruled-out" ? "ruled out" : d.status === "cant-apply" ? "can't apply" : d.band}`);
+    const lines = done.map((d) => `  job ${String(d.roleId).padEnd(5)} ${d.title} at ${d.company}: ${said(d)}`);
     const left = all.length - done.filter((d) => !d.error).length;
     out([head, "", ...lines, ...(left ? ["", `${left} still to do: run it again, or --limit <n>.`] : []), "", "ojs jobs list shows them by band."].join("\n"), { search: who, total: all.length, judged: done, left });
   } finally {

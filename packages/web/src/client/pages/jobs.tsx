@@ -102,6 +102,8 @@ interface JobsView {
   groups: Record<GroupId, JobItem[]>;
   counts: { closed: number; total: number };
   todo: number;
+  /** The judging going on now for this search. */
+  judging?: { task: string; startedAt: string };
   pageSize: number;
   nudges: Nudge[];
   reasons: Reason[];
@@ -117,14 +119,24 @@ interface Reason {
 
 interface Estimate {
   todo: number;
-  batch: number;
+  /** The most at a time. */
   max: number;
-  jobs: { roleId: number; title: string; company: string; why: string }[];
-  /** Titles checked first; different kinds of job are then left out. */
+  /** The jobs to choose from, in the order they'd be judged in. */
+  jobs: (JobItem & { calls: { least: number; most: number } })[];
+  /** Titles nobody has checked yet; different kinds of job are left out once they are. */
   newTitles: number;
-  calls: { least: number; most: number };
   costPerJob?: number;
-  cost?: number;
+}
+
+/** A job in a judging run, as it was last said to be. */
+interface RunItem {
+  roleId: number;
+  title: string;
+  company: string;
+  state: "judging" | "waiting" | "done";
+  band?: Band;
+  status?: string;
+  error?: string;
 }
 
 interface Quoted<T> {
@@ -188,6 +200,8 @@ interface JobView extends JobItem {
   registers?: Register[];
   reasons: Reason[];
   costPerJob: number | null;
+  /** Jobs for this search are being judged now. */
+  judging?: true;
 }
 
 // ---- Words ----
@@ -398,91 +412,273 @@ function Group({ who, title, about, items, pageSize, reasons, onDone }: { who: W
   );
 }
 
-/** Asks before AI work: how many calls, and what it's likely to cost. Then follows the task. */
-function JudgePanel({ who, todo, onDone }: { who: Who; todo: number; onDone: () => void }) {
-  const [estimate, setEstimate] = useState<Estimate>();
-  const [task, setTask] = useState<string>();
-  const [ended, setEnded] = useState<Task>();
-  const a = useAction();
-  const ask = () => a.run(() => get<Estimate>("/api/jobs/estimate", { person: who.person, search: who.search })).then((e) => e && setEstimate(e));
-  const start = () =>
-    a.run(() => post<{ task: string }>("/api/jobs/judge", { person: who.person, search: who.search, limit: estimate!.batch })).then((r) => {
-      if (r) setTask(r.task);
-    });
+const OUTCOME: Record<string, string> = { "ruled-out": "Ruled out", "cant-apply": "Can't apply" };
 
-  if (task && !ended)
+/** "1 good, 4 maybe, 1 weak", best first, with what was ruled out or failed after. */
+function tally(done: RunItem[]): string {
+  const said = done.map((d) => (d.error ? "not judged" : (OUTCOME[d.status ?? ""] ?? (d.band ? BAND[d.band].say : "")).toLowerCase()));
+  return ["strong", "good", "maybe", "weak", "ruled out", "can't apply", "not judged"].flatMap((k) => { const n = said.filter((x) => x === k).length; return n ? [`${n} ${k}`] : []; }).join(", ");
+}
+
+/** The jobs a run has done, each with how it came out. */
+function RunList({ done }: { done: RunItem[] }) {
+  if (!done.length) return null;
+  return (
+    <ul className="small">
+      {done.map((d) => (
+        <li key={d.roleId}>
+          <a href={`#/jobs/${d.roleId}`}>
+            {d.title} at {d.company}
+          </a>
+          : {d.error ? `not judged. ${d.error}` : (OUTCOME[d.status ?? ""] ?? (d.band ? BAND[d.band].say : "Judged"))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** How many jobs start ticked: enough to see how judging goes without spending on a long list. */
+const TICKED = 10;
+const PICK_PAGE = 25;
+
+/** Choosing the jobs to judge, with the AI calls and cost of what's ticked. */
+function PickJobs({ estimate, busy, error, onStart, onCancel }: { estimate: Estimate; busy: boolean; error?: unknown; onStart: (roleIds: number[]) => void; onCancel: () => void }) {
+  const { jobs, max, costPerJob } = estimate;
+  const [ticked, setTicked] = useState(() => new Set(jobs.slice(0, TICKED).map((j) => j.roleId)));
+  const [shown, setShown] = useState(PICK_PAGE);
+  const picked = jobs.filter((j) => ticked.has(j.roleId));
+  const least = picked.reduce((n, j) => n + j.calls.least, 0);
+  const most = picked.reduce((n, j) => n + j.calls.most, 0);
+  const full = ticked.size >= max;
+  const toggle = (id: number) =>
+    setTicked((t) => {
+      const next = new Set(t);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  return (
+    <div className="card">
+      <h2>Which jobs should the AI judge?</h2>
+      <p>It reads each ad, then judges how it fits what you want and what you've done. Jobs most like yours by title are first.</p>
+      <div className="actions">
+        <button type="button" className="secondary" onClick={() => setTicked(new Set(jobs.slice(0, max).map((j) => j.roleId)))}>
+          {jobs.length > max ? `Tick the first ${max}` : "Tick all"}
+        </button>
+        <button type="button" className="secondary" disabled={!ticked.size} onClick={() => setTicked(new Set())}>
+          Untick all
+        </button>
+      </div>
+      <fieldset className="picks">
+        <legend className="visually-hidden">Jobs to judge</legend>
+        {jobs.slice(0, shown).map((j) => (
+          <div className="choice" key={j.roleId}>
+            <input type="checkbox" id={`pick-${j.roleId}`} checked={ticked.has(j.roleId)} disabled={full && !ticked.has(j.roleId)} onChange={() => toggle(j.roleId)} />
+            <label htmlFor={`pick-${j.roleId}`}>
+              {j.title} at {j.company}
+              {wherePay(j) && <span className="small">{wherePay(j)}</span>}
+              {j.oldBand && <span className="small">It was {BAND[j.oldBand].say.toLowerCase()}: {j.todo}.</span>}
+            </label>
+          </div>
+        ))}
+      </fieldset>
+      {jobs.length > shown && (
+        <div className="actions">
+          <button type="button" className="secondary" onClick={() => setShown((n) => n + PICK_PAGE)}>
+            Show {Math.min(PICK_PAGE, jobs.length - shown)} more
+          </button>
+        </div>
+      )}
+      {estimate.todo > jobs.length && <p className="small">{plural(estimate.todo - jobs.length, "more job")} after these.</p>}
+      {full && jobs.length > max && <p className="small">That's the most at a time ({max}). Untick one to choose another.</p>}
+      <p aria-live="polite">
+        {picked.length === 0 ? (
+          "Tick at least one job."
+        ) : (
+          <>
+            <b>{plural(picked.length, "job")}</b>: {least === most ? least : `${least} to ${most}`} AI calls{costPerJob !== undefined ? `, ${cost(costPerJob * picked.length)}` : ""}.
+          </>
+        )}
+      </p>
+      <p className="small">
+        It takes more calls when a job is borderline and gets judged three times.{" "}
+        {costPerJob !== undefined ? "The cost is an estimate from what judging has cost you lately; a subscription plan may not charge per call at all." : "There's nothing yet to estimate the cost from: this first batch will show what it cost, and later ones will say beforehand."}
+      </p>
+      <ErrorBox error={error} />
+      <div className="actions">
+        <button type="button" disabled={busy || !picked.length} onClick={() => onStart(picked.map((j) => j.roleId))}>
+          {picked.length ? `Judge ${plural(picked.length, "job")}` : "Judge"}
+        </button>
+        <button type="button" className="secondary" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Judging: check new titles, choose the jobs, then each result as it's ready. A run already going is picked up. */
+function JudgePanel({ who, todo, running, onDone }: { who: Who; todo: number; running?: { task: string; startedAt: string }; onDone: () => void }) {
+  const [estimate, setEstimate] = useState<Estimate>();
+  const [checking, setChecking] = useState<string>();
+  const [checked, setChecked] = useState<Task>();
+  const [skipCheck, setSkipCheck] = useState(false);
+  const [task, setTask] = useState(running?.task);
+  const [run, setRun] = useState<{ total?: number; items: Map<number, RunItem> }>({ items: new Map() });
+  const [ended, setEnded] = useState<Task>();
+  const refresh = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const a = useAction();
+  const search = { person: who.person, search: who.search };
+  const ask = () => a.run(() => get<Estimate>("/api/jobs/estimate", search)).then((e) => e && setEstimate(e));
+  const reset = () => {
+    setTask(undefined);
+    setEnded(undefined);
+    setEstimate(undefined);
+    setChecked(undefined);
+    setSkipCheck(false);
+    setRun({ items: new Map() });
+  };
+  useEffect(() => () => clearTimeout(refresh.current), []);
+  // One started in another tab, or before this page was opened.
+  useEffect(() => {
+    if (running && !task) setTask(running.task);
+  }, [running?.task]);
+
+  const onItem = (x: unknown) => {
+    const item = x as RunItem | { total: number };
+    if ("total" in item) return setRun((r) => ({ ...r, total: item.total }));
+    // Taken out first, so the ones done are listed in the order they finished.
+    setRun((r) => {
+      const items = new Map(r.items);
+      items.delete(item.roleId);
+      return { ...r, items: items.set(item.roleId, item) };
+    });
+    if (item.state !== "done") return;
+    // The list below moves it to its band. Several at once (a run picked up part way) need only one refresh.
+    clearTimeout(refresh.current);
+    refresh.current = setTimeout(onDone, 300);
+  };
+  const items = [...run.items.values()];
+  const done = items.filter((i) => i.state === "done");
+
+  if (task && !ended) {
+    const now = items.filter((i) => i.state === "judging");
     return (
       <div className="card">
-        <h2>Reading and judging</h2>
-        <TaskView id={task} onEnd={(t) => { setEnded(t); onDone(); }} hint="Each job takes the AI a few seconds to read and judge." />
+        <h2>Judging {run.total ? plural(run.total, "job") : "jobs"}</h2>
+        <TaskView
+          id={task}
+          {...(running?.task === task ? { since: running.startedAt } : {})}
+          {...(run.total ? { now: done.length ? `${done.length} of ${run.total} done: ${tally(done)}` : "Reading the first ads…" } : {})}
+          onItem={onItem}
+          onEnd={(t) => {
+            clearTimeout(refresh.current);
+            setEnded(t);
+            onDone();
+          }}
+          hint="Each job takes the AI about half a minute. You can leave this page: it carries on."
+        >
+          {now.length > 0 && <p className="small">Now: {now.map((i) => `${i.title} at ${i.company}`).join("; ")}.</p>}
+          <RunList done={done} />
+        </TaskView>
       </div>
     );
+  }
   if (ended) {
-    const done = Array.isArray(ended.result) ? (ended.result as { title: string; company: string; band?: Band; status?: string; error?: string }[]) : [];
-    const failed = done.filter((d) => d.error);
+    const failed = done.filter((d) => d.error).length;
+    const judged = done.length - failed;
+    const left = (run.total ?? 0) - done.length;
     return (
-      <Notice kind={ended.status === "done" && !failed.length ? "success" : "warning"}>
+      <Notice kind={ended.status === "done" && !failed ? "success" : "warning"}>
         <p>
-          {ended.status === "stopped" ? "Stopped. What was judged before you stopped is kept." : ended.status === "failed" ? `It didn't finish: ${ended.error ?? "something went wrong"}.` : done.length ? `Judged ${plural(done.length - failed.length, "job")}.` : "Nothing was left to judge: the titles still waiting turned out to be different kinds of job."}
+          {ended.status === "stopped" ? "Stopped. " : ended.status === "failed" ? `It didn't finish: ${(ended.error ?? "something went wrong").replace(/\.$/, "")}. ` : ""}
+          {judged ? `Judged ${plural(judged, "job")}: ${tally(done)}.` : "Nothing was judged."}
+          {ended.status !== "done" && judged > 0 ? " What was judged is kept." : ""}
+          {ended.status === "done" && left > 0 ? ` It stopped with ${left} still to do, because the same thing kept going wrong.` : ""}
         </p>
-        {failed.length > 0 && (
-          <ul>
-            {failed.map((f) => (
-              <li key={f.title + f.company}>
-                {f.title} at {f.company}: {f.error}
-              </li>
-            ))}
-          </ul>
-        )}
+        <RunList done={done} />
         {usageLine(ended) && <p className="small">{usageLine(ended)}</p>}
         <div className="actions">
-          <button
-            type="button"
-            onClick={() => {
-              setTask(undefined);
-              setEnded(undefined);
-              setEstimate(undefined);
-            }}
-          >
+          <button type="button" onClick={reset}>
             OK
           </button>
         </div>
       </Notice>
     );
   }
-  if (estimate)
+  if (checking)
     return (
       <div className="card">
-        <h2>Read and judge {plural(estimate.batch, "job")}?</h2>
-        <p>
-          The AI reads each ad, then judges how it fits what you want and what you've done. That's {estimate.calls.least === estimate.calls.most ? estimate.calls.least : `${estimate.calls.least} to ${estimate.calls.most}`} AI calls: more when a job is borderline and
-          gets judged three times.
-        </p>
-        <p>
-          {estimate.cost !== undefined
-            ? `From what judging has cost you lately, this will be ${cost(estimate.cost)} (${cost(estimate.costPerJob!)} a job). That's an estimate; a subscription plan may not charge per call at all.`
-            : "There's nothing yet to estimate the cost from. This first batch will show what it cost when it's done, and later batches will say beforehand."}
-        </p>
-        {estimate.todo > estimate.batch && <p className="small">{plural(estimate.todo - estimate.batch, "more job")} after these. Jobs most like yours by title go first.</p>}
-        {estimate.newTitles > 0 && <p>First it checks {plural(estimate.newTitles, "new job title")}, quickly and cheaply, and leaves out different kinds of job. So it may judge fewer than this, or others from further down the list.</p>}
-        <ul className="small">
-          {estimate.jobs.map((j) => (
-            <li key={j.roleId}>
-              {j.title} at {j.company}: {j.why}
-            </li>
-          ))}
-        </ul>
+        <h2>Checking the new titles</h2>
+        <TaskView
+          id={checking}
+          onEnd={(t) => {
+            onDone();
+            // The list to choose from comes first, so the old one never shows.
+            ask().then(() => {
+              setChecked(t);
+              setSkipCheck(true);
+              setChecking(undefined);
+            });
+          }}
+        />
+      </div>
+    );
+  if (estimate && estimate.newTitles > 0 && !skipCheck)
+    return (
+      <div className="card">
+        <h2>Check {plural(estimate.newTitles, "new job title")} first?</h2>
+        <p>The AI looks at the titles alone and leaves out different kinds of job, so you don't pay to have them judged. It's one small, cheap question for every 50 titles. Then you choose which jobs to judge.</p>
         <ErrorBox error={a.error} />
         <div className="actions">
-          <button type="button" disabled={a.busy} onClick={start}>
-            Start
+          <button type="button" disabled={a.busy} onClick={() => a.run(() => post<{ task: string }>("/api/jobs/titles", search)).then((r) => r && setChecking(r.task))}>
+            Check them
           </button>
-          <button type="button" className="secondary" onClick={() => setEstimate(undefined)}>
+          <button type="button" className="secondary" onClick={() => setSkipCheck(true)}>
+            Skip this
+          </button>
+          <button type="button" className="secondary" onClick={reset}>
             Cancel
           </button>
         </div>
       </div>
     );
+  if (estimate) {
+    const c = checked?.result as { checked: number; different: number } | undefined;
+    return (
+      <>
+        {checked && (
+          <Notice kind={checked.status === "done" ? "success" : "warning"}>
+            <p>
+              {checked.status === "done" && c
+                ? `Checked ${plural(c.checked, "title")}: ${c.different ? `${c.different} ${c.different === 1 ? "is a different kind of job, so it's" : "are different kinds of job, so they're"} left out, at the bottom of the page.` : "all look like your kind of work."}`
+                : checked.status === "stopped"
+                  ? "Stopped checking the titles. You can still choose which jobs to judge."
+                  : `The titles couldn't be checked: ${(checked.error ?? "something went wrong").replace(/\.$/, "")}. You can still choose which jobs to judge.`}
+            </p>
+          </Notice>
+        )}
+        {estimate.jobs.length ? (
+          <PickJobs
+            key={estimate.jobs.map((j) => j.roleId).join()}
+            estimate={estimate}
+            busy={a.busy}
+            error={a.error}
+            onStart={(roleIds) => a.run(() => post<{ task: string }>("/api/jobs/judge", { ...search, roleIds })).then((r) => (r ? setTask(r.task) : onDone()))}
+            onCancel={reset}
+          />
+        ) : (
+          <Notice>
+            <p>Nothing is left to judge.</p>
+            <div className="actions">
+              <button type="button" onClick={reset}>
+                OK
+              </button>
+            </div>
+          </Notice>
+        )}
+      </>
+    );
+  }
   if (!todo) return null;
   return (
     <div className="card">
@@ -492,7 +688,7 @@ function JudgePanel({ who, todo, onDone }: { who: Who; todo: number; onDone: () 
       <ErrorBox error={a.error} />
       <div className="actions">
         <button type="button" disabled={a.busy} onClick={ask}>
-          Read and judge…
+          Choose jobs to judge…
         </button>
       </div>
     </div>
@@ -529,7 +725,7 @@ function LookPanel({ who, plan, onDone }: { who: Who; plan: PlanView; onDone: ()
               Checked {plural(result.titles.checked, "new job title")}: {result.titles.different ? `${result.titles.different} ${result.titles.different === 1 ? "is a different kind of job, so it's" : "are different kinds of job, so they're"} left out, at the bottom of the page.` : "all look like your kind of work."}
             </p>
           )}
-          {result?.titlesError && <p className="small">The new job titles couldn't be checked: {result.titlesError}. They'll be checked before the next judging.</p>}
+          {result?.titlesError && <p className="small">The new job titles couldn't be checked: {result.titlesError}. You can check them when you next choose jobs to judge.</p>}
           {ended && usageLine(ended) && <p className="small">{usageLine(ended)}</p>}
           {result?.items.filter((i) => !i.ok).map((i) => (
             <p className="small" key={i.label}>
@@ -641,7 +837,7 @@ export function Jobs({ who }: { who: Who }) {
         <NudgeBox key={n.reason} who={who} n={n} onDone={reload} />
       ))}
       <LookPanel who={who} plan={data.plan} onDone={reload} />
-      {data.hasProfile && <JudgePanel who={who} todo={data.todo} onDone={reload} />}
+      {data.hasProfile && <JudgePanel who={who} todo={data.todo} {...(data.judging ? { running: data.judging } : {})} onDone={reload} />}
       {group("saved", "Saved", "The ones you'd apply to.")}
       {group("strong", "Strong")}
       {group("good", "Good")}
@@ -855,6 +1051,13 @@ function JudgeOne({ who, job, onDone }: { who: Who; job: JobView; onDone: () => 
           </button>
         </div>
       </Notice>
+    );
+  // One of its own is followed above; this is a run started elsewhere.
+  if (job.judging)
+    return (
+      <p>
+        Jobs for this search are being judged now. <a href="#/jobs">See how it's going</a>
+      </p>
     );
   if (asking)
     return (
