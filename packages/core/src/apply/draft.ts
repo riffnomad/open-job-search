@@ -42,6 +42,8 @@ export const Line = z.object({
   from: z.array(z.string().min(1)).default([]),
   /** The person's own words (a letter's "why this company"): not checked against entries, but they confirm it. */
   own: z.boolean().optional(),
+  /** With own: what they told you, when the line is their reason tidied up rather than word for word. Code compares the two. */
+  said: z.string().min(1).optional(),
   /** A form's character limit for this answer. */
   limit: z.number().int().positive().optional(),
 });

@@ -513,9 +513,24 @@ function LetterSection({ c }: { c: Ctx }) {
           }}
         >
           {again && <p>The AI starts from nothing, so changes you've made above won't be in the new one. This version is kept in your applications folder.</p>}
-          {box("l-why", `Why ${c.app.role.company}? (optional)`, "Helps your AI choose what to write about. It isn't quoted.", why, setWhy, 4000)}
+          {box("l-why", `Why ${c.app.role.company}? (optional)`, "Your AI tidies this up and puts it in as your reason, adding nothing. Write it as you'd say it. Leave it empty and the letter won't give one.", why, setWhy, 4000)}
+          {c.app.reasons.length > 0 && (
+            <details>
+              <summary>What you said when you set up this search</summary>
+              <ul>
+                {c.app.reasons.map((r) => (
+                  <li key={r}>
+                    {r}{" "}
+                    <button type="button" className="link" disabled={why.includes(r)} onClick={() => setWhy(why.trim() ? `${why.trim()}\n${r}` : r)} aria-label={`Use “${r}” in your reason`}>
+                      Use this
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {box("l-bring", "What would you bring that your CV doesn't show? (optional)", "Helps your AI choose too. Anything new has to be in your profile before it can be said.", bring, setBring, 4000)}
-          {box("l-own", "A sentence of your own (optional)", "Goes in word for word. It's the part recruiters weigh most, and the part an AI can't write for you. Leave it empty if you'd rather not.", own, setOwn, 1000)}
+          {box("l-own", "A sentence of your own (optional)", "Goes in word for word, if there's something you'd like said exactly your way.", own, setOwn, 1000)}
           <p className="small">One AI call, or two if the first try needs fixing. {costLine(c.app.writeCost.letter)}</p>
           <div className="actions">
             <button type="submit">Write the letter</button>

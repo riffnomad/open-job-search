@@ -5,8 +5,9 @@
  * something blocks, the problems go back once for another try. After that the
  * person decides what to do with a line that still doesn't hold.
  *
- * Words only they can give (why this company, a sentence of their own) are
- * asked for and put in as they wrote them, never written for them.
+ * Words only they can give are asked for, never made up: a sentence of their
+ * own goes in as they wrote it, and why they want the job is tidied up and
+ * kept beside what they said, for them to check.
  */
 import { z } from "zod";
 import { SourceError } from "../jobs/source.ts";
@@ -50,12 +51,18 @@ ${CV_SHAPE("")}
 
 ${SHARED}`;
 
-const LETTER_QUESTION = `You write a cover letter for one job, from the person's own profile entries and what they told you.
+/** What a line cites when it's their reason, not their experience. */
+const WHY = "why_this_company";
+
+const LETTER_QUESTION = `You write a cover letter for one job, from the person's own profile entries and what they told you. Whoever reads it should see at once which job it's for, why this person suits it, and, when they've said, why they want it.
 
 - Parts: ${LETTER_SECTIONS.join(", ")}. Each line is a paragraph. 200 to 300 words in all, as "I", in their voice.
-- Build it on two or three specific things they did that matter for this job. Say what they did and what came of it.
-- Every paragraph cites the entries it draws on, the closing too. Don't write one that could be in anybody's letter.
-- Say nothing about the company beyond what the ad says, and don't praise it. Never write their reason for wanting the job: that's theirs to say.
+- Opening: one or two sentences. Name the job and the company as the pack has them, in a natural sentence, with the one thing they've done that matters most for it. Never "I am writing to apply".
+- Body: two or three paragraphs. Each takes one thing this job needs, from the ad, and shows them doing it: what they did and what came of it. Make the link plain, so the reader never has to work out why a paragraph is there, and put it in plain words rather than reciting the ad's. The link is a likeness, never a bigger claim: one tool they built doesn't make them "used to" building such tools, and moving one report isn't moving the whole system. Never guess at who uses this company's work or how. Vary how paragraphs start: at most one opens with "You need", "You want" or "You ask". Leave out good work that doesn't bear on this job.
+- Say nothing about the company beyond what the ad says, and don't praise it.
+- Their reason: when there's a ${WHY}, give it one short paragraph of its own, in the Body, as "I" and in their words: tidy the grammar, leave out what an employer shouldn't read (pay, complaints about where they work now), and add nothing, not a feeling, not a detail, not a link to their experience. It cites ["${WHY}"] and no entries. If their_own_sentence already says it, leave it out. When there's no ${WHY}, don't write a reason, and don't hint at one.
+- Closing: one or two sentences: what they'd most like to talk through for this job. Don't sum the letter up.
+- Every other paragraph cites the entries it draws on, the closing too. Don't write one that could be in anybody's letter.
 - No greeting and no sign-off: code adds them.
 
 ${SHARED}`;
@@ -81,7 +88,7 @@ const LineAnswer = z.object({ text: z.string(), from: z.array(z.string()) });
 
 /** What the person said for a letter. */
 export interface LetterInput {
-  /** Why this company, and what they'd bring that the CV doesn't show: shapes the letter. */
+  /** Why this company: goes in, tidied up, as their reason. What they'd bring that the CV doesn't show shapes the letter. */
   why?: string;
   bring?: string;
   /** A sentence of their own, put in word for word. Left out: they'd rather not. */
@@ -131,7 +138,7 @@ function problemsText(d: Draft, c: CheckResult): string {
 }
 
 const said = (l: LetterInput = {}) =>
-  [l.why ? block("why_this_company", l.why) : "", l.bring ? block("what_they_would_bring", l.bring) : "", l.own ? `${block("their_own_sentence", l.own)}\nTheir sentence goes in word for word as its own paragraph, right after your Opening. Write round it: don't repeat it.` : ""].filter(Boolean).join("\n\n");
+  [l.why ? block(WHY, l.why) : "", l.bring ? block("what_they_would_bring", l.bring) : "", l.own ? `${block("their_own_sentence", l.own)}\nTheir sentence goes in word for word as its own paragraph, right after your Opening. Write round it: don't repeat it.` : ""].filter(Boolean).join("\n\n");
 
 async function ask(provider: LLMProvider, w: WriteInput, again: string): Promise<{ draft?: Draft; needs: Written["needs"] }> {
   const base = { ...w.call, maxTokens: 8000 };
@@ -144,10 +151,16 @@ async function ask(provider: LLMProvider, w: WriteInput, again: string): Promise
   if (w.kind === "letter") {
     const s = said(w.letter);
     const a = await generateObject(provider, { ...base, system: LETTER_QUESTION, prompt: `${context(w)}${s ? `\n\n${s}` : ""}${again}`, schema: LetterAnswer, name: "letter_draft" });
-    const lines = a.lines.filter((l) => l.text.trim()).map((l): Line => ({ section: l.section, text: tidy(l.text), from: l.from }));
+    const why = w.letter?.why?.trim();
+    const lines = a.lines.filter((l) => l.text.trim()).map((l): Line => {
+      // Their reason claims nothing about their experience. Mixed with entries, it's held to those like any line.
+      const entries = l.from.filter((id) => id !== WHY);
+      if (why && l.from.length && !entries.length) return { section: l.section, text: tidy(l.text), from: [], own: true, said: why };
+      return { section: l.section, text: tidy(l.text), from: why ? entries : l.from };
+    });
     if (!lines.length) return { needs: [] };
     const own = w.letter?.own?.trim();
-    if (!own) return { draft: { kind: "letter", lines, ownSentence: "declined" }, needs: [] };
+    if (!own) return { draft: { kind: "letter", lines, ...(lines.some((l) => l.own) ? {} : { ownSentence: "declined" as const }) }, needs: [] };
     const at = lines.map((l) => l.section).lastIndexOf("Opening") + 1;
     return { draft: { kind: "letter", lines: [...lines.slice(0, at), { section: "Opening", text: own, from: [], own: true }, ...lines.slice(at)] }, needs: [] };
   }
@@ -173,13 +186,13 @@ export async function writeDraft(provider: LLMProvider, w: WriteInput): Promise<
     if (w.kind === "answers") return { needs: first.needs, redone: false };
     throw new SourceError("the AI wrote nothing: try again");
   }
-  const check = checkDraft(first.draft, { pack: w.pack });
+  const check = checkDraft(first.draft, { pack: w.pack, ad: w.adText });
   if (!check.blocked) return { draft: first.draft, check, needs: first.needs, redone: false };
 
   w.onStep?.(`The checks found ${blocks(check).length} to fix: asking for another try`);
-  const written = first.draft.lines.filter((l) => !l.own);
+  const written = first.draft.lines.filter((l) => !l.own || l.said).map(({ own: _o, said, ...l }) => (said ? { ...l, from: [WHY] } : l));
   const second = await ask(provider, w, `\n\nYour last draft:\n${JSON.stringify(written)}\n\nThe checks found problems:\n${problemsText(first.draft, check)}\n\nWrite the whole draft again with these fixed. Leave a claim out rather than stretch an entry to fit it.`);
-  const again = second.draft && checkDraft(second.draft, { pack: w.pack });
+  const again = second.draft && checkDraft(second.draft, { pack: w.pack, ad: w.adText });
   // A second try with fewer answers in it hasn't fixed anything.
   const better = again && blocks(again).length < blocks(check).length && (w.kind !== "answers" || second.draft!.lines.length >= first.draft.lines.length);
   return better ? { draft: second.draft!, check: again, needs: second.needs, redone: true } : { draft: first.draft, check, needs: first.needs, redone: true };

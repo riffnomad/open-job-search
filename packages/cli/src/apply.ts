@@ -366,7 +366,7 @@ async function draftCommand(args: string[], f: Flags, out: Out): Promise<void> {
   if (f.kind && draft.kind !== KIND(f)) throw new SourceError(`the draft says kind: ${draft.kind}, but --kind says ${f.kind}`);
   const s = await setup(id, f);
   const note = isNoteKind(draft.kind);
-  const checked = note ? await noteChecks(s, draft) : checkNote(draft, { pack: s.pack });
+  const checked = note ? await noteChecks(s, draft) : checkNote(draft, { pack: s.pack, ad: s.adText });
   let v = await saveVersion(s.dir, { kind: draft.kind, roleId: id, by: f.by ?? "agent", draft, findings: checked.findings });
   // A note whose lines cite no entry has no claims to check: the code checks are all there is.
   if (note && !checked.blocked && !claimTasks(draft, s.pack).length) v = await recordClaims(s.dir, v, [], "code");

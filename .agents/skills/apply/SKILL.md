@@ -51,9 +51,9 @@ Offer one when the ad or the form asks for it, for a career change, or for a sma
 1. Why this company, in their words?
 2. What would they bring that the CV doesn't show?
 
-**Ask for a sentence of their own**: their reason, in their words. It's the part recruiters weigh most, and the part an AI can't supply. Put it in as their own line (`own: true`). If they'd rather not write one, that's fine: go ahead with `ownSentence: declined`, and don't ask again for this letter.
+**Ask for a sentence of their own**: their reason, in their words. It's the part recruiters weigh most, and the part an AI can't supply. Put it in as their own line (`own: true`), word for word or tidied up. When you tidy it, keep what they told you in `said`, add nothing, leave out pay and complaints about where they work now, and read it back to them. If they'd rather not write one, that's fine: go ahead with `ownSentence: declined`, and don't ask again for this letter.
 
-Then draft with `--kind letter` (Opening, Body, Closing): 250 to 350 words, two or three specifics from the entries, in their voice (their writing samples, if any, shape the voice, never the facts). Facts about the company come only from the ad or from them, never from a search. It goes through the same checks.
+Then draft with `--kind letter` (Opening, Body, Closing): 200 to 300 words. The opening names the job and the company, with the one thing they've done that matters most for it. Each body paragraph takes one thing the job needs and shows them doing it, with the link made plain. Two or three specifics from the entries, in their voice (their writing samples, if any, shape the voice, never the facts). Facts about the company come only from the ad or from them, never from a search. It goes through the same checks.
 
 **How they'll send it decides the format**, so ask before rendering (`apply render <id> --kind letter` asks if you don't): an upload for a cover letter means a PDF or a Word file, whichever the form accepts (PDF when either will do); a box to type in means text to paste; an email means a PDF attached, or the text in the email itself. Then `apply render <id> --kind letter --format pdf`, `docx` or `text` (several at once: `--format pdf,text`).
 

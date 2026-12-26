@@ -40,6 +40,7 @@ export const CHECKS = {
   length: "a sensible length",
   stock: "no stock phrases",
   own: "has a sentence of their own",
+  said: "adds nothing to what they told you",
   limit: "fits the form's limit",
   claims: "each claim holds against its entries alone",
   filler: "says something: no empty follow-up phrases",
@@ -128,7 +129,7 @@ const LADDER: [number, RegExp][] = [
   [1, /\b(assist(?:ed|ing|s)?|support(?:ed|ing|s)?|contribut(?:ed|ing|es|e)|participat(?:ed|ing|es|e)|shadow(?:ed|ing|s)?|took part)\b/],
   [2, /\b(help(?:ed|ing|s)?|collaborat(?:ed|ing|es|e)|worked on|work on|co-?wrote)\b/],
   [3, /\b(buil[td]s?|building|develop(?:ed|ing|s)?|design(?:ed|ing|s)?|implement(?:ed|ing|s)?|creat(?:ed|ing|es|e)|wr[io]te|written|deliver(?:ed|ing|s)?|ship(?:ped|ping|s)?|rebuil[td]|launch(?:ed|ing|es)?|ran|run(?:s|ning)?|automat(?:ed|ing|es|e)|introduc(?:ed|ing|es|e)|migrat(?:ed|ing|es|e))\b/],
-  [4, /\b(led|lead(?:s|ing)?|head(?:ed|ing|s)?|direct(?:ed|ing|s)?|manag(?:ed|ing|es|e)|own(?:ed|ing|s)?|dr[io]ve|driven|driving|spearhead(?:ed|ing|s)?|oversaw|oversee(?:s|ing)?|championed|co-?founded)\b/],
+  [4, /\b(led|lead(?:s|ing)?|head(?:ed|ing|s)?|direct(?:ed|ing|s)?|manag(?:ed|ing|es|e)|(?<!\b(?:my|your|our|their|his|her|its) )own(?:ed|ing|s)?|dr[io]ve|driven|driving|spearhead(?:ed|ing|s)?|oversaw|oversee(?:s|ing)?|championed|co-?founded)\b/],
   [5, /\b(found(?:ed|ing)|establish(?:ed|ing|es)?|started the company|set up the company)\b/],
 ];
 const LADDER_WORDS = ["", "assisted", "helped", "built", "led", "founded"];
@@ -145,8 +146,11 @@ const HELPED_WITH = new RegExp(
   "gu",
 );
 
+/** Support as a thing or a team ("the support team", "customer support"), not something they did. */
+const SUPPORT_NOUN = /\bsupport (?=(?:team|desk|staff|engineer|agent|analyst|ticket|centre|center|queue|call|worker|group|department|function|tool|portal)s?\b)|\b(?:customer|client|user|technical|tech|it|product|line|application|production|the|our|their|a|of|for|from) support\b(?! (?:the|a|an|our|their|\d))/g;
+
 export function verbRank(text: string): number {
-  const t = tidy(text).replace(HELPED_WITH, "$1");
+  const t = tidy(text).replace(SUPPORT_NOUN, " ").replace(HELPED_WITH, "$1");
   let rank = 0;
   for (const [r, re] of LADDER) if (re.test(t)) rank = Math.max(rank, r);
   return rank;
@@ -180,7 +184,8 @@ export function namesIn(text: string, lang = "en"): string[] {
   for (const s of sentences) {
     const words = s.split(/\s+/).filter(Boolean);
     words.forEach((raw, i) => {
-      const w = raw.replace(/^[("'“‘[]+|[)"'”’\],.!?:;]+$/g, "");
+      // "Acme's" names Acme.
+      const w = raw.replace(/^[("'“‘[]+|[)"'”’\],.!?:;]+$/g, "").replace(/['’]s$/, "");
       if (!w || /^I(['’](m|d|ve|ll))?$/.test(w)) return;
       const technical = /[A-Za-z]/.test(w) && (/\d/.test(w) || /[+#]|\.[a-z]/i.test(w) || /[a-z][A-Z]/.test(w));
       const acronym = /^[A-Z]{2,}s?$/.test(w);
@@ -246,6 +251,8 @@ export const STOCK_PHRASES = [
 
 export interface CheckContext {
   pack: EvidencePack;
+  /** The ad: what a letter or an answer may say of the job ("your team of six") without an entry. */
+  ad?: string;
   /**
    * For a note: what code knows about this application, so a line that cites
    * no entry can still use them: the company, the job, stage names and dates,
@@ -260,6 +267,38 @@ export const FILLER_PHRASES = ["just checking in", "just following up", "just wa
 /** Words a line needs a source for when it uses them: every requirement's words. */
 function requirementWords(pack: EvidencePack): Set<string> {
   return new Set([...pack.requirements, ...pack.gaps].flatMap((r) => [...contentWords(r.text)]));
+}
+
+/** What the letter says of the job, not of them: "You need someone who…". It claims nothing. */
+const aboutTheJob = (sentence: string) => /\b(you|your|the job|the role|this job|this role)\b/i.test(sentence) && !/\b(i|i'm|i've|i'd|i'll|me|my|we|our|us)\b/i.test(tidy(sentence));
+
+/** "Your team of six": up to a few words about them, stopping where the person comes back in. */
+const YOURS = /\byour(?: (?!(?:i|i'm|i've|i'd|i'll|my|me|we|our|and|where|because|as|so|while|which|that)\b)[^\s.,;:!?]+){1,6}/gi;
+
+/** The line without what it says of the job, where the ad says it too. What the ad doesn't say stays in, to be checked. */
+function withoutTheirs(text: string, ad: string, lang: string): string {
+  const said = tidy(ad);
+  const numbers = numbersIn(said);
+  const inAd = (s: string) => numbersIn(s).every((n) => numberIsBacked(n, numbers, new Set())) && namesIn(`- ${s}`, lang).every((w) => containsWord(said, w));
+  return text
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => (aboutTheJob(s) && inAd(s) ? "" : s.replace(YOURS, (p) => (inAd(p) ? "your side" : p))))
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** "So nobody is billed twice" counts nothing. */
+const NOT_TWICE = /\b(?:no|nobody|no-one|not|never|nothing|without|cannot|[a-z]+n't)\b[^.;:]{0,40}\btwice\b/;
+
+/** Their reason, tidied by the AI, held to what they told it: names, numbers and words that weren't theirs. */
+function saidCheck(line: Line, pack: EvidencePack, at: (c: CheckId, l: Finding["level"], m: string) => void): void {
+  const said = tidy([line.said!, pack.job.title, pack.job.company, "job role company"].join(" \n "));
+  const numbers = numbersIn(line.text).filter((n) => !numberIsBacked(n, numbersIn(said), new Set())).map((n) => n.raw);
+  const names = namesIn(line.text, pack.choices.lang).filter((w) => !containsWord(said, w));
+  const theirs = contentWords(said);
+  const words = [...wordStems(line.text)].filter(([stem]) => !theirs.has(stem)).map(([, w]) => w);
+  const added = [...new Set([...numbers, ...names, ...words].map((w) => w.toLowerCase()))];
+  if (added.length) at("said", "warn", `${added.map((w) => `"${w}"`).join(", ")} ${added.length === 1 ? "wasn't" : "weren't"} in what they told you: check it's still what they mean`);
 }
 
 /** Runs every code check on a draft. */
@@ -278,7 +317,11 @@ export function checkDraft(draft: Draft, ctx: CheckContext): CheckResult {
     placeholdersAndIdentity(line, pack, at);
     stockPhrases(line, at);
     if (line.limit && line.text.length > line.limit) at("limit", "block", `${line.text.length} characters, over the form's ${line.limit}`);
-    if (line.own) return; // the person's own words: they confirm them
+    if (line.own) {
+      // The person's own words: they confirm them. Tidied up, they're held to what was said.
+      if (line.said) saidCheck(line, pack, at);
+      return;
+    }
 
     // A note's lines about the process itself (the stage, the date, who they met) cite no entry:
     // their names and numbers must be ones code knows, or the person confirms them.
@@ -324,8 +367,11 @@ export function checkDraft(draft: Draft, ctx: CheckContext): CheckResult {
     const jobText = draft.kind === "cv" ? "" : tidy(`${pack.job.company} \n ${pack.job.title}`);
     const sourceNumbers = cited.flatMap((e) => numbersIn([e.subheading, e.text].filter(Boolean).join(" ")));
 
+    const ofThem = draft.kind !== "cv" && ctx.ad ? withoutTheirs(line.text, ctx.ad, pack.choices.lang) : line.text;
+
     // Numbers
-    for (const n of numbersIn(line.text)) {
+    for (const n of numbersIn(ofThem)) {
+      if (n.raw === "twice" && NOT_TWICE.test(tidy(ofThem))) continue;
       // "Paid twice" is a fair way to put "a double payment".
       if (n.raw === "twice" && /\b(double|doubled|duplicated?)\b/.test(sourceText)) continue;
       if (!numberIsBacked(n, sourceNumbers, years)) at("numbers", "block", `"${n.raw}" isn't in ${cited.map((e) => e.id).join(", ")}`);
@@ -334,7 +380,7 @@ export function checkDraft(draft: Draft, ctx: CheckContext): CheckResult {
     // Names
     const isSkills = line.section.toLowerCase() === "skills";
     if (!isSkills) {
-      const missing = [...new Set(namesIn(line.text, pack.choices.lang))].filter((w) => !containsWord(sourceText, w) && !containsWord(roleText, w) && !containsWord(jobText, w) && !profileSkills.some((s) => containsWord(s, w)));
+      const missing = [...new Set(namesIn(ofThem, pack.choices.lang))].filter((w) => !containsWord(sourceText, w) && !containsWord(roleText, w) && !containsWord(jobText, w) && !profileSkills.some((s) => containsWord(s, w)));
       if (missing.length) at("names", "block", `${missing.map((w) => `"${w}"`).join(", ")} ${missing.length === 1 ? "isn't" : "aren't"} in its entries or the profile`);
     } else {
       const listed = line.text.split(/[,;·•|\n]|\band\b/).map((s) => s.trim().replace(/\.$/, "")).filter(Boolean);
@@ -366,7 +412,10 @@ export function checkDraft(draft: Draft, ctx: CheckContext): CheckResult {
         const want = [...contentWords(g.text)];
         if (want.length && want.every((w) => words.has(w) && !sourceWords.has(w))) at("gaps", "block", `claims "${g.text}", which is on the gaps list`);
       }
-      const unbacked = [...words].filter((w) => reqWords.has(w) && !sourceWords.has(w));
+      // A letter or an answer may say what the job needs, and name it: only what it says of them needs an entry.
+      const claimed = draft.kind === "cv" ? words : new Set(line.text.split(/(?<=[.!?])\s+/).filter((s) => !aboutTheJob(s)).flatMap((s) => [...wordStems(s).keys()]));
+      const jobWords = contentWords(jobText);
+      const unbacked = [...claimed].filter((w) => reqWords.has(w) && !sourceWords.has(w) && !jobWords.has(w));
       if (unbacked.length) at("words", "warn", `the ad's words ${unbacked.map((w) => `"${stems.get(w) ?? w}"`).join(", ")} aren't in its entries: check they're fair`);
     }
 
@@ -390,8 +439,8 @@ export function checkDraft(draft: Draft, ctx: CheckContext): CheckResult {
     if (hits.length) add({ check: "filler", level: "warn", message: `${hits.map((h) => `"${h}"`).join(", ")}: give a reason to write instead (a date they gave, something new since, a question)` });
   }
   if (draft.kind === "letter") {
-    if (words > 400) add({ check: "length", level: "warn", message: `${words} words: a letter reads best at 250–350` });
-    if (words < 150) add({ check: "length", level: "warn", message: `${words} words: short for a letter; 250–350 reads best` });
+    if (words > 400) add({ check: "length", level: "warn", message: `${words} words: a letter reads best at 200 to 300` });
+    if (words < 150) add({ check: "length", level: "warn", message: `${words} words: short for a letter; 200 to 300 reads best` });
     const own = draft.lines.some((l) => l.own);
     if (!own && draft.ownSentence !== "declined") add({ check: "own", level: "block", message: "no sentence of their own yet: ask why this company and what they'd bring, or record that they'd rather not (ownSentence: declined)" });
     if (!own && draft.ownSentence === "declined") add({ check: "own", level: "warn", message: "they chose not to add a sentence of their own: what they'd say in their own words is the part recruiters weigh most" });

@@ -157,7 +157,7 @@ export function fixedFacts(p: Profile): FixedFacts {
 
 /** Words that say nothing about what a requirement asks for. */
 const FUNCTION_WORDS = new Set(
-  "a an and are as at be by can do for from has have in into is it its of on or our the their to was we were will with you your years year experience experienced knowledge ability strong good excellent proven skills skill working work using use plus".split(" "),
+  "a an and are as at be by can do for from has have in into is it its of on or our the their to was we were will with you your years year experience experienced knowledge ability strong good excellent proven skills skill working work using use plus through while also this that these those who which what how when where within across between during more all any other each both not no so if then than but they them i me my he she would could should must may might am been being had did does just need want like".split(" "),
 );
 
 /** Lower case, letters and digits, a plain stem: "dashboards" and "dashboard" are one word. */
