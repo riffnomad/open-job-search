@@ -25,7 +25,7 @@ import {
 } from "@ojs/core";
 import { HttpError, jsonBody, who, whoFromQuery, type Routes, type Who } from "../context.ts";
 
-function words(raw: unknown, what: string, max: number): string | undefined {
+export function words(raw: unknown, what: string, max: number): string | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (typeof raw !== "string") throw new HttpError(400, `${what} should be text.`);
   if (raw.length > max) throw new HttpError(400, `${what}: keep it under ${max} characters.`);

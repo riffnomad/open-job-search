@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { get, post, type Task } from "../api.ts";
 import { GetRegisters, type Register, RegisterCredit, type SponsorAnswer, Sponsors } from "./sponsors.tsx";
+import { GiveText, PasteAd } from "./paste.tsx";
 import { WayInLine } from "./waysin.tsx";
 import type { Who } from "../main.tsx";
 import { ErrorBox, Loading, Notice, plural, Tag, TaskView, Title, useAction, useLoad, usageLine, type TagKind } from "../ui.tsx";
@@ -196,6 +197,9 @@ interface JobView extends JobItem {
   evaluation?: Evaluation;
   fit?: Fit;
   handAdded: boolean;
+  /** No whole ad here, or one they pasted: they can paste it. */
+  canPaste?: boolean;
+  pasted?: boolean;
   sponsor?: SponsorAnswer[];
   registers?: Register[];
   reasons: Reason[];
@@ -837,6 +841,7 @@ export function Jobs({ who }: { who: Who }) {
         <NudgeBox key={n.reason} who={who} n={n} onDone={reload} />
       ))}
       <LookPanel who={who} plan={data.plan} onDone={reload} />
+      <PasteAd who={who} />
       {data.hasProfile && <JudgePanel who={who} todo={data.todo} {...(data.judging ? { running: data.judging } : {})} onDone={reload} />}
       {group("saved", "Saved", "The ones you'd apply to.")}
       {group("strong", "Strong")}
@@ -1123,6 +1128,7 @@ export function JobPage({ who, id }: { who: Who; id: string }) {
           <p>{job.leftOut ? `${job.tag === "excluded" ? "Left out: its title has a word this search leaves out" : "Left out by its title: it looks like a different kind of job"}. You can still judge it, or save it.` : job.todo ? `Not judged yet: ${job.todo}.` : job.handAdded ? "Added by hand, with no ad to read." : "Not judged."}</p>
         </Notice>
       )}
+      {job.canPaste && !job.pasted && <GiveText who={who} id={job.roleId} again={false} onDone={reload} />}
       {!job.handAdded && job.open && <JudgeOne who={who} job={job} onDone={reload} />}
 
       {job.state !== "dismissed" && who.search && <WayInLine who={who} id={job.roleId} />}
@@ -1199,11 +1205,15 @@ export function JobPage({ who, id }: { who: Who; id: string }) {
         <h2>Where it's advertised</h2>
         <ul>
           {job.ads.map((a) => (
-            <li key={a.url}>
-              <a href={a.url} target="_blank" rel="noopener noreferrer">
-                {a.source}
-                <span className="visually-hidden"> (opens in a new tab)</span>
-              </a>{" "}
+            <li key={`${a.source} ${a.url} ${a.locations.join()}`}>
+              {a.url ? (
+                <a href={a.url} target="_blank" rel="noopener noreferrer">
+                  {a.source === "self" ? "The ad you added" : a.source}
+                  <span className="visually-hidden"> (opens in a new tab)</span>
+                </a>
+              ) : (
+                "Added by you, with no link"
+              )}{" "}
               <span className="small">
                 {[a.locations.join(", "), a.remote ? "remote" : "", `first seen ${ago(a.firstSeen)}`, a.closedAt ? `closed ${ago(a.closedAt)}` : ""].filter(Boolean).join(" · ")}
               </span>
@@ -1212,10 +1222,11 @@ export function JobPage({ who, id }: { who: Who; id: string }) {
         </ul>
         {job.adText && (
           <details>
-            <summary>The ad, as it was read</summary>
+            <summary>{job.pasted ? "The ad, as you pasted it" : "The ad, as it was read"}</summary>
             <pre className="adtext">{job.adText}</pre>
           </details>
         )}
+        {job.canPaste && job.pasted && <GiveText who={who} id={job.roleId} again onDone={reload} />}
       </section>
     </>
   );

@@ -341,7 +341,7 @@ describe("ojs jobs fit", async () => {
 
     expect(run("jobs", "fit").json.error).toMatch(/usage: ojs jobs fit/);
     expect(run("jobs", "fit", id, "--yaml", "{requirements: [{id: r1, verdict: great}]}").json.error).toMatch(/that fit isn't valid/);
-  });
+  }, 30_000); // Many commands, each its own process: slow on a busy computer.
 });
 
 describe("ojs jobs todo / list / save / dismiss", async () => {

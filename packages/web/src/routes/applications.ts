@@ -287,7 +287,7 @@ async function applicationView(store: Store, w: SearchWho, s: ApplicationSetup) 
     role: s.role,
     reasons,
     closed: s.ads.length > 0 && !open.length,
-    adUrl: (open[0] ?? s.ads[0])?.job.url ?? null,
+    adUrl: (open[0] ?? s.ads[0])?.job.url || null,
     aiPolicy: aiPolicy(s.adText),
     factsRead: s.factsRead,
     gaps: s.pack.gaps.map((g) => g.text),

@@ -6,9 +6,11 @@
  */
 import {
   adDetailsFor,
+  addPastedAd,
   addPlanItem,
   answerNudge,
   type BatchItem,
+  canGiveText,
   capPerCompany,
   checkNewTitles,
   companyNames,
@@ -20,6 +22,7 @@ import {
   type DismissReason,
   fullestAd,
   getCompany,
+  giveAdText,
   hasFullText,
   isOwnBoard,
   isSwitchedOn,
@@ -37,8 +40,11 @@ import {
   newSinceLooked,
   newTitles,
   PLAN_EVERY_HOURS,
+  PASTED_MAX,
+  pastedText,
   planFor,
   ProviderAbortError,
+  readPastedAd,
   recentTasks,
   removePlanItem,
   resolveProvider,
@@ -64,6 +70,7 @@ import {
   withBoardPay,
 } from "@ojs/core";
 import { HttpError, jsonBody, who, whoFromQuery, type Routes, type Who } from "../context.ts";
+import { words } from "./waysin.ts";
 
 /** The most jobs one judging task takes on. */
 const MAX_BATCH = 25;
@@ -79,6 +86,13 @@ const EVERY_CHOICES = [24, 48, 168];
 const youSay = (r: DismissReason): string => DISMISS_REASONS[r].says.replace(/\btheir\b/g, "your").replace(/\bthey\b/g, "you");
 const reasonList = () => DISMISS_REASON_IDS.map((id) => ({ id, says: youSay(id) }));
 const nudgesFor = (store: Store, w: SearchWho) => dismissNudges(store, w.person, w.search).map((n) => ({ ...n, says: youSay(n.reason) }));
+
+const pasted = (raw: unknown): string => {
+  if (typeof raw !== "string" || !raw.trim()) throw new HttpError(400, "Paste the words of the ad.");
+  // Room for the space around it; the ad itself is measured once tidied.
+  if (raw.length > PASTED_MAX * 2) throw new HttpError(400, "That's too long for one ad: keep to the ad itself.");
+  return raw;
+};
 
 type SearchWho = { env: Who["env"]; person: string; search: string };
 
@@ -279,6 +293,9 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
     if (!v || !role) throw new HttpError(404, "This search hasn't found that job.");
     const ad = fullestAd(role.ads, isOwnBoard);
     const facts = savedFacts(store, role.roleId);
+    // Asked for only when judging can't fetch it by itself, or has tried and got none.
+    const on = (await loadConfig(configPath(env))).jobBoardsOn;
+    const canPaste = canGiveText(role.ads) && (!!ad?.job.textFrom || !role.ads.some((a) => !a.closedAt && !a.job.textReadAt && adDetailsFor(a.job.source, on)));
     const tag = (await titleTags(w, [v.title]))(v.title);
     const sponsors = await sponsorsFor(store, w);
     const sponsor = sponsors?.forJob(companyNames(store, role), role.ads.map((a) => a.job)) ?? [];
@@ -294,11 +311,41 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
       ...(v.fitWhy.length ? { fitWhy: v.fitWhy } : {}),
       ...(v.current ? { evaluation: v.current.evaluation, fit: v.current.fit } : {}),
       handAdded: v.handAdded,
+      ...(canPaste ? { canPaste: true } : {}),
+      ...(ad?.job.textFrom ? { pasted: true } : {}),
       ...(sponsors ? { sponsor, registers } : {}),
       reasons: reasonList(),
       costPerJob: costPerJob(store, w.person) ?? null,
       ...(runningTask(store, w, JUDGE) ? { judging: true } : {}),
     });
+  }
+
+  // An ad they pasted: its title, company, place and pay found by the AI, to check before it's saved.
+  if (path === "/api/jobs/paste/read" && req.method === "POST") {
+    const body = await jsonBody(req);
+    const w = searchWho(who(env, body.person, body.search));
+    const text = pastedText(pasted(body.text));
+    const light = resolveProvider(await loadConfig(configPath(env)), undefined, w.env, { light: true });
+    const { id } = startTask(store, { person: w.person, search: w.search, kind: "paste", title: "Reading the ad you pasted" }, (t) => readPastedAd(light, text, { signal: t.signal, onEvent: (e) => e.type === "usage" && t.onEvent(e) }));
+    return Response.json({ task: id }, { status: 202 });
+  }
+
+  if (path === "/api/jobs/paste" && req.method === "POST") {
+    const body = await jsonBody(req);
+    const w = searchWho(who(env, body.person, body.search));
+    const field = (k: string, what: string, max = 200) => words(body[k], what, max) ?? "";
+    const r = addPastedAd(store, w, { text: pasted(body.text), title: field("title", "The job title"), company: field("company", "The company"), place: field("place", "The place"), pay: field("pay", "The pay"), link: field("link", "The link", 2000) });
+    return Response.json(r);
+  }
+
+  const whole = path.match(/^\/api\/jobs\/(\d+)\/text$/);
+  if (whole && req.method === "POST") {
+    const body = await jsonBody(req);
+    const w = searchWho(who(env, body.person, body.search));
+    const id = Number(whole[1]);
+    if (!(await searchViews(store, w, [id])).has(id)) throw new HttpError(404, "This search hasn't found that job.");
+    giveAdText(store, id, pasted(body.text), isOwnBoard);
+    return Response.json({ ok: true });
   }
 
   if (path === "/api/jobs/state" && req.method === "POST") {

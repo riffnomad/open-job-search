@@ -22,6 +22,7 @@ import { savedFacts } from "./jobs/rolefacts.ts";
 import { savedFit } from "./jobs/searchfit.ts";
 import { sightingOf } from "./jobs/companies.ts";
 import type { Job } from "./jobs/job.ts";
+import { ownJobId } from "./jobs/pasted.ts";
 import { saveJobs } from "./jobs/saved.ts";
 import { setRoleState } from "./jobs/triage.ts";
 import { SourceError } from "./jobs/source.ts";
@@ -214,14 +215,6 @@ function sentDay(on: string): string {
   return day;
 }
 
-const slug = (s: string) =>
-  s
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-
 /** They sent it without anything written here: their own CV, or an email. Noted once. */
 export async function sentOnTheirOwn(dir: string, on: string, how?: string): Promise<Sent> {
   const at = sentDay(on);
@@ -234,12 +227,14 @@ export async function sentOnTheirOwn(dir: string, on: string, how?: string): Pro
 export async function addApplication(store: Store, w: SearchWho, a: { company: string; title: string; link?: string; sent?: string; how?: string }): Promise<{ roleId: number; company: string; dir: string; sent?: Sent }> {
   const company = a.company.trim();
   const title = a.title.trim();
-  const key = [slug(company) || company, slug(title) || title];
   if (!company || !title) throw new SourceError("an application needs the company and the job title");
   if (a.link && !/^https?:\/\//i.test(a.link.trim())) throw new SourceError("the link should be the ad's web address (https://…)");
   // Checked before anything is saved.
   const on = a.sent ? sentDay(a.sent) : undefined;
-  const job: Job = { id: `self:${key[0]}:${key[1]}`, source: "self", board: "self", company, title, locations: [], url: a.link?.trim() ?? "", pay: [] };
+  const id = ownJobId(company, title);
+  // They may have pasted its ad before: keep what that gave.
+  const before = store.db.prepare("SELECT data FROM ads WHERE id = ?").get(id) as { data: string } | undefined;
+  const job: Job = { ...(before ? (JSON.parse(before.data) as Job) : { id, source: "self", board: "self", company, title, locations: [], url: "", pay: [] }), ...(a.link?.trim() ? { url: a.link.trim() } : {}) };
   const seenAt = new Date().toISOString();
   const who = { person: w.person, search: w.search };
   const saved = saveJobs(store, [job], { seenAt, sighting: (j) => sightingOf(j, new Set(), seenAt), search: who });

@@ -142,6 +142,7 @@ export function keepReadText(saved: Job | undefined, fresh: Job): Job {
     ...rest,
     description: saved.description!,
     textReadAt: saved.textReadAt,
+    ...(saved.textFrom ? { textFrom: saved.textFrom } : {}),
     ...(saved.closesAt && !fresh.closesAt ? { closesAt: saved.closesAt } : {}),
     // The details call's pay has its period; a search's often doesn't.
     ...(saved.pay.length && saved.pay.every((p) => p.period) && !fresh.pay.every((p) => p.period) ? { pay: saved.pay } : {}),
