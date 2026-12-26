@@ -5,6 +5,7 @@
  * written meanwhile), and it's logged in history.md so it can be undone.
  */
 import {
+  addEarlierJob,
   applyUndo,
   checkProfileText,
   diffLines,
@@ -13,6 +14,7 @@ import {
   FormError,
   guessHome,
   headingsFor,
+  inOrder,
   settledHeadings,
   settleGuess,
   splitGuess,
@@ -70,7 +72,7 @@ function card(e: ProfileEntry) {
     const ps = e.doc.frontMatter.positions;
     const start = ps.map((p) => p.start).sort()[0] ?? "";
     const end = ps.some((p) => !p.end) ? "now" : (ps.map((p) => p.end!).sort().at(-1) ?? "");
-    return { file: e.file, kind: e.kind, name: e.doc.frontMatter.employer, titles: ps.map((p) => p.title), period: `${start} to ${end}`, depth, gapCount: gaps.length };
+    return { file: e.file, kind: e.kind, name: e.doc.frontMatter.employer, titles: inOrder(ps).map((p) => p.title), period: `${start} to ${end}`, depth, gapCount: gaps.length };
   }
   const roles = e.doc.frontMatter.roles;
   return { file: e.file, kind: e.kind, name: e.doc.frontMatter.field, titles: roles.map((r) => r.title), period: roles.map((r) => r.period).filter(Boolean).join(", "), depth, gapCount: gaps.length };
@@ -115,6 +117,13 @@ export const profileRoutes: Routes = async (req, url, { env }) => {
       writingSamples: p.writingSamples.length,
       documents: docs.map(({ file, status }) => ({ file, status })),
     });
+  }
+
+  if (path === "/api/profile/earlier-job" && req.method === "POST") {
+    const body = await jsonBody(req);
+    const w = who(env, body.person);
+    const said = (k: string) => (typeof body[k] === "string" ? (body[k] as string) : "");
+    return Response.json(await addEarlierJob({ field: said("field"), title: said("title"), employer: said("employer"), period: said("period") }, w.profileDir), { status: 201 });
   }
 
   if (path === "/api/profile/file" && req.method === "GET") {

@@ -53,7 +53,7 @@ Don't dig for depth here. Collect anything interesting they mention in passing f
 
 1. Save the extraction as `data/<person>/cache/extracted-<file>.json`.
 2. `bun run ojs profile import <file> --extracted data/<person>/cache/extracted-<file>.json --dry-run --json`
-3. Tell them in plain words: which files will be created or added to, how many lines each, what goes into `profile.yaml`, and what's still to confirm. Look at `notPickedUp` first: anything there that matters goes into the extraction before you go on. Tell them what's in `skipped`. Offer to show any file in full.
+3. Tell them in plain words: which files will be created or added to, how many lines each, what goes into `profile.yaml`, and what's still to confirm. Look at `notPickedUp` first: anything there that matters goes into the extraction before you go on. Tell them what's in `skipped`. For each job in `notOnCv` (in the profile, but left off this CV), ask whether to keep it: keeping is the default, and only on a clear no run `bun run ojs profile remove <role> --yes`. Offer to show any file in full.
 4. On a yes, run the same command with `--yes` instead of `--dry-run`.
 5. Add the new facts from step 3 with `bun run ojs profile add-bullets <role> --section "<heading>" --source dig --text "…" --json`, showing them the lines first.
 

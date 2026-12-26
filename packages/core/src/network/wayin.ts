@@ -7,6 +7,7 @@
  * favour people who already have networks, so it's help to apply, not a
  * reason to rank.
  */
+import { inOrder } from "../profile/role-file.ts";
 import type { CompanyMatch, CompanyMatcher } from "./companymatch.ts";
 import type { Closeness, Contact } from "./contacts.ts";
 import { peopleLinks, type PeopleLink } from "./links.ts";
@@ -109,7 +110,7 @@ export function boomerangAt(names: readonly string[], roles: readonly ProfileRol
     const ongoing = r.positions.some((p) => !p.end);
     const end = ongoing ? "now" : year(r.positions.map((p) => p.end!).sort().at(-1)!);
     const start = year(starts[0]!);
-    out.push({ employer: r.employer, matches: m.as, match: m.outcome, years: start === end ? start : `${start}–${end}`, titles: r.positions.map((p) => p.title) });
+    out.push({ employer: r.employer, matches: m.as, match: m.outcome, years: start === end ? start : `${start}–${end}`, titles: inOrder(r.positions).map((p) => p.title) });
   }
   return out;
 }

@@ -18,6 +18,7 @@ import { cacheDir, documentsDir, profileDir } from "../paths.ts";
 import { normalizeDate } from "./dates.ts";
 import { PROFILE_FILE, ROLES_DIR, type Profile } from "./load.ts";
 import {
+  inOrder,
   appendBullets,
   guessLine,
   matchPosition,
@@ -258,13 +259,54 @@ function overlaps(a: { start: string; end?: string }[], b: { start: string; end?
   return as <= be && bs <= ae;
 }
 
+function sameName(a: string, b: string): boolean {
+  const [x, y] = [slugify(a), slugify(b)];
+  return x === y || x.includes(y) || y.includes(x);
+}
+
 function findExisting(profile: Profile, employer: string, positions: { start: string; end?: string }[]): Profile["roles"][number] | undefined {
-  const want = slugify(employer);
-  const candidates = profile.roles.filter((r) => {
-    const have = slugify(r.doc.frontMatter.employer);
-    return have === want || have.includes(want) || want.includes(have);
-  });
+  const candidates = profile.roles.filter((r) => sameName(r.doc.frontMatter.employer, employer));
   return candidates.find((r) => overlaps(r.doc.frontMatter.positions, positions)) ?? (candidates.length === 1 ? candidates[0] : undefined);
+}
+
+export interface NotOnCv {
+  file: string;
+  employer: string;
+  titles: string[];
+  /** Lines in it, and how many came from the person rather than a CV: what removing it would lose. */
+  lines: number;
+  yours: number;
+}
+
+/**
+ * Jobs in the profile that came from a CV and that this one doesn't mention.
+ * Only ever a question: people leave jobs off a CV on purpose, so nothing is
+ * removed unless they say so. A CV with no jobs read from it says nothing.
+ */
+export function notOnCv(profile: Profile, extracted: ExtractedCv): NotOnCv[] {
+  const named = extracted.roles.filter((r) => r.employer.trim());
+  if (!named.length) return [];
+  const on = new Set<string>();
+  for (const r of named) {
+    const { positions } = positionsFrom(r.positions);
+    if (positions.length) {
+      const match = findExisting(profile, r.employer, positions);
+      if (match) on.add(match.file);
+    } else for (const p of profile.roles) if (sameName(p.doc.frontMatter.employer, r.employer)) on.add(p.file); // no readable dates: any stint there
+  }
+  return profile.roles.flatMap((r) => {
+    const bullets = r.doc.sections.flatMap((s) => sectionBullets(s));
+    const fromCv = bullets.filter((b) => b.source.kind === "cv" || b.source.kind === "linkedin").length;
+    if (on.has(r.file) || !fromCv) return [];
+    const yours = bullets.filter((b) => b.source.kind === "you" || b.source.kind === "dig").length;
+    return [{ file: r.file, employer: r.doc.frontMatter.employer, titles: inOrder(r.doc.frontMatter.positions).map((p) => p.title), lines: bullets.length, yours }];
+  });
+}
+
+/** The past life a CV's job was moved to, if it was: same employer and a title in common. */
+function movedTo(profile: Profile, employer: string, titles: string[]): Profile["pastLives"][number] | undefined {
+  const want = new Set(titles.map(norm));
+  return profile.pastLives.find((l) => l.doc.frontMatter.roles.some((r) => r.employer && sameName(r.employer, employer) && want.has(norm(r.title))));
 }
 
 export function planImport(profile: Profile, extracted: ExtractedCv, source: Source, profileYamlText?: string): ImportPlan {
@@ -285,6 +327,14 @@ export function planImport(profile: Profile, extracted: ExtractedCv, source: Sou
     for (const p of problems) plan.skipped.push({ what: `${employer} (one position)`, reason: p });
 
     const existingEntry = findExisting(profile, employer, positions);
+    // Moved to a past life since: never made again as a role.
+    const life = existingEntry ? undefined : movedTo(profile, employer, positions.map((p) => p.title));
+    if (life) {
+      const have = new Set(life.doc.sections.flatMap((s) => sectionBullets(s).map((b) => norm(b.text))));
+      const fresh = [...role.context, ...role.owned, ...role.projects.flatMap((p) => p.bullets), ...role.achievements].map((l) => (typeof l === "string" ? l : l.text)).filter((l) => l.trim() && !have.has(norm(l)));
+      if (fresh.length) plan.skipped.push({ what: employer, reason: `it's in your past lives, under ${life.doc.frontMatter.field}. New on this CV, to add there if it matters: ${fresh.join("; ")}` });
+      continue;
+    }
     // A position the AI found no title for: the same job as one already there
     // with the same start, or else it can't be added (a position needs a title).
     const untitled = positions.filter((p) => !p.title);
@@ -349,7 +399,7 @@ export function planImport(profile: Profile, extracted: ExtractedCv, source: Sou
     for (const p of role.projects) add("Projects", p.bullets, source, p.name.trim() || "Untitled project");
     add("Achievements", role.achievements, source);
     // The same CV read again words its guesses differently: with nothing else new, they'd only repeat ones already settled.
-    if (!existingEntry || added.length || frontMatterChanges.length) add("To confirm", role.inferred.map((g) => (typeof g === "string" ? g : g.guess.trim() ? guessLine(g.guess, g.because) : "")), { kind: "inferred", from: source.kind === "inferred" ? source.from : source.kind });
+    if (!existingEntry || added.length || frontMatterChanges.length) add("To confirm", role.inferred.filter((g) => !seen.has(norm(typeof g === "string" ? g : g.guess))).map((g) => (typeof g === "string" ? g : g.guess.trim() ? guessLine(g.guess, g.because) : "")), { kind: "inferred", from: source.kind === "inferred" ? source.from : source.kind });
 
     if (!existingEntry || added.length || frontMatterChanges.length) {
       const text = renderProfileFile(doc);

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button, DropZone, FileTrigger, Text } from "react-aria-components";
 import { ApiError, get, post, upload, type ImportPlanView, type ProfileView, type Task } from "../api.ts";
 import type { Who } from "../main.tsx";
-import { ErrorBox, Loading, Notice, Tag, TaskView, Title, useAction, useLoad, usageLine } from "../ui.tsx";
+import { ErrorBox, Loading, Notice, plural, Tag, TaskView, Title, useAction, useLoad, usageLine } from "../ui.tsx";
 
 interface Providers {
   configured: { id: string; type: string; default: boolean }[];
@@ -149,7 +149,9 @@ function detailLines(filled: string[]): [string, string[]][] {
 function CheckAnswers({ who, task }: { who: Who; task: string }) {
   const plan = useLoad(() => get<ImportPlanView>("/api/import/plan", { person: who.person, task }), [task]);
   const [skip, setSkip] = useState<Set<string>>(new Set());
+  const [drop, setDrop] = useState<Set<string>>(new Set());
   const [written, setWritten] = useState<string[]>();
+  const [removed, setRemoved] = useState<string[]>([]);
   const [replanned, setReplanned] = useState(false);
   const act = useAction();
   const p = plan.data;
@@ -160,13 +162,14 @@ function CheckAnswers({ who, task }: { who: Who; task: string }) {
     return (
       <Notice kind="success">
         <h2>{written.length ? "Added to your profile" : "Done"}</h2>
+        {removed.length > 0 && <p>Removed from your profile: {removed.join(", ")}. You can undo this.</p>}
         {written.length > 0 ? (
           <ul>
             {written.map((f) => (
               <li key={f}>{f}</li>
             ))}
           </ul>
-        ) : (
+        ) : removed.length > 0 ? null : (
           <p>Nothing was added. This CV won't be offered again unless it changes.</p>
         )}
         <div className="actions">
@@ -179,31 +182,36 @@ function CheckAnswers({ who, task }: { who: Who; task: string }) {
       </Notice>
     );
 
-  const toggle = (key: string) => {
-    const next = new Set(skip);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    setSkip(next);
+  const flip = (set: Set<string>, key: string) => {
+    const next = new Set(set);
+    if (!next.delete(key)) next.add(key);
+    return next;
   };
+  const toggle = (key: string) => setSkip(flip(skip, key));
   const nothing = !p.files.length && !p.profileYaml;
   const write = async () => {
     const r = await act.run(async () => {
       try {
-        return await post<{ written: string[] }>("/api/import/apply", {
+        return await post<{ written: string[]; removed: string[] }>("/api/import/apply", {
           person: who.person,
           task,
           files: p.files.filter((f) => !skip.has(f.file)).map((f) => ({ file: f.file, hash: f.hash })),
           ...(p.profileYaml && !skip.has("profile.yaml") ? { profileYaml: p.profileYaml.hash } : {}),
+          remove: p.notOnCv.filter((g) => drop.has(g.file)).map((g) => ({ file: g.file, hash: g.hash })),
         });
       } catch (e) {
         if (e instanceof ApiError && e.body.replan) {
           setReplanned(true);
+          setDrop(new Set());
           plan.reload();
         }
         throw e;
       }
     });
-    if (r) setWritten(r.written);
+    if (r) {
+      setRemoved(r.removed);
+      setWritten(r.written);
+    }
   };
 
   return (
@@ -268,6 +276,22 @@ function CheckAnswers({ who, task }: { who: Who; task: string }) {
           </div>
         </div>
       )}
+      {p.notOnCv.length > 0 && (
+        <div className="card">
+          <h3>Not on this CV</h3>
+          <p>These are in your profile, but this CV doesn't mention them. If you left them off on purpose, keep them: they can still help with some jobs.</p>
+          {p.notOnCv.map((g) => (
+            <div className="choice" key={g.file}>
+              <input type="checkbox" id={`drop-${g.file}`} checked={drop.has(g.file)} onChange={() => setDrop(flip(drop, g.file))} aria-describedby={`about-${g.file}`} />
+              <label htmlFor={`drop-${g.file}`}>Remove {g.employer} from my profile</label>
+              <span className="small" id={`about-${g.file}`}>
+                {g.titles.join(" → ")} · {plural(g.lines, "line")}
+                {g.yours > 0 && `, ${g.yours} of them in your own words`}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
       {p.skipped.length > 0 && (
         <>
           <h3>Not added</h3>
@@ -294,7 +318,7 @@ function CheckAnswers({ who, task }: { who: Who; task: string }) {
       <ErrorBox error={act.error} />
       <div className="actions">
         <button type="button" onClick={write} disabled={act.busy || p.documentChanged}>
-          {nothing ? "OK, mark it as read" : "Add the ticked ones to my profile"}
+          {drop.size > 0 ? (nothing ? "Remove the ticked ones" : "Make these changes to my profile") : nothing ? "OK, mark it as read" : "Add the ticked ones to my profile"}
         </button>
       </div>
     </section>

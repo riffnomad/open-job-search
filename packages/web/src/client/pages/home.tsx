@@ -87,9 +87,14 @@ function StepAction({ step, hasSearch }: { step: FlowStep; hasSearch: boolean })
     );
   if (step.id === "past-lives")
     return (
-      <a className="btn" href="#/dig">
-        Dig into an earlier job
-      </a>
+      <>
+        <a className="btn" href="#/profile/new-earlier-job">
+          Add an earlier job
+        </a>
+        <a className="btn secondary" href="#/dig">
+          Dig into one
+        </a>
+      </>
     );
   if (step.id === "targets")
     return (

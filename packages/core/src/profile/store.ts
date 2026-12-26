@@ -22,6 +22,7 @@ import {
 import {
   appendBullets,
   formatTag,
+  sectionBullets,
   matchPosition,
   newProfileFile,
   parseProfileFile,
@@ -137,6 +138,52 @@ export async function createEntry(
   if (await exists(join(dir, file))) throw new ProfileError(`${file} already exists. Add to it with \`ojs profile add-bullets\` or \`ojs profile edit\`.`);
   await writeProfileText(dir, file, text, "create");
   return { file, text };
+}
+
+export interface EarlierJob {
+  /** The kind of work: "Hospitality", "Caring". One past life per field. */
+  field: string;
+  title: string;
+  employer?: string;
+  /** Roughly when, in their words: "summers", "2012 to 2015". */
+  period?: string;
+}
+
+/** Adds an earlier job: to the past life with that field if there is one, else to a new one. */
+export async function addEarlierJob(job: EarlierJob, dir = profileDir()): Promise<{ file: string; merged: boolean }> {
+  const tidy = (x: string | undefined) => (x ?? "").replace(/\s+/g, " ").trim();
+  const [field, title, employer, period] = [tidy(job.field), tidy(job.title), tidy(job.employer), tidy(job.period)];
+  if (!field) throw new ProfileError("Say what kind of work it was, for example Hospitality.");
+  if (!title) throw new ProfileError("Say what you did, for example Bartender.");
+  if ([field, title, employer, period].some((x) => x.length > 120)) throw new ProfileError("Keep each answer under 120 characters. There's room for the detail afterwards.");
+  const role = { title, ...(employer ? { employer } : {}), ...(period ? { period } : {}) };
+  const file = `${PAST_LIVES_DIR}/${pastLifeFileName({ field, roles: [] })}`;
+  const existing = (await loadProfile(dir)).pastLives.find((p) => p.file === file);
+  if (!existing) {
+    await createEntry("past-life", { field, roles: [role] }, dir);
+    return { file, merged: false };
+  }
+  const fm = existing.doc.frontMatter;
+  const same = (a: string | undefined, b: string | undefined) => tidy(a).toLowerCase() === tidy(b).toLowerCase();
+  if (fm.roles.some((r) => same(r.title, title) && same(r.employer, employer) && same(r.period, period))) throw new ProfileError(`That's already in your past lives, under ${fm.field}.`);
+  const text = renderProfileFile(withFrontMatter(existing.doc, { ...fm, roles: [...fm.roles, role] }));
+  parseProfileFile("past-life", text, file); // never write what we can't read back
+  await writeProfileText(dir, file, text, "add an earlier job");
+  return { file, merged: true };
+}
+
+/** Takes a role or past life out of the profile. Logged whole, so undo brings it back. */
+export async function removeEntry(file: string, dir = profileDir(), opts: { expectHash?: string; dryRun?: boolean } = {}): Promise<{ file: string; lines: number; written: boolean; history?: number }> {
+  const entry = entries(await loadProfile(dir)).find((e) => e.file === file);
+  if (!entry) throw new ProfileError(`${file} isn't in this profile`);
+  const path = join(dir, file);
+  const before = await readFile(path, "utf8");
+  checkFresh(path, before, opts.expectHash);
+  const lines = entry.doc.sections.reduce((n, s) => n + sectionBullets(s).length, 0);
+  if (opts.dryRun) return { file, lines, written: false };
+  await unlink(path);
+  const history = await recordChange(dir, file, before, null, "remove");
+  return { file, lines, written: true, ...(history !== undefined ? { history } : {}) };
 }
 
 export interface AddBulletsOptions {

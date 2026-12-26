@@ -18,6 +18,7 @@ import { Practice } from "./pages/practice.tsx";
 import { Cv, Cvs } from "./pages/cv.tsx";
 import { Companies } from "./pages/companies.tsx";
 import { JobPage, Jobs, JobsWhere } from "./pages/jobs.tsx";
+import { EarlierJob } from "./pages/earlier.tsx";
 import { Entry, History, Profile } from "./pages/profile.tsx";
 import { HowItsGoing } from "./pages/progress.tsx";
 import { CompanyWayIn, Contacts, WayIn, WaysIn } from "./pages/waysin.tsx";
@@ -138,6 +139,7 @@ function App() {
   else if (route === "/import") page = <ImportStart who={current} />;
   else if (route.startsWith("/import/")) page = <ImportTask who={current} id={route.slice("/import/".length)} />;
   else if (route === "/profile") page = <Profile who={current} />;
+  else if (route === "/profile/new-earlier-job") page = <EarlierJob who={current} />;
   else if (route.startsWith("/profile/")) page = <Entry who={current} file={route.slice("/profile/".length)} />;
   else if (route === "/dig") page = <DigPick who={current} />;
   else if (route.startsWith("/dig/")) page = <Dig who={current} file={route.slice("/dig/".length)} />;

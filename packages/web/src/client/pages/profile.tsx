@@ -11,6 +11,9 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const SOURCE_TAG: Record<string, TagKind> = { cv: "neutral", linkedin: "neutral", you: "good", dig: "good", inferred: "caution" };
 const fileHref = (file: string) => `#/profile/${file}`;
 
+/** A promotion reads as steps; past-life jobs are a list, in no order. */
+export const titleLine = (c: Card) => c.titles.join(c.kind === "role" ? " → " : ", ");
+
 function depthLine(c: Card): string {
   const parts = [plural(c.depth.bullets, "line")];
   if (c.kind === "role") parts.push(plural(c.depth.projects, "project"));
@@ -27,7 +30,7 @@ function Cards({ cards }: { cards: Card[] }) {
           <h3>
             <a href={fileHref(c.file)}>{c.name}</a>
           </h3>
-          {c.titles.length > 0 && <p>{c.titles.join(" → ")}</p>}
+          {c.titles.length > 0 && <p>{titleLine(c)}</p>}
           {c.period && <p className="small">{c.period}</p>}
           <p className="small">{depthLine(c)}</p>
           <div className="actions">
@@ -77,7 +80,12 @@ export function Profile({ who }: { who: Who }) {
       {d.roles.length ? <Cards cards={d.roles} /> : <p className="muted">None yet.</p>}
       <h2>Past lives</h2>
       <p className="small">Earlier careers and other jobs: bar work, retail, caring, the forces. They count.</p>
-      {d.pastLives.length ? <Cards cards={d.pastLives} /> : <p className="muted">None yet. Your agent finds them with you in step 2.</p>}
+      {d.pastLives.length ? <Cards cards={d.pastLives} /> : <p className="muted">None yet.</p>}
+      <p className="actions">
+        <a className="btn secondary" href="#/profile/new-earlier-job">
+          Add an earlier job
+        </a>
+      </p>
       <p className="actions">
         <a href="#/history">Every change, and undo</a>
       </p>
@@ -120,7 +128,7 @@ export function Entry({ who, file }: { who: Who; file: string }) {
       <div className="head">
         <div>
           <Title>{title}</Title>
-          {f.card && (f.card.titles.length > 0 || f.card.period) && <p className="lead">{[f.card.titles.join(" → "), f.card.period].filter(Boolean).join(" · ")}</p>}
+          {f.card && (f.card.titles.length > 0 || f.card.period) && <p className="lead">{[titleLine(f.card), f.card.period].filter(Boolean).join(" · ")}</p>}
         </div>
         {editing !== "text" && !f.problem && (
           <div className="buttons">
