@@ -2,6 +2,7 @@
  * Which of a search's jobs get a way in, and the way in for each, from the
  * job store. Code only, nothing fetched.
  */
+import type { AgencyAd } from "../jobs/agency.ts";
 import { getCompany } from "../jobs/companies.ts";
 import type { Store } from "../jobs/store.ts";
 import type { RoleView } from "../jobs/triage.ts";
@@ -31,6 +32,7 @@ export interface JobWayIn extends WayIn {
   names: string[];
   band?: string;
   saved: boolean;
+  agency?: AgencyAd;
 }
 
 export function wayInForJob(
@@ -43,7 +45,7 @@ export function wayInForJob(
   const page = c?.keys.find((k) => k.kind === "linkedin")?.value;
   const w = wayIn({ company: v.company, names, title: v.title, ...(page ? { linkedinPage: page } : {}) }, from);
   const band = v.current?.evaluation.band;
-  return { roleId: v.roleId, title: v.title, company: v.company, names, ...(band ? { band } : {}), saved: v.state.state === "saved", ...w };
+  return { roleId: v.roleId, title: v.title, company: v.company, names, ...(band ? { band } : {}), saved: v.state.state === "saved", ...(v.agency ? { agency: v.agency } : {}), ...w };
 }
 
 /**

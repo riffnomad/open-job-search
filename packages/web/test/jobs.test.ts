@@ -314,3 +314,22 @@ describe("an ad they paste", () => {
     expect((await call("/api/jobs/999999/text", { ...who, text: POSTED })).status).toBe(404);
   });
 });
+
+test("an agency's ad and one that says it has closed are labelled, in the list, on the job and for a way in", async () => {
+  const at = new Date().toISOString();
+  const ad = (n: number, o: Partial<Job>): Job => ({ id: `reed:gb:9${n}`, source: "reed", board: "gb", company: `Hartwell ${n}`, title: "Shift Supervisor", locations: ["Leeds"], url: `https://example.com/r/${n}`, pay: [], description: "Lead a shift", ...o });
+  const store = openStore(join(root, "data", "jobs.db"));
+  const saved = saveJobs(store, [ad(1, { agency: true }), ad(2, { description: "Our client is hiring a supervisor.", closesAt: "2099-01-01" }), ad(3, { closesAt: "2099-01-01", description: "Lead a shift.\nWe are no longer accepting applications." })], { seenAt: at, sighting: (j) => companySighting(j, at), search: { person: "sam", search: "ops" } });
+  store.close();
+  const [sure, likely, closed] = [...saved.byJob.values()].map((j) => j.roleId);
+  const q = "person=sam&search=ops";
+  const list = Object.values((await json(call(`/api/jobs?${q}`))).groups as Record<string, any[]>).flat();
+  const of = (id?: number) => list.find((j) => j.roleId === id);
+  expect(of(sure).agency).toMatchObject({ sure: true, says: expect.stringContaining("says Reed. The employer may be someone else.") });
+  expect(of(likely).agency).toMatchObject({ sure: false, says: expect.stringContaining("“Our client is hiring a supervisor.”") });
+  expect(of(closed).agency).toBeUndefined();
+  // Not "Closes 1 January" beside it.
+  expect(of(closed).notes).toEqual(["The ad says it has closed: “We are no longer accepting applications.”"]);
+  expect((await json(call(`/api/jobs/${sure}?${q}`))).agency.sure).toBe(true);
+  expect((await json(call(`/api/ways-in/${sure}?${q}`))).agency.sure).toBe(true);
+});

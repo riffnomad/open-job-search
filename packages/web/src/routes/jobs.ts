@@ -6,6 +6,7 @@
  */
 import {
   adDetailsFor,
+  AGENCY_MEANS,
   addPastedAd,
   addPlanItem,
   answerNudge,
@@ -109,7 +110,8 @@ function listItem(v: RoleView, tag: TitleTag) {
   const todo = todoFor(v);
   const pay = v.pay ?? v.board.pay;
   const notes: string[] = [];
-  if (!v.open) notes.push(`The ad closed${v.closedAt ? ` on ${v.closedAt.slice(0, 10)}` : ""}.`);
+  if (v.saysClosed) notes.push(`The ad says it has closed: “${v.saysClosed}”`);
+  else if (!v.open) notes.push(`The ad closed${v.closedAt ? ` on ${v.closedAt.slice(0, 10)}` : ""}.`);
   else if (v.closesAt) notes.push(v.closesAt < new Date().toISOString().slice(0, 10) ? `The closing date (${v.closesAt}) has passed.` : `Closes ${v.closesAt}.`);
   else if (v.age.stale) notes.push(`May be filled: first seen ${v.age.days} days ago.`);
   return {
@@ -122,6 +124,7 @@ function listItem(v: RoleView, tag: TitleTag) {
     ...(v.state.why ? { why: v.state.why } : {}),
     open: v.open,
     tag,
+    ...(v.agency ? { agency: { sure: v.agency.sure, says: `${v.agency.why} ${AGENCY_MEANS}` } } : {}),
     ...(leftOutByTitle(v, tag) ? { leftOut: true } : {}),
     places: v.board.places.map(sayPlace),
     ...(v.board.remote ? { remote: true } : {}),

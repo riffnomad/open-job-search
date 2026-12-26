@@ -50,6 +50,8 @@ export interface Job {
   companyPage?: string;
   /** A link to the company's logo, as the source gives it. */
   companyLogo?: string;
+  /** Set when the source says a recruitment agency posted it. Left out when it doesn't say. */
+  agency?: true;
   /** Short notes the source shows on the ad, in its words: "Be an early applicant". */
   signals?: string[];
 }

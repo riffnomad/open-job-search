@@ -34,6 +34,8 @@ function fakeFetch(pages: Record<number, { status: number; body?: unknown }>) {
   const calls: Call[] = [];
   const f = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
+    // Asked again for agencies' ads only: none here, and not counted.
+    if (url.searchParams.has("postedByRecruitmentAgency")) return Response.json({ results: [], totalResults: 0 });
     calls.push({ url, headers: (init?.headers ?? {}) as Record<string, string> });
     const skip = Number(url.searchParams.get("resultsToSkip"));
     const r = url.host === "www.reed.co.uk" && url.pathname === "/api/1.0/search" ? (pages[skip] ?? { status: 404 }) : { status: 404 };
@@ -233,5 +235,23 @@ describe("reed", () => {
     expect(r.jobs.map((j) => j.id)).toEqual(["reed:gb:50001", "reed:gb:50006"]);
     expect(r.jobs[1]).toEqual({ id: "reed:gb:50006", source: "reed", board: "gb", company: "Globex", title: "Job 6", locations: [], url: "https://www.reed.co.uk/jobs/job-6/50006", pay: [] });
     expect(r.totalAds).toBeUndefined();
+  });
+
+  test("agencies' ads are marked, by asking again for theirs only; the search still works when that fails", async () => {
+    const asked: URL[] = [];
+    const site = (agencies: () => Response) =>
+      (async (input: string | URL | Request) => {
+        const url = new URL(String(input));
+        asked.push(url);
+        return url.searchParams.has("postedByRecruitmentAgency") ? agencies() : Response.json({ results: [ad(1), ad(2), ad(3)], totalResults: 3 });
+      }) as typeof fetch;
+    const r = await reed.search({ what: "chef", where: "Leeds" }, opts(site(() => Response.json({ results: [ad(2), ad(9), null], totalResults: 2 }))));
+    expect(r.jobs.map((j) => j.agency)).toEqual([undefined, true, undefined]);
+    expect(asked).toHaveLength(2);
+    expect(asked[1]!.searchParams.get("keywords")).toBe("chef");
+    expect(asked[1]!.searchParams.get("locationName")).toBe("Leeds");
+    const failed = await reed.search({ what: "chef" }, opts(site(() => new Response("", { status: 500 }))));
+    expect(failed.jobs).toHaveLength(3);
+    expect(failed.jobs.some((j) => j.agency)).toBe(false);
   });
 });

@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 import type { RoleAd } from "../jobs/adtext.ts";
+import { saysClosed } from "../jobs/agency.ts";
 import { htmlToText } from "../jobs/html.ts";
 import { findQuote } from "../jobs/quotes.ts";
 import { asUrl, type FetchOptions, getJson, sendRequest, SourceError } from "../jobs/source.ts";
@@ -154,6 +155,18 @@ export function formUrl(ad: { source: string; url: string }): string | undefined
 /** A named host on the public web: not an address in numbers, a bare name or a local one. */
 const publicHost = (h: string) => /\.[a-z][a-z0-9-]*$/i.test(h) && !/\.(local|localhost|internal|lan|home|arpa)$/i.test(h);
 
+/**
+ * Whether an ad's link ended up somewhere above it on the same site: hiring
+ * systems send a closed job's link to the company's list of jobs. Losing only
+ * the words after the job's number ("/jobs/123/chef" to "/jobs/123") doesn't count.
+ */
+function leftTheJob(ad: string, now: string): boolean {
+  const [a, b] = [new URL(ad), new URL(now)];
+  const parts = (u: URL) => u.pathname.split("/").filter(Boolean);
+  const [from, to] = [parts(a), parts(b)];
+  return a.host === b.host && to.length < from.length && to.every((p, i) => p === from[i]) && from.slice(to.length).some((p) => /\d/.test(p));
+}
+
 const MAX_HTML = 4_000_000;
 const MAX_REDIRECTS = 4;
 
@@ -206,7 +219,7 @@ export async function findForm(ads: Pick<RoleAd, "job" | "closedAt">[], opts: Fe
     try {
       const form = await greenhouseForm(gh.board, gh.job, opts);
       if (form) return { form, tried: [{ step: "api", found: true }] };
-      tried.push({ step: "api", found: false, why: "Greenhouse no longer lists this job" });
+      tried.push({ step: "api", found: false, gone: true, why: "Greenhouse no longer lists this job" });
     } catch (e) {
       tried.push({ step: "api", found: false, why: (e as Error).message });
     }
@@ -220,6 +233,8 @@ export async function findForm(ads: Pick<RoleAd, "job" | "closedAt">[], opts: Fe
   }
   const url = formUrl(job)!;
   const adUrl = formUrl({ source: "", url: job.url })!;
+  // Greenhouse has said it's gone; its page would only lead to the company's other jobs.
+  if (gh && tried[0]?.gone && greenhouseJob(job)?.job === gh.job) return { tried };
   const miss = (at: string, why: string, more: Partial<FormTry> = {}) => tried.push({ step: "page", url: at, found: false, ...more, why });
   try {
     let page = await getPage(url, opts);
@@ -230,7 +245,18 @@ export async function findForm(ads: Pick<RoleAd, "job" | "closedAt">[], opts: Fe
       miss(adUrl, "the ad's page is gone, so the job may have closed", { gone: true });
       return { tried };
     }
+    if (leftTheJob(adUrl, page.url)) {
+      miss(adUrl, "the ad's link now leads to the company's list of jobs, so the job has probably closed", { gone: true });
+      return { tried };
+    }
     let found = formFromHtml(page.html);
+    // A page can open and still say the job is over.
+    const closed = (html: string) => {
+      const says = found ? undefined : saysClosed(htmlToText(html));
+      if (says) miss(adUrl, `the ad's page says it has closed: “${says}”`, { gone: true });
+      return !!says;
+    };
+    if (closed(page.html)) return { tried };
     if (!found) {
       const link = applyLink(page.html, page.url);
       const next = link && formUrl({ source: "", url: link });
@@ -249,6 +275,7 @@ export async function findForm(ads: Pick<RoleAd, "job" | "closedAt">[], opts: Fe
         }
         page = form;
         found = formFromHtml(page.html);
+        if (closed(page.html)) return { tried };
       }
     }
     // The page answered, but its form is drawn by JavaScript. A page that turned us away never gets here.
@@ -257,12 +284,14 @@ export async function findForm(ads: Pick<RoleAd, "job" | "closedAt">[], opts: Fe
       browser = true;
       const html = await opts.render(page.url);
       found = formFromHtml(html);
+      if (closed(html)) return { tried };
       // Only the ad so far: its Apply link leads to the form.
       const link = found ? undefined : applyLink(html, page.url);
       const next = link && formUrl({ source: "", url: link });
       if (next) {
         page = { html: await opts.render(next), url: next };
         found = formFromHtml(page.html);
+        if (closed(page.html)) return { tried };
       }
     }
     const used = browser ? { browser: true as const } : {};
@@ -271,6 +300,8 @@ export async function findForm(ads: Pick<RoleAd, "job" | "closedAt">[], opts: Fe
       miss(page.url, moved ? "the ad still opens, but its form isn't where this hiring system usually keeps it" : why, used);
     } else {
       const form: ApplicationForm = { from: "page", url: page.url, at: new Date().toISOString(), whole: found.whole, questions: found.questions };
+      // It has a form after all, wherever it's no longer listed.
+      for (const t of tried) delete t.gone;
       tried.push({ step: "page", url: page.url, found: true, ...used, ...(found.whole ? {} : { why: "only the first step of the form: later steps may ask more" }) });
       return { form, tried };
     }

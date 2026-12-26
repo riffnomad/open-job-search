@@ -64,7 +64,7 @@ interface Way {
   limits: { note: number; freeNotesAMonth: number };
 }
 
-type JobWayIn = Omit<JobLine, "people" | "worked" | "toSettle"> & Way;
+type JobWayIn = Omit<JobLine, "people" | "worked" | "toSettle"> & Way & { agency?: { why: string } };
 
 const CLOSE: Record<Closeness, { say: string; pick: string; hint: string }> = {
   close: { say: "Would happily help", pick: "They'd happily help", hint: "A friend, or someone you've worked closely with" },
@@ -223,6 +223,13 @@ export function WayIn({ who, id }: { who: Who; id: string }) {
       <p className="lead">
         For <a href={`#/jobs/${job.roleId}`}>{job.title}</a>. Knowing someone there never changes how the job is judged.
       </p>
+      {job.agency && (
+        <Notice>
+          <p>
+            {job.agency.why} The people below would be at {job.company}, not at the employer. Ask its recruiter who the employer is, then look for someone you know there.
+          </p>
+        </Notice>
+      )}
       <WayThere who={who} way={job} roleId={job.roleId} reload={reload} />
     </>
   );

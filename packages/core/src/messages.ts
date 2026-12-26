@@ -19,7 +19,7 @@ import { z } from "zod";
 import type { CheckResult } from "./apply/checks.ts";
 import { type Draft, type Line, type MessageGiven, type MessagePurpose, shortText } from "./apply/draft.ts";
 import { addDays, noteKnown } from "./apply/due.ts";
-import { type EvidencePack, packText } from "./apply/entries.ts";
+import { agencyLine, type EvidencePack, packText } from "./apply/entries.ts";
 import { draftTwice, LineAnswer, spoken } from "./apply/note.ts";
 import { applicationDir, latest, type Version } from "./apply/store.ts";
 import { today, type Tracked, tracked } from "./apply/track.ts";
@@ -120,6 +120,7 @@ export function messageContext(i: Pick<MessageInput, "pack" | "tracked" | "given
   const { hide } = standIns(g);
   const facts = [
     `The job: ${pack.job.title} at ${pack.job.company}`,
+    agencyLine(pack.job),
     t.sent[0] ? `They applied ${spoken(t.sent[0].at)}` : "They haven't applied yet",
     g.via === "invite" ? "" : pack.facts.name ? `Their own name, for the sign-off: ${pack.facts.name}` : "Their own name: not given, so sign off without one",
     "Writing to: {{name}}",

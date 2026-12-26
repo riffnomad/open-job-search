@@ -126,7 +126,7 @@ export class SourceError extends Error {
 export const USER_AGENT = "open-job-search (+https://github.com/riffnomad/open-job-search)";
 
 /**
- * GET JSON, with a timeout and errors in plain words. 404 comes back as null.
+ * GET JSON, with a timeout and errors in plain words. 404 and 410 (gone) come back as null.
  * `headers` are for APIs that take a key in a header. They're added to ours, and
  * never appear in an error message. Replacing our user-agent is only for an API
  * that demands it, with a value the person chose (USAJOBS wants their email).
@@ -200,7 +200,7 @@ export interface RequestParts {
   unauthorized?: () => Error;
 }
 
-/** One request with our name, a timeout and errors in plain words. 404 comes back as null. For callers that need the reply itself (its headers, or a stream of events). */
+/** One request with our name, a timeout and errors in plain words. 404 and 410 (gone) come back as null. For callers that need the reply itself (its headers, or a stream of events). */
 export async function sendRequest(url: string, what: string, opts: FetchOptions, init: RequestParts): Promise<Response | null> {
   const f = opts.fetch ?? fetch;
   let res: Response;
@@ -215,7 +215,8 @@ export async function sendRequest(url: string, what: string, opts: FetchOptions,
     const msg = (e as Error).name === "TimeoutError" ? "it took too long to answer" : (e as Error).message;
     throw new SourceError(`couldn't reach ${what}: ${msg}`);
   }
-  if (res.status === 404) return null;
+  // 410 is "gone": Reed's answer for an ad that has expired.
+  if (res.status === 404 || res.status === 410) return null;
   if (res.status === 401 && init.unauthorized) throw init.unauthorized();
   if (res.status === 401) throw new SourceError(`${what} refused the key (401). Check it's set correctly.`);
   if (res.status === 429) throw new SourceError(`${what} says we're asking too often. Try again later.`);
