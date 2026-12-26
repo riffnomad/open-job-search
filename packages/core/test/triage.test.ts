@@ -98,7 +98,7 @@ function judge(store: ReturnType<typeof setup>["store"], roleId: number, j: Job,
   return evaluation;
 }
 
-const views = (store: ReturnType<typeof setup>["store"], p = prefs(), brief = BRIEF) => roleViews(store, { ...who, brief, preferences: p, isOwnBoard, now: NOW });
+const views = (store: ReturnType<typeof setup>["store"], p = prefs(), brief = BRIEF) => roleViews(store, { ...who, brief, preferences: p, isOwnBoard, asked: () => false, now: NOW });
 
 describe("the person's calls on a job", () => {
   test("new until shown; saved, dismissed with a reason, restored; only roles the search has found", () => {

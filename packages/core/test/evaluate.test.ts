@@ -323,6 +323,18 @@ describe("adding it up", () => {
     expect(run(full({ level: { verdict: "below" } })).fit!.above).toBeUndefined();
   });
 
+  test("unless it's the step up the search asks for", () => {
+    const above = full({ level: { verdict: "above", why: "runs the whole shift" } });
+    const e = combine({ facts: noPay, fit: above, preferences: P, fullText: true, asked: true });
+    expect(e).toMatchObject({ band: "strong", fit: { band: "strong", share: 1, stepUp: true } });
+    expect(e.fit!.above).toBeUndefined();
+    // Requirements they don't meet still hold it down.
+    const far = full({ level: { verdict: "above" }, requirements: [{ id: "r1", text: "Budgets", importance: "must", verdict: "missing" }] });
+    expect(combine({ facts: noPay, fit: far, preferences: P, fullText: true, asked: true }).band).toBe("weak");
+    // Asked for, but not above them: nothing to say.
+    expect(combine({ facts: noPay, fit: full(), preferences: P, fullText: true, asked: true }).fit!.stepUp).toBeUndefined();
+  });
+
   test("a gate the brief doesn't settle holds the band at maybe, to check first", () => {
     const e = run(full({ gates: [{ id: "r4", text: "NMC registration", verdict: "unknown", quote: "Current NMC registration" }] }));
     expect(e).toMatchObject({ status: "listed", band: "maybe", checkFirst: [{ id: "r4", text: "NMC registration", quote: "Current NMC registration" }] });

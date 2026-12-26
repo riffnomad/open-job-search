@@ -6,7 +6,7 @@
  */
 import { join } from "node:path";
 import { getCompany } from "./jobs/companies.ts";
-import { judgingContext, type SearchWho } from "./judging.ts";
+import { askedIn, judgingContext, type SearchWho } from "./judging.ts";
 import { isOwnBoard } from "./jobs/index.ts";
 import type { Store } from "./jobs/store.ts";
 import { type SearchCompany, searchCompanies } from "./jobs/searchcompanies.ts";
@@ -31,7 +31,7 @@ export async function waysIn(store: Store, w: SearchWho, opts: { roleIds?: numbe
   const c = await judgingContext(w);
   const contacts = await loadContacts(personDir(w.env, w.person));
   const roles = (await loadProfile(profileDir(w.env, w.person))).roles.map((r) => r.doc.frontMatter);
-  const views = roleViews(store, { person: w.person, search: w.search, preferences: c.preferences, brief: c.brief, isOwnBoard, ...(roleIds ? { roleIds } : {}) });
+  const views = roleViews(store, { person: w.person, search: w.search, preferences: c.preferences, brief: c.brief, isOwnBoard, asked: await askedIn(join(searchesDir(w.env, w.person), w.search)), ...(roleIds ? { roleIds } : {}) });
   const jobs = roleIds ? roleIds.map((id) => views.get(id)).filter((v) => v !== undefined) : wayInJobs(views.values(), { all: opts.all });
   const matcher = workspaceMatcher(store, { contacts, roles });
   return { ways: jobs.map((v) => wayInForJob(store, v, { contacts, roles, matcher })), contacts, missing: (roleIds ?? []).filter((id) => !views.has(id)) };

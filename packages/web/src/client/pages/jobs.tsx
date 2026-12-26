@@ -149,7 +149,7 @@ interface Evaluation {
   status: "listed" | "ruled-out" | "cant-apply";
   band: Band;
   want?: { band: Band; cappedAt?: Band; unknown: string[]; parts: { priority: string; verdict?: string; from?: string }[] };
-  fit?: { band: Band; above?: true; counts: { of: number; meets: number; partly: number; missing: number; unsettled: number } };
+  fit?: { band: Band; above?: true; stepUp?: true; counts: { of: number; meets: number; partly: number; missing: number; unsettled: number } };
   pay: { flags: string[] };
   level: { verdict: "same" | "below" | "above" | "unclear"; why?: string };
   ruledOutBy: { rule: string; quote?: string; why?: string }[];
@@ -789,7 +789,7 @@ function Verdict({ e, fit }: { e: Evaluation; fit: Fit }) {
         </p>
       )}
       <p>
-        {LEVEL[e.level.verdict]}
+        {e.fit?.stepUp ? "Above your level: the step up you're looking for." : LEVEL[e.level.verdict]}
         {e.level.why ? ` ${e.level.why}` : ""}
       </p>
       {e.fit && e.fit.counts.missing > 0 && e.status === "listed" && (e.band === "good" || e.band === "maybe") && (

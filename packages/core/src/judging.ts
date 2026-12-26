@@ -9,7 +9,7 @@ import { boardSays, withBoardPay } from "./jobs/boardsays.ts";
 import { combine, type Evaluation } from "./jobs/combine.ts";
 import { readFullAd } from "./jobs/adtext.ts";
 import { type AdDetails, isOwnBoard } from "./jobs/index.ts";
-import { judgeTitles, knownCalls, type TitleCall } from "./jobs/judge.ts";
+import { asksFor, callsIn, judgeTitles, knownCalls, type TitleCall } from "./jobs/judge.ts";
 import { factsAreCurrent, readFacts, type SavedFacts, saveFacts, savedFacts } from "./jobs/rolefacts.ts";
 import { type FitContext, type FitHashes, factsHash, fitNow, fitState, mergePriorities, prefsHash, readFit, saveFit, savedFit } from "./jobs/searchfit.ts";
 import type { SearchFit } from "./jobs/fit.ts";
@@ -42,10 +42,18 @@ export async function judgingContext(w: SearchWho): Promise<{ preferences: Prefe
   return { preferences: view.preferences, brief: hasProfile ? profileBrief(profile) : "", hasProfile };
 }
 
+/** Whether an ad's title is a job this search's folder asks for, at that level: what makes a job above them the step up they want. No AI. */
+export async function askedIn(dir: string): Promise<(adTitle: string) => boolean> {
+  const titles = (await loadSearch(dir)).titles;
+  if (!titles || titlesEmpty(titles)) return () => false;
+  const callOf = await callsIn(titles, dir);
+  return (t) => asksFor(callOf(t));
+}
+
 /** How every role in the search stands now, from what's saved: no fetching, no AI. */
 export async function searchViews(store: Store, w: SearchWho, roleIds?: number[]): Promise<Map<number, RoleView>> {
   const c = await judgingContext(w);
-  return roleViews(store, { person: w.person, search: w.search, preferences: c.preferences, brief: c.brief, isOwnBoard, ...(roleIds ? { roleIds } : {}) });
+  return roleViews(store, { person: w.person, search: w.search, preferences: c.preferences, brief: c.brief, isOwnBoard, asked: await askedIn(join(searchesDir(w.env, w.person), w.search)), ...(roleIds ? { roleIds } : {}) });
 }
 
 /** How an ad's title relates to the search's titles, from rules and saved verdicts only (no AI). */
@@ -133,6 +141,8 @@ export interface FitSetup {
   search: string;
   role: { roleId: number; title: string; company: string };
   full: boolean;
+  /** Whether the title is a job this search asks for, at that level. */
+  asked: boolean;
   facts: SavedFacts;
   /** True when the facts were read just now. */
   readFacts: boolean;
@@ -175,6 +185,7 @@ export async function fitSetup(store: Store, w: SearchWho, roleId: number, o: Se
     search: w.search,
     role: { roleId: r.role.roleId, title: r.role.title, company: r.role.company },
     full: r.full,
+    asked: (await askedIn(join(searchesDir(w.env, w.person), w.search)))(r.role.title),
     facts: facts!,
     readFacts: read,
     ctx,
@@ -219,7 +230,7 @@ export async function judgeRole(store: Store, w: SearchWho, roleId: number, o: R
   const { role, ctx } = s;
   const before = savedFit(store, s.person, s.search, role.roleId);
   const state = fitState(before, s.hashes, ctx.preferences);
-  const evaluate = (fit: SearchFit) => combine({ facts: ctx.facts, fit, preferences: ctx.preferences, fullText: s.full });
+  const evaluate = (fit: SearchFit) => combine({ facts: ctx.facts, fit, preferences: ctx.preferences, fullText: s.full, asked: s.asked });
   const base = { roleId: role.roleId, title: role.title, company: role.company, readFacts: s.readFacts };
 
   if (state.state === "current" && !o.again) {

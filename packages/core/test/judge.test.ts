@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { JUDGMENTS_FILE, judgeTitles, knownCalls, type LLMProvider, parseSavedCalls, saveCalls, Titles, titlesHash } from "../src/index.ts";
+import { asksFor, callsIn, JUDGMENTS_FILE, judgeTitles, knownCalls, type LLMProvider, parseSavedCalls, saveCalls, Titles, titlesHash } from "../src/index.ts";
 
 const titles = Titles.parse({
   core: ["Staff Engineer"],
@@ -44,6 +44,16 @@ const tmp = async () => {
 };
 
 describe("judging titles", () => {
+  test("what the search asks for: their kinds of job, no higher than their own title", async () => {
+    const dir = await tmp();
+    await judgeTitles(Object.keys(ANSWERS), titles, dir, fakeAi(ANSWERS).provider);
+    const callOf = await callsIn(titles, dir);
+    const asks = (t: string) => asksFor(callOf(t));
+    expect(["Staff Engineer", "Engineering Manager", "staff software engineer,  payments"].map(asks)).toEqual([true, true, true]);
+    // A level up from theirs, no level shown, only worth a look, excluded, another job, never checked.
+    expect(["Senior Staff Engineer", "Software Engineer III", "Member of Technical Staff", "Summer Intern", "Staff Nurse", "Head of Data"].map(asks)).toEqual([false, false, false, false, false, false]);
+  });
+
   test("rules first, then the AI once per new title; answers are remembered", async () => {
     const dir = await tmp();
     const ads = ["Staff Engineer", "Summer Intern", ...Object.keys(ANSWERS), "staff  software engineer, payments"];

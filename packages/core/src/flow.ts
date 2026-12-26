@@ -18,7 +18,7 @@ import { basename, join } from "node:path";
 import { isOwnBoard } from "./jobs/index.ts";
 import { openStore, storePath } from "./jobs/store.ts";
 import { planFor, sayEvery } from "./jobs/plan.ts";
-import { leftOutByTitle, titleTagsIn } from "./judging.ts";
+import { askedIn, leftOutByTitle, titleTagsIn } from "./judging.ts";
 import { dismissNudges, newSinceLooked, roleViews, todoFor } from "./jobs/triage.ts";
 import { profileBrief } from "./profile/brief.ts";
 import { documentsDir, personDir } from "./paths.ts";
@@ -351,7 +351,7 @@ async function jobsProgress(
   const { preferences } = await preferencesFor(person, search);
   const store = openStore(path);
   try {
-    const views = [...roleViews(store, { ...who, brief: profile.roles.length ? profileBrief(profile, opts.now) : "", preferences, isOwnBoard, ...(opts.now ? { now: opts.now } : {}) }).values()];
+    const views = [...roleViews(store, { ...who, brief: profile.roles.length ? profileBrief(profile, opts.now) : "", preferences, isOwnBoard, asked: await askedIn(search), ...(opts.now ? { now: opts.now } : {}) }).values()];
     if (!views.length) return none;
     const live = views.filter((v) => v.state.state !== "dismissed" && (v.open || v.state.state === "saved"));
     const count = (pred: (v: (typeof views)[number]) => boolean) => live.filter(pred).length;
@@ -408,7 +408,7 @@ async function warmProgress(
   const { preferences } = await preferencesFor(person, search);
   const store = openStore(path);
   try {
-    const views = roleViews(store, { ...who, brief: profile.roles.length ? profileBrief(profile, opts.now) : "", preferences, isOwnBoard, ...(opts.now ? { now: opts.now } : {}) });
+    const views = roleViews(store, { ...who, brief: profile.roles.length ? profileBrief(profile, opts.now) : "", preferences, isOwnBoard, asked: await askedIn(search), ...(opts.now ? { now: opts.now } : {}) });
     const jobs = wayInJobs(views.values());
     const roles = profile.roles.map((r) => r.doc.frontMatter);
     const matcher = workspaceMatcher(store, { contacts, roles });
@@ -449,7 +449,7 @@ async function applyProgress(
     const { preferences } = await preferencesFor(person, search);
     const store = openStore(path);
     try {
-      const views = roleViews(store, { person: basename(person), search: basename(search), brief: profile.roles.length ? profileBrief(profile, opts.now) : "", preferences, isOwnBoard, ...(opts.now ? { now: opts.now } : {}) });
+      const views = roleViews(store, { person: basename(person), search: basename(search), brief: profile.roles.length ? profileBrief(profile, opts.now) : "", preferences, isOwnBoard, asked: await askedIn(search), ...(opts.now ? { now: opts.now } : {}) });
       saved = [...views.values()].filter((v) => v.state.state === "saved").map((v) => ({ roleId: v.roleId, title: v.title, company: v.company, open: v.open, lastSeen: v.lastSeen, ...(v.closesAt ? { closesAt: v.closesAt } : {}) }));
     } finally {
       store.close();

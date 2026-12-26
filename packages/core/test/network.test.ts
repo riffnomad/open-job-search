@@ -200,7 +200,7 @@ describe("jobs worth a way in", () => {
     const [a, b] = jobs.map((j) => saved.byJob.get(j.id)!.roleId);
     setRoleState(store, { ...who, roleId: a!, state: "saved", by: "person" });
     setRoleState(store, { ...who, roleId: b!, state: "dismissed", reason: "place", by: "person" });
-    const views = roleViews(store, { ...who, brief: "", preferences: Preferences.parse({}), isOwnBoard });
+    const views = roleViews(store, { ...who, brief: "", preferences: Preferences.parse({}), isOwnBoard, asked: () => false });
     const picked = wayInJobs(views.values());
     expect(picked.map((v) => v.roleId)).toEqual([a!]);
     const w = wayInForJob(store, picked[0]!, { contacts: CONTACTS, roles: [], matcher: workspaceMatcher(store, { contacts: CONTACTS, roles: [] }) });
