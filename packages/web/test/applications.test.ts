@@ -25,7 +25,7 @@ const role = shift?.split("#")[0];
 let out;
 if (p.includes("You check the lines")) out = { claims: [...p.matchAll(/<line number="(\\d+)">\\n(.*)/g)].map((m) => ({ line: Number(m[1]), claim: m[2], ...(m[2].includes("Ran everything") ? { verdict: "overstated", quote: "Supervised a night shift of 12 people", why: "supervised, not ran" } : { verdict: "supported", quote: m[2].includes("night shift of 12") ? "Supervised a night shift of 12 people" : "picking errors by 20%", why: null }) })) };
 else if (p.includes("You write a CV")) out = { lines: [{ section: "Experience", role, text: "Supervised a night shift of 12 people.", from: [shift] }, { section: "Experience", role, text: "Helped cut picking errors by 20%.", from: [errors] }] };
-else if (p.includes("You write a cover letter")) out = { lines: [{ section: "Opening", text: "I supervised a night shift of 12 people.", from: [shift] }, { section: "Closing", text: "I helped cut picking errors by 20%.", from: [errors] }] };
+else if (p.includes("You write a cover letter")) out = { lines: [{ section: "Opening", text: "I supervised a night shift of 12 people.", from: [shift] }, { section: "Closing", text: "I helped cut picking errors by 20%.", from: [errors] }, ...(p.includes("<why_this_company>") ? [{ section: "Body", text: "I live nearby and love lorries.", from: ["why_this_company"] }] : [])] };
 else if (p.includes("You draft answers")) out = { answers: [{ question: "q2", text: "I supervised a night shift of 12 people.", from: [shift], needs: null }, { question: "q3", text: null, from: [], needs: "why you want this" }] };
 else if (p.includes("You rewrite one line of a short note")) out = { text: "Could you tell me what happens next?", from: [] };
 else if (p.includes("You write a short note")) out = { lines: [{ text: "Hi Priya,", from: [] }, { text: "Is there a date for the next step?", from: [] }, ...(p.includes("nights") ? [{ text: "I supervised a night shift of 12 people.", from: [shift] }] : []), { text: "Best wishes,\\nSam", from: [] }], unanswered: p.includes("Have you run nights") ? ["your notice period"] : [] };
@@ -39,7 +39,7 @@ beforeAll(async () => {
   const search = join(root, "data", "sam", "searches", "ops");
   mkdirSync(search, { recursive: true });
   writeFileSync(join(root, "data", "sam", "person.json"), JSON.stringify({ name: "Sam" }));
-  writeFileSync(join(search, "search.yaml"), "name: ops\ntargetRoles: [Shift lead]\ntitles:\n  core: [Shift Supervisor]\n  related: []\n  open: []\n  exclude: []\n");
+  writeFileSync(join(search, "search.yaml"), "name: ops\ntargetRoles: [Shift lead]\nwhy: [I like nights]\ntitles:\n  core: [Shift Supervisor]\n  related: []\n  open: []\n  exclude: []\n");
   writeFileSync(join(root, "fake-ai.ts"), FAKE);
   writeFileSync(join(root, "data", "config.json"), JSON.stringify({ version: 1, defaultProvider: "fake", providers: { fake: { type: "agent-cli", preset: "custom", command: process.execPath, args: [join(root, "fake-ai.ts")] } } }));
   app = createApp({ env: { OJS_ROOT: root, PATH: process.env.PATH }, port: PORT, token: TOKEN, pollMs: 10 });
@@ -157,6 +157,18 @@ describe("one application, from saved job to sent", () => {
     expect(dropped.problems).toEqual([]);
     const again = await json(act("own", { kind: "letter", base: 2, text: "I grew up nearby." }));
     expect(again.lines[1]).toMatchObject({ text: "I grew up nearby.", own: true });
+  });
+
+  test("their reason is shown beside what they said, and is simply theirs once they change it", async () => {
+    expect((await view()).reasons).toEqual(["I like nights"]);
+    const was = (await view()).drafts.letter.version;
+    await done(act("write", { kind: "letter", base: was, letter: { why: "i live nearby" } }));
+    const v = (await view()).drafts.letter;
+    const i = v.lines.findIndex((l: { said?: string }) => l.said);
+    expect(v.lines[i]).toMatchObject({ text: "I live nearby and love lorries.", said: "i live nearby", state: "own", notes: [`you didn't say "love", "lorries": check they're still what you mean`] });
+    const edited = await json(act("line", { kind: "letter", base: v.version, line: i, text: "I live nearby." }));
+    expect(edited.lines[i]).toMatchObject({ text: "I live nearby.", own: true, notes: [] });
+    expect(edited.lines[i].said).toBeUndefined();
   });
 
   test("choices are held to what they can be, and only a PDF is read as a printout", async () => {

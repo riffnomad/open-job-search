@@ -26,6 +26,8 @@ export interface LineView {
   text: string;
   limit?: number;
   own?: true;
+  /** What they told the AI, when this is their reason tidied up. */
+  said?: string;
   sources: { id: string; text: string | null; where?: string }[];
   problems: { what: string; says: string }[];
   notes: string[];
@@ -84,6 +86,8 @@ export interface AppView {
   pay: { posted?: { min?: number; max?: number; currency: string; period: string }; search?: { min?: number; target?: number; ask?: number; currency?: string; period?: string } };
   drafts: Partial<Record<Kind, DraftView>>;
   writeCost: Partial<Record<Kind, number>>;
+  /** Why they want this kind of work, as they said it for the search. */
+  reasons: string[];
   state: TrackView["state"];
   notes: NoteView[];
   noteCost?: number;
@@ -280,7 +284,7 @@ export function LineRow({ c, kind, draft, line, n, busy, rewrite }: { c: DraftCt
         <ErrorBox error={a.error} />
         {!mode && (
           <div className="line-tools">
-            <Tag kind={STATE[line.state].kind}>{line.state !== "process" ? STATE[line.state].say : kind === "message" ? "Not about your experience" : ABOUT_OFFER.includes(kind) ? "Nothing from your profile" : STATE.process.say}</Tag>
+            <Tag kind={STATE[line.state].kind}>{line.said ? "Your reason: check it" : line.state !== "process" ? STATE[line.state].say : kind === "message" ? "Not about your experience" : ABOUT_OFFER.includes(kind) ? "Nothing from your profile" : STATE.process.say}</Tag>
             <button type="button" className="link" disabled={busy} onClick={() => setMode("edit")} aria-label={`Edit ${name}`}>
               Edit
             </button>
@@ -298,7 +302,11 @@ export function LineRow({ c, kind, draft, line, n, busy, rewrite }: { c: DraftCt
       </div>
       {line.state !== "process" && (
         <div className="draft-sources">
-          {line.own ? (
+          {line.said ? (
+            <p className="small">
+              <b>Your reason, tidied up.</b> You wrote: “{line.said}” If it isn't how you'd put it, edit it.
+            </p>
+          ) : line.own ? (
             <p className="small">Kept as you wrote it.</p>
           ) : (
             <>

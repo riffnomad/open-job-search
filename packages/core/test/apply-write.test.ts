@@ -63,6 +63,29 @@ describe("the AI as writer", () => {
     expect(none.check?.blocked).toBe(false);
   });
 
+  test("their reason goes in tidied up, beside what they said; without one, none is let through", async () => {
+    const reason = { section: "Body", text: "I live nearby, and nights suit me.", from: ["why_this_company"] };
+    const shift = { section: "Opening", text: "I supervised a night shift of 12 people.", from: [id("night shift")] };
+    const prompts: string[] = [];
+    const said = "i live nearby and nights suit me";
+    const r = await writeDraft(fake([{ lines: [shift, reason] }], prompts), { kind: "letter", pack, adText: "", letter: { why: said } });
+    expect(r.draft!.lines[1]).toEqual({ section: "Body", text: reason.text, from: [], own: true, said });
+    expect([r.draft!.ownSentence, r.check?.blocked]).toEqual([undefined, false]);
+    expect(prompts[0]).toContain(`<why_this_company>\n${said}`);
+    // Mixed with their experience, it's checked like any other line.
+    const mixed = await writeDraft(fake([{ lines: [{ ...shift, from: ["why_this_company", id("night shift")] }] }]), { kind: "letter", pack, adText: "", letter: { why: said } });
+    expect(mixed.draft!.lines[0]).toEqual(shift);
+    // They gave none: a made-up one is blocked, and asked for again without it.
+    const again: string[] = [];
+    const none = await writeDraft(fake([{ lines: [shift, reason] }, { lines: [shift] }], again), { kind: "letter", pack, adText: "" });
+    expect([none.redone, none.check?.blocked, none.draft!.lines.length]).toEqual([true, false, 1]);
+    // A second try is shown their reason as it was.
+    const wrong = { ...shift, text: "I supervised a night shift of 40 people." };
+    const twice: string[] = [];
+    await writeDraft(fake([{ lines: [wrong, reason] }, { lines: [shift, reason] }], twice), { kind: "letter", pack, adText: "", letter: { why: said } });
+    expect(twice[1]).toContain('"from":["why_this_company"]');
+  });
+
   test("a question the profile can't answer is left to them", async () => {
     const r = await writeDraft(fake([{ answers: [{ question: "q1", text: "I supervised a night shift of 12 people.", from: [id("night shift")], needs: null }, { question: "q2", text: null, from: [], needs: "why you want this" }] }]), {
       kind: "answers",

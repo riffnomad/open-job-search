@@ -191,6 +191,12 @@ describe("verbs", () => {
     expect(verbRank("Led the migration")).toBe(4);
     expect(verbRank("Founded a studio")).toBe(5);
     expect(verbRank("Cut costs")).toBe(0);
+    // Support as a team or a thing isn't something they did.
+    expect(verbRank("Added a replay tool the support team can use")).toBe(0);
+    expect(verbRank("Worked with the customer support team every day")).toBe(0);
+    expect(verbRank("Built a tool for customer support")).toBe(3);
+    expect(verbRank("Supported the team")).toBe(1);
+    expect(verbRank("I support the finance team")).toBe(1);
     // Helping with it is helping, whatever it was.
     expect(verbRank("Assisted in migrating the team to separate pipelines")).toBe(1);
     expect(verbRank("Helped the data team design and build the planner")).toBe(2);
@@ -294,6 +300,41 @@ describe("code checks", () => {
   test("the ad's words without an entry behind them are flagged", () => {
     const r = checkDraft(cv([{ section: "Experience", role: "northwind-2019", text: "Mentored 2 junior engineers on kubernetes.", from: [MENTOR] }]), { pack: pack() });
     expect(r.findings.find((f) => f.check === "words")?.message).toContain('"kubernetes"');
+  });
+
+  test("what a letter says of the job needs no entry; what it says of them does", () => {
+    const words = (text: string, kind: "letter" | "cv" = "letter") => checkDraft({ kind, ...(kind === "letter" ? { ownSentence: "declined" as const } : {}), lines: [{ section: kind === "cv" ? "Summary" : "Body", text, from: [REBUILT] }] }, { pack: pack() }).findings.find((f) => f.check === "words")?.message;
+    expect(words("You need someone who knows Kubernetes. I rebuilt route planning.")).toBeUndefined();
+    expect(words("I know kubernetes, and rebuilt route planning.")).toContain('"kubernetes"');
+    expect(words("Talked through route planning.") ?? "").not.toContain("through");
+  });
+
+  test("a letter may say of the job what the ad says; what it says of them still needs an entry", () => {
+    const ad = "You'll join a team of six, working with our Team Managers on Kubernetes.";
+    const check = (text: string, kind: "letter" | "cv" = "letter") => checkDraft({ kind, ...(kind === "letter" ? { ownSentence: "declined" as const } : {}), lines: [{ section: kind === "cv" ? "Summary" : "Body", text, from: [REBUILT] }] }, { pack: pack(), ad }).findings.filter((f) => f.level === "block").map((f) => f.check);
+    expect(check("I rebuilt route planning, and would do the same in your team of six.")).toEqual([]);
+    expect(check("I rebuilt route planning, which could help your Team Managers with their own people.")).toEqual([]);
+    expect(check("Rebuilding route planning meant nobody was sent twice.")).toEqual([]);
+    expect(check("I rebuilt Northwind's route planning.")).toEqual([]);
+    expect(check("I rebuilt Octopus's route planning.")).toEqual(["names"]);
+    // Not in the ad.
+    expect(check("I rebuilt route planning, and would do the same in your team of nine.")).toEqual(["numbers"]);
+    expect(check("I rebuilt route planning, which could help your Berlin office.")).toEqual(["names"]);
+    // In the ad, but said of them.
+    expect(check("I rebuilt route planning with a team of six.")).toEqual(["numbers"]);
+    expect(check("I rebuilt route planning on Kubernetes.")).toEqual(["names"]);
+    expect(check("I rebuilt route planning twice.")).toEqual(["numbers"]);
+    // A CV says nothing of the job.
+    expect(check("Rebuilt route planning for your team of six.", "cv")).toContain("numbers");
+  });
+
+  test("their reason, tidied up, is held to what they said", () => {
+    const said = "honestly my own energy bill was wrong for four months last year and nobody could tell me why. id like to fix that";
+    const check = (text: string) => checkDraft({ kind: "letter", lines: [{ section: "Body", text, from: [], own: true, said }] }, { pack: pack() }).findings.filter((f) => f.check === "said" || f.check === "own");
+    expect(check("My own energy bill was wrong for four months last year, and nobody could tell me why. I would like to fix that.")).toEqual([]);
+    const [f] = check("My own energy bill was wrong for 6 months last year, and I have always admired Octopus.");
+    expect(f).toMatchObject({ check: "said", level: "warn", line: 0 });
+    for (const w of ["6", "admired", "octopus"]) expect(f!.message).toContain(`"${w}"`);
   });
 
   test("a letter needs a sentence of their own, unless they chose not to add one", () => {

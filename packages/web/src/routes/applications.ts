@@ -40,6 +40,7 @@ import {
   latest,
   type Line,
   loadConfig,
+  loadSearch,
   lookForForm,
   readChoices,
   readForm,
@@ -158,7 +159,7 @@ export async function offerFor(store: Store, w: SearchWho, s: Pick<DraftSetup, "
 /** A changed draft as a new version: checked by code, with the verdicts that still hold. */
 export async function keep(store: Store, w: DraftWho, s: DraftSetup, draft: Draft, by: string, from?: Version): Promise<Version> {
   const claims = from && carryClaims(from, draft);
-  const { findings } = draft.kind === "message" ? await checkMessageFor(store, searchWho(w), s, draft) : isNoteKind(draft.kind) ? await checkNoteFor(store, searchWho(w), s, draft) : checkDraft(draft, { pack: s.pack });
+  const { findings } = draft.kind === "message" ? await checkMessageFor(store, searchWho(w), s, draft) : isNoteKind(draft.kind) ? await checkNoteFor(store, searchWho(w), s, draft) : checkDraft(draft, { pack: s.pack, ad: s.adText });
   const v = await saveVersion(s.dir, { kind: draft.kind, roleId: s.role.roleId, by, draft, findings, ...(claims?.length ? { claims, claimsBy: from!.claimsBy ?? "" } : {}) });
   // Only their own words in it: there's nothing for the claim check to do.
   return v.claims === undefined && !uncheckedLines(v).length ? recordClaims(s.dir, v, [], "code") : v;
@@ -186,6 +187,11 @@ const sourceGone = (f: Finding) => f.check === "cites" && f.level === "block" &&
 
 /** A finding in words for the person: a note's checks are worded for their agent. */
 function says(f: Finding, kind: string): string {
+  if (f.check === "said") {
+    const [words, one] = [f.message.split(/ (?:wasn't|weren't) in /)[0]!, f.message.includes("wasn't in")];
+    return `you didn't say ${words}: check ${one ? "it's" : "they're"} still what you mean`;
+  }
+  if (f.check === "own" && f.level === "warn") return "it doesn't say why you want this job. That's the part recruiters weigh most: write it again with your reason, if you'd like to give one";
   if (!isShortKind(kind)) return f.message;
   // About the whole note, not a name or number in a line.
   if (f.check === "known" && f.line === undefined) return f.message.replace("they'll", "you'll");
@@ -237,6 +243,7 @@ export function versionView(store: Store, s: Pick<DraftSetup, "person" | "pack">
         text: l.text,
         ...(l.limit ? { limit: l.limit } : {}),
         ...(l.own ? { own: true } : {}),
+        ...(l.said ? { said: l.said } : {}),
         sources: l.from.map((id) => ({ id, text: byId.get(id)?.text ?? null, ...(byId.get(id) ? { where: byId.get(id)!.where } : {}) })),
         problems,
         notes: v.findings.filter((f) => f.line === i && f.level === "warn").map((f) => says(f, v.kind)),
@@ -274,8 +281,10 @@ async function applicationView(store: Store, w: SearchWho, s: ApplicationSetup) 
   const writeCost = Object.fromEntries(SENT_KINDS.map((k) => [k, costEach(store, s.person, TASKS[k], () => 1)]).filter(([, c]) => c !== undefined));
   const open = s.ads.filter((a) => !a.closedAt);
   const t = await tracked(s.dir);
+  const reasons = (await loadSearch(join(searchesDir(w.env, w.person), w.search))).why;
   return {
     role: s.role,
+    reasons,
     closed: s.ads.length > 0 && !open.length,
     adUrl: (open[0] ?? s.ads[0])?.job.url ?? null,
     aiPolicy: aiPolicy(s.adText),
@@ -366,7 +375,12 @@ export async function changeDraft({ store, w, s, kind, action, body }: { store: 
     else {
       const text = words(body.text);
       if (!text) throw new HttpError(400, "Write the line, or drop it.");
-      lines = v.draft.lines.map((l, k) => (k === i ? { ...l, text } : l));
+      lines = v.draft.lines.map((l, k) => {
+        if (k !== i) return l;
+        // Changed by them, a tidied reason is simply theirs.
+        const { said: _, ...rest } = l;
+        return { ...rest, text };
+      });
     }
     if (!lines.length) throw new HttpError(422, "That's the last line. Write it again instead.");
     const droppedOwn = body.drop === true && line.own && kind === "letter" && !lines.some((l) => l.own);
@@ -562,7 +576,7 @@ export const applicationRoutes: Routes = async (req, url, { env, store }) => {
     const was = await latest(s.dir, kind);
     if (was) await versionOn(s, kind, body.base);
     if (kind === "letter" && was) {
-      const rest = was.draft.lines.filter((l) => !l.own);
+      const rest = was.draft.lines.filter((l) => !l.own || l.said);
       const after = rest.map((l) => l.section).lastIndexOf("Opening") + 1;
       const { ownSentence: _, ...d } = was.draft;
       return Response.json(versionView(store, s, await keep(store, w, s, { ...d, lines: [...rest.slice(0, after), { section: "Opening", text, from: [], own: true }, ...rest.slice(after)] }, "person", was)));
