@@ -27,6 +27,7 @@ legend { font-weight: 650; font-size: 1.05rem; margin-bottom: 0.5rem; }
 .choice { display: flex; align-items: flex-start; gap: 0.7rem; margin: 0.5rem 0; padding: 0.75rem 0.9rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .choice input { width: 1.25rem; height: 1.25rem; margin: 0.2rem 0 0; flex: none; accent-color: var(--accent); }
 .choice label { margin: 0; font-weight: 500; flex: 1; }
+.picks .choice label .small { display: block; font-weight: 400; }
 .hint { display: block; font-weight: 400; }
 
 /* Cards and notices */

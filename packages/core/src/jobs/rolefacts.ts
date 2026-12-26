@@ -128,6 +128,9 @@ export interface FactsRead {
   tried: { model: string; checked?: number; failed?: number; error?: string }[];
 }
 
+/** The AI didn't read the ad: every model asked failed. */
+export class FactsReadError extends SourceError {}
+
 /** Too many made-up quotes to trust the light model's reading: ask the stronger one. */
 const tooManyFailed = (c: FactsCheck) => c.quotes.failed >= 2 && c.quotes.failed / Math.max(1, c.quotes.checked) > 0.2;
 
@@ -164,7 +167,7 @@ export async function readFacts(
     const rate = (c: FactsCheck) => c.quotes.failed / Math.max(1, c.quotes.checked);
     if (second && (!best || rate(second) <= rate(best.check))) best = { check: second, model: models.strong.id };
   }
-  if (!best) throw new SourceError(`couldn't read the ad's facts: ${tried.map((t) => `${t.model}: ${t.error}`).join("; ")}`);
+  if (!best) throw new FactsReadError(`couldn't read the ad's facts: ${tried.map((t) => `${t.model}: ${t.error}`).join("; ")}`);
   return { ...best, tried };
 }
 

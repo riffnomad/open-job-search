@@ -8,6 +8,7 @@ import {
   adDetailsFor,
   addPlanItem,
   answerNudge,
+  type BatchItem,
   capPerCompany,
   checkNewTitles,
   companyNames,
@@ -66,6 +67,10 @@ import { HttpError, jsonBody, who, whoFromQuery, type Routes, type Who } from ".
 
 /** The most jobs one judging task takes on. */
 const MAX_BATCH = 25;
+/** The most waiting jobs the page is given to choose from. */
+const MAX_CHOICES = 200;
+const JUDGE = "judge";
+const TITLES = "titles";
 /** "HG50RP" as people write it, "HG5 0RP": Reed gives UK postcodes with no space. */
 const sayPlace = (l: string) => l.replace(/^([A-Z]{1,2}\d[A-Z\d]?)(\d[A-Z]{2})$/, "$1 $2");
 const EVERY_CHOICES = [24, 48, 168];
@@ -139,7 +144,7 @@ function costPerJob(store: Store, person: string): number | undefined {
   let cost = 0;
   let jobs = 0;
   for (const t of recentTasks(store, person, 50)) {
-    if (t.kind !== "judge" || t.costUsd === undefined || t.status !== "done") continue;
+    if (t.kind !== JUDGE || t.costUsd === undefined || t.status !== "done") continue;
     const n = Array.isArray(t.result) ? (t.result as { error?: string }[]).filter((r) => !r.error).length : 0;
     if (!n) continue;
     cost += t.costUsd;
@@ -147,6 +152,9 @@ function costPerJob(store: Store, person: string): number | undefined {
   }
   return jobs ? cost / jobs : undefined;
 }
+
+/** This search's task of that kind, when one's running. */
+const runningTask = (store: Store, w: SearchWho, kind: string) => recentTasks(store, w.person, 50).find((t) => t.kind === kind && t.search === w.search && t.status === "running");
 
 function idsFrom(raw: unknown): number[] {
   if (!Array.isArray(raw) || !raw.length || raw.length > 200 || raw.some((n) => !Number.isInteger(n) || (n as number) <= 0)) throw new HttpError(400, "Say which jobs (roleIds).");
@@ -235,6 +243,7 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
     groups.notJudged.sort((a, b) => (order.get(a.v.roleId) ?? 1e9) - (order.get(b.v.roleId) ?? 1e9));
     const c = await judgingContext(w);
     const search = await loadSearch(who(env, w.person, w.search).searchDir!);
+    const judging = runningTask(store, w, JUDGE);
     return Response.json({
       newSince: newSinceLooked([...views.values()].filter((v) => !leftOutByTitle(v, tagOf(v.title)))),
       groups: {
@@ -250,6 +259,7 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
       },
       counts: { closed, total: views.size },
       todo: todo.length,
+      ...(judging ? { judging: { task: judging.id, startedAt: judging.startedAt } } : {}),
       pageSize: LIST_LIMIT,
       nudges: nudgesFor(store, w),
       reasons: reasonList(),
@@ -287,6 +297,7 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
       ...(sponsors ? { sponsor, registers } : {}),
       reasons: reasonList(),
       costPerJob: costPerJob(store, w.person) ?? null,
+      ...(runningTask(store, w, JUDGE) ? { judging: true } : {}),
     });
   }
 
@@ -327,20 +338,30 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
 
   if (path === "/api/jobs/estimate" && req.method === "GET") {
     const w = searchWho(whoFromQuery(env, url));
-    const todo = await judgingTodo(store, w);
-    const n = Math.min(todo.length, MAX_BATCH);
+    const views = await searchViews(store, w);
+    const todo = await judgingTodo(store, w, views);
     const per = costPerJob(store, w.person);
     return Response.json({
       todo: todo.length,
-      batch: n,
       max: MAX_BATCH,
-      // Checked first, cheaply: some may turn out to be different kinds of job, and are then left out.
+      // Worth checking before choosing, cheaply: some may turn out to be different kinds of job, and are then left out.
       newTitles: (await newTitles(store, w)).length,
-      jobs: todo.slice(0, n).map((t) => ({ roleId: t.roleId, title: t.title, company: t.company, why: t.why })),
       // Each job: reading the ad (once), then judging the fit (three runs when it's borderline).
-      calls: { least: todo.slice(0, n).reduce((k, t) => k + (t.need === "facts" ? 2 : 1), 0), most: n * 4 },
-      ...(per !== undefined ? { costPerJob: per, cost: per * n } : {}),
+      jobs: todo.slice(0, MAX_CHOICES).map((t) => ({ ...listItem(views.get(t.roleId)!, t.tag), calls: t.need === "facts" ? { least: 2, most: 4 } : { least: 1, most: 3 } })),
+      ...(per !== undefined ? { costPerJob: per } : {}),
     });
+  }
+
+  if (path === "/api/jobs/titles" && req.method === "POST") {
+    const body = await jsonBody(req);
+    const w = searchWho(who(env, body.person, body.search));
+    const light = resolveProvider(await loadConfig(configPath(env)), undefined, w.env, { light: true });
+    const running = runningTask(store, w, TITLES);
+    if (running) return Response.json({ task: running.id }, { status: 202 });
+    const { id } = startTask(store, { person: w.person, search: w.search, kind: TITLES, title: "Checking new job titles" }, (t) =>
+      checkNewTitles(store, w, () => light, { call: { signal: t.signal, onEvent: (e) => e.type === "usage" && t.onEvent(e) }, onStep: t.step }),
+    );
+    return Response.json({ task: id }, { status: 202 });
   }
 
   if (path === "/api/jobs/judge" && req.method === "POST") {
@@ -350,26 +371,20 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
     const models = () => ({ light: resolveProvider(config, undefined, w.env, { light: true }), strong: resolveProvider(config, undefined, w.env) });
     // Fail now, on the page, when no AI is set up.
     models();
-    let items: { roleId: number; title: string; company: string }[];
     const again = body.again === true;
-    const batch = body.roleIds === undefined;
-    if (body.roleIds !== undefined) {
-      const ids = idsFrom(body.roleIds);
-      if (ids.length > MAX_BATCH) throw new HttpError(400, `At most ${MAX_BATCH} at a time.`);
-      if (again && ids.length !== 1) throw new HttpError(400, "Judge again one job at a time.");
-      const views = await searchViews(store, w, ids);
-      items = ids.map((id) => {
-        const v = views.get(id);
-        if (!v) throw new HttpError(404, `This search hasn't found job ${id}.`);
-        return { roleId: id, title: v.title, company: v.company };
-      });
-    } else {
-      const limit = Number.isInteger(body.limit) ? Math.min(Math.max(1, body.limit as number), MAX_BATCH) : 10;
-      items = (await judgingTodo(store, w)).slice(0, limit);
-    }
-    if (!items.length) throw new HttpError(422, "Nothing to judge: every open job has a band that holds.");
+    const ids = [...new Set(idsFrom(body.roleIds))];
+    if (ids.length > MAX_BATCH) throw new HttpError(400, `At most ${MAX_BATCH} at a time.`);
+    if (again && ids.length !== 1) throw new HttpError(400, "Judge again one job at a time.");
+    const views = await searchViews(store, w, ids);
+    const items = ids.map((id) => {
+      const v = views.get(id);
+      if (!v) throw new HttpError(404, `This search hasn't found job ${id}.`);
+      return { roleId: id, title: v.title, company: v.company };
+    });
     const title = items.length === 1 ? `Judging ${items[0]!.title} at ${items[0]!.company}` : `Judging ${items.length} jobs`;
-    const { id } = startTask(store, { person: w.person, search: w.search, kind: "judge", title }, async (t) => {
+    // Checked last, with nothing awaited before it starts: two pages can't both start one and pay twice.
+    if (runningTask(store, w, JUDGE)) throw new HttpError(409, "Jobs for this search are being judged already. Wait for that to finish, or stop it from the Jobs page.");
+    const { id } = startTask(store, { person: w.person, search: w.search, kind: JUDGE, title }, async (t) => {
       // Only usage goes into the log: the model's raw answer is YAML-shaped noise on the page.
       const onEvent: typeof t.onEvent = (e) => {
         if (e.type === "usage") t.onEvent(e);
@@ -378,25 +393,26 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
         models,
         detailsFor: (s: string) => adDetailsFor(s, config.jobBoardsOn),
         call: { signal: t.signal, onEvent },
-        onStep: (text: string) => t.step(text),
         isStop: (e: unknown) => e instanceof ProviderAbortError,
       };
+      t.item({ total: items.length });
       if (again) {
-        t.step(`${items[0]!.title} at ${items[0]!.company}`);
-        const r = await judgeRole(store, w, items[0]!.roleId, { ...opts, again: true });
-        return [{ roleId: r.roleId, title: r.title, company: r.company, band: r.band, status: r.status }];
+        const job = items[0]!;
+        t.item({ ...job, state: "judging" });
+        const r = await judgeRole(store, w, job.roleId, { ...opts, onStep: t.step, again: true });
+        const done: BatchItem = { ...job, band: r.band, status: r.status };
+        t.item({ ...done, state: "done" });
+        return [done];
       }
-      if (batch) {
-        try {
-          await checkNewTitles(store, w, () => models().light, { call: opts.call, onStep: opts.onStep });
-        } catch (e) {
-          // Judging goes on without: it only means some different kinds of job are judged too.
-          if (t.signal.aborted || e instanceof ProviderAbortError) throw e;
-          t.step(`The job titles couldn't be checked first: ${(e as Error).message}`);
-        }
-        items = (await judgingTodo(store, w)).slice(0, items.length);
-      }
-      return judgeBatch(store, w, items, { ...opts, onItem: (i, x) => t.step(`${i + 1} of ${items.length}: ${x.title} at ${x.company}`) });
+      return judgeBatch(store, w, items, {
+        ...opts,
+        // One job says what it's doing; with several going at once those lines would only mix.
+        ...(items.length === 1 ? { onStep: t.step } : {}),
+        onStart: (x) => t.item({ ...x, state: "judging" }),
+        onRetry: (x) => t.item({ ...x, state: "waiting" }),
+        onDone: (x) => t.item({ ...x, state: "done" }),
+        onSlow: () => t.step("Your AI didn't manage several at once, so the rest go one at a time."),
+      });
     });
     return Response.json({ task: id }, { status: 202 });
   }

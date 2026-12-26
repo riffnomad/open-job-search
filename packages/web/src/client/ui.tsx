@@ -75,8 +75,30 @@ export function usageLine(t: Pick<Task, "inputTokens" | "outputTokens" | "costUs
  * and Stop. A reload picks up where it was (the stream replays). Progress is
  * announced without moving focus, and there's no time limit.
  */
-export function TaskView({ id, onEnd, hint }: { id: string; onEnd: (task: Task) => void; /** Shown once it's been a while, so a long wait doesn't look stuck. */ hint?: string }) {
+export function TaskView({
+  id,
+  onEnd,
+  hint,
+  since,
+  now,
+  onItem,
+  children,
+}: {
+  id: string;
+  onEnd: (task: Task) => void;
+  /** Shown once it's been a while, so a long wait doesn't look stuck. */
+  hint?: string;
+  /** When it started, for one picked up part way through. */
+  since?: string;
+  /** Where it's got to, instead of its last step. */
+  now?: string;
+  /** Each piece of the work as it starts or is done. */
+  onItem?: (item: unknown) => void;
+  /** What's done so far. */
+  children?: ReactNode;
+}) {
   const [steps, setSteps] = useState<string[]>([]);
+  const [started] = useState(() => (since ? Date.parse(since) : Date.now()));
   const [seconds, setSeconds] = useState(0);
   const [chars, setChars] = useState(0);
   const [stopping, setStopping] = useState(false);
@@ -87,13 +109,14 @@ export function TaskView({ id, onEnd, hint }: { id: string; onEnd: (task: Task) 
     const es = new EventSource(`/api/tasks/${id}/events`);
     es.addEventListener("step", (e) => setSteps((s) => [...s, JSON.parse((e as MessageEvent).data) as string]));
     es.addEventListener("text", (e) => setChars((c) => c + (JSON.parse((e as MessageEvent).data) as string).length));
+    es.addEventListener("item", (e) => onItem?.(JSON.parse((e as MessageEvent).data)));
     es.addEventListener("end", () => {
       es.close();
       if (ended.current) return;
       ended.current = true;
       get<{ task: Task }>(`/api/tasks/${id}`).then((r) => onEnd(r.task), setError);
     });
-    const tick = setInterval(() => setSeconds((n) => n + 1), 1000);
+    const tick = setInterval(() => setSeconds(Math.max(0, Math.round((Date.now() - started) / 1000))), 1000);
     return () => {
       es.close();
       clearInterval(tick);
@@ -108,20 +131,21 @@ export function TaskView({ id, onEnd, hint }: { id: string; onEnd: (task: Task) 
   return (
     <section className="task" aria-busy="true">
       <ul className="steps">
-        {steps.slice(0, -1).map((s, i) => (
+        {(now ? steps : steps.slice(0, -1)).map((s, i) => (
           <li key={i}>{s}</li>
         ))}
       </ul>
       <p aria-live="polite">
         <span className="pulse" aria-hidden="true" />
-        {steps.at(-1) ?? "Starting…"}
+        {now ?? steps.at(-1) ?? "Starting…"}
       </p>
       {seconds >= 3 && (
         <p className="small">
-          {seconds}s so far.{seconds >= 8 && hint ? ` ${hint}` : ""}
+          {seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`} so far.{seconds >= 8 && hint ? ` ${hint}` : ""}
         </p>
       )}
       {chars > 0 && <p className="small">The AI has written {plural(chars, "character")} so far.</p>}
+      {children}
       <ErrorBox error={error} />
       <div className="actions">
         <button type="button" className="secondary" onClick={stop} disabled={stopping}>
