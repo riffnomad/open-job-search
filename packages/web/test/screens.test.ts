@@ -1,3 +1,4 @@
+import type { ChangeView } from "../src/routes/changes.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -141,10 +142,11 @@ describe("screen 3: a CV, read and checked before anything is written", () => {
     }
     expect(t.status).toBe("done");
 
-    const plan = await json<{ files: { file: string; action: string; added: string[]; guesses: { guess: string; because?: string }[]; hash: string }[]; profileYaml?: { filled: string[]; hash: string } }>(call(`/api/import/plan?person=sam-taylor&task=${task}`));
+    const plan = await json<{ files: { file: string; name: string; titles: string[]; action: string; added: string[]; guesses: { guess: string; because?: string }[]; hash: string }[]; profileYaml?: { filled: string[]; hash: string } }>(call(`/api/import/plan?person=sam-taylor&task=${task}`));
     expect(plan.files).toHaveLength(1);
     const role = plan.files[0]!;
-    expect(role.action).toBe("create");
+    expect(role).toMatchObject({ action: "create", name: "Acme Logistics" });
+    expect(role.titles.length).toBeGreaterThan(0);
     expect(role.added.some((l) => l.includes("Cut late dispatches by 20%"))).toBe(true);
     expect(role.guesses).toEqual([{ guess: "Trained new starters", because: "a supervisor of 8" }]);
     expect(plan.profileYaml?.filled).toContain("basics.name");
@@ -224,12 +226,32 @@ describe("screen 5: the profile, edited safely", () => {
     expect(last).toMatchObject({ n: saved.history, action: "edit (web)", file });
 
     const preview = await json<{ written: boolean; removesFile: boolean }>(call("/api/profile/undo", { json: { person: "sam-taylor", n: saved.history } }));
-    expect(preview).toMatchObject({ written: false, removesFile: false });
+    expect(preview).toMatchObject({ written: false, removesFile: false, entry: { n: saved.history, about: "Brightside Cafe" } });
     expect(readFileSync(join(root, "data", "sam-taylor", "profile", file), "utf8")).toContain("Opened the shop");
     expect(await json(call("/api/profile/undo", { json: { person: "sam-taylor", n: saved.history, apply: true } }))).toMatchObject({ written: true });
     expect(readFileSync(join(root, "data", "sam-taylor", "profile", file), "utf8")).not.toContain("Opened the shop");
-    const h = await json<{ entries: { action: string }[] }>(call("/api/profile/history?person=sam-taylor"));
-    expect(h.entries[0]!.action).toBe(`undo #${saved.history}`);
+    // Said by name and in plain words, without the file's own marks.
+    const h = await json<{ entries: ChangeView[] }>(call("/api/profile/history?person=sam-taylor"));
+    expect(h.entries[0]).toMatchObject({ about: "Brightside Cafe", did: `Undid change #${saved.history}`, undid: saved.history, lines: [{ op: "-", text: "Opened the shop at 6am" }] });
+    expect(h.entries[1]).toMatchObject({ about: "Brightside Cafe", did: "Edited", lines: [{ op: "+", text: "Opened the shop at 6am" }] });
+    expect(h.entries.find((e) => e.about === "Acme Logistics")).toMatchObject({ did: "Read from my-cv.txt", created: true });
+    // Why it can't be undone names it the same way.
+    const twice = await call("/api/profile/undo", { json: { person: "sam-taylor", n: h.entries.find((e) => e.about === "Brightside Cafe" && e.created)!.n } });
+    expect(twice.status).toBe(200);
+    const no = await call("/api/profile/undo", { json: { person: "sam-taylor", n: saved.history } });
+    expect(no.status).toBe(422);
+  });
+
+  test("a file someone broke by hand can still be undone, and its change still has its name", async () => {
+    const at = join(root, "data", "sam-taylor", "profile", file);
+    const good = readFileSync(at, "utf8");
+    writeFileSync(at, "---\nemployer: [\n---\n");
+    try {
+      const h = await json<{ entries: ChangeView[] }>(call("/api/profile/history?person=sam-taylor"));
+      expect(h.entries[0]!.about).toBe("Brightside Cafe");
+    } finally {
+      writeFileSync(at, good);
+    }
   });
 
   test("your details as a form: wrong fields named, a review first, then saved with history", async () => {

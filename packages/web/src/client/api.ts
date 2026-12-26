@@ -163,11 +163,12 @@ export interface Hunk {
 export interface HistoryEntry {
   n: number;
   when: string;
-  action: string;
-  file: string;
-  created?: boolean;
-  deleted?: boolean;
-  hunks: Hunk[];
+  about: string;
+  did: string;
+  created: boolean;
+  deleted: boolean;
+  undid?: number;
+  lines: { op: "+" | "-"; text: string }[];
 }
 
 export interface Task {
@@ -188,7 +189,7 @@ export interface ImportPlanView {
   document: string;
   documentChanged: boolean;
   provider: string;
-  files: { file: string; action: "create" | "update"; added: string[]; guesses: { guess: string; because?: string }[]; frontMatterChanges: string[]; hash: string }[];
+  files: { file: string; name: string; titles: string[]; action: "create" | "update"; added: string[]; guesses: { guess: string; because?: string }[]; frontMatterChanges: string[]; hash: string }[];
   profileYaml?: { filled: string[]; hash: string };
   skipped: { what: string; reason: string }[];
   /** Jobs from an earlier CV that this one leaves out. */

@@ -234,57 +234,83 @@ function Bare({ children }: { children: ReactNode }) {
 
 function Frame({ children, person, who, route, choose, look }: { children: ReactNode; person: Person; who: Who; route: string; choose: (w: Who) => void; look: AppearanceState }) {
   const here = sectionOf(route);
+  // On a narrow screen the sidebar is one bar, and the rest opens from its button.
+  const [open, setOpen] = useState(false);
+  const side = useRef<HTMLElement>(null);
+  useEffect(() => setOpen(false), [route, who.person, who.search]);
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => {
+      // Escape in the open list of searches closes that first.
+      if (e.key !== "Escape" || side.current?.querySelector('.switcher-btn[aria-expanded="true"]')) return;
+      setOpen(false);
+      side.current?.querySelector<HTMLElement>(".menu-btn")?.focus();
+    };
+    addEventListener("keydown", esc);
+    return () => removeEventListener("keydown", esc);
+  }, [open]);
   return (
     <div className="app">
       <Skip />
-      <aside className="side" aria-label="Who and where">
-        <Brand />
-        <div className="who">
-          <span className="avatar" aria-hidden="true">
-            {initials(person.name)}
+      <aside className="side" aria-label="Who and where" ref={side}>
+        <div className="side-bar">
+          <Brand />
+          <span className="side-now">
+            <strong>{person.name}</strong>
+            {who.search && <span>{person.searches.find((s) => s.id === who.search)?.name}</span>}
           </span>
-          <strong>
-            <span className="visually-hidden">Working on </span>
-            {person.name}
-          </strong>
-          <span className="who-line">
-            <a href="#/start">Change</a>
-          </span>
+          <button type="button" className="menu-btn" aria-expanded={open} aria-controls="side-menu" onClick={() => setOpen((o) => !o)}>
+            {open ? "Close" : "Menu"}
+          </button>
         </div>
-        <Switcher person={person} who={who} route={route} choose={choose} place="top" />
-        <nav aria-label="Main" className="mainnav">
-          {GROUPS.map((g, i) => (
-            <div className="navgroup" key={g.label ?? i}>
-              {g.perSearch ? (
-                <>
-                  <p className="group" id={`nav-${i}`}>
-                    {g.label}
-                  </p>
-                  <Switcher person={person} who={who} route={route} choose={choose} place="nav" />
-                </>
-              ) : (
-                g.label && (
-                  <p className="group" id={`nav-${i}`}>
-                    {g.label}
-                  </p>
-                )
-              )}
-              <ul className="nav" aria-labelledby={g.label ? `nav-${i}` : undefined}>
-                {g.sections.map((x) => (
-                  <NavItem key={x.route} section={x} current={here === x} />
-                ))}
-              </ul>
-            </div>
-          ))}
-        </nav>
-        <Progress who={who} />
-        <div className="side-foot">
-          <ul className="nav">
-            {FOOT.map((x) => (
-              <NavItem key={x.route} section={x} current={here === x} />
+        {/* A link to the page already open changes nothing else, so it closes the menu here. */}
+        <div id="side-menu" className={open ? "side-menu open" : "side-menu"} onClick={(e) => (e.target as Element).closest("a") && setOpen(false)}>
+          <div className="who">
+            <span className="avatar" aria-hidden="true">
+              {initials(person.name)}
+            </span>
+            <strong>
+              <span className="visually-hidden">Working on </span>
+              {person.name}
+            </strong>
+            <span className="who-line">
+              <a href="#/start">Change</a>
+            </span>
+          </div>
+          <nav aria-label="Main" className="mainnav">
+            {GROUPS.map((g, i) => (
+              <div className="navgroup" key={g.label ?? i}>
+                {g.perSearch ? (
+                  <>
+                    <p className="group" id={`nav-${i}`}>
+                      {g.label}
+                    </p>
+                    <Switcher person={person} who={who} route={route} choose={choose} />
+                  </>
+                ) : (
+                  g.label && (
+                    <p className="group" id={`nav-${i}`}>
+                      {g.label}
+                    </p>
+                  )
+                )}
+                <ul className="nav" aria-labelledby={g.label ? `nav-${i}` : undefined}>
+                  {g.sections.map((x) => (
+                    <NavItem key={x.route} section={x} current={here === x} />
+                  ))}
+                </ul>
+              </div>
             ))}
-          </ul>
-          <p>Everything stays on this computer.</p>
+          </nav>
+          <Progress who={who} />
+          <div className="side-foot">
+            <ul className="nav">
+              {FOOT.map((x) => (
+                <NavItem key={x.route} section={x} current={here === x} />
+              ))}
+            </ul>
+            <p>Everything stays on this computer.</p>
+          </div>
         </div>
       </aside>
       <main id="main" className="content" tabIndex={-1}>
@@ -297,10 +323,8 @@ function Frame({ children, person, who, route, choose, look }: { children: React
 /**
  * Which search the "This search" sections follow. With one search it's just
  * its name; with more, it opens a list of them, and "Start another search".
- * Shown in the sidebar's list on wide screens, and above the row of links on
- * narrow ones.
  */
-function Switcher({ person, who, route, choose, place }: { person: Person; who: Who; route: string; choose: (w: Who) => void; place: "nav" | "top" }) {
+function Switcher({ person, who, route, choose }: { person: Person; who: Who; route: string; choose: (w: Who) => void }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const current = person.searches.find((s) => s.id === who.search);
@@ -326,15 +350,15 @@ function Switcher({ person, who, route, choose, place }: { person: Person; who: 
 
   if (!current)
     return (
-      <div className={`switcher none ${place}`}>
+      <div className="switcher none">
         <span className="switcher-name">No search yet</span>
         <span className="switcher-sub">Your searches are set up in step 3. Until then, these wait.</span>
       </div>
     );
 
-  const list = `search-list-${place}`;
+  const list = "search-list";
   return (
-    <div className={`switcher ${place}`} ref={box}>
+    <div className="switcher" ref={box}>
       <button type="button" className="switcher-btn" aria-expanded={open} aria-controls={list} onClick={() => setOpen((o) => !o)}>
         <span className="visually-hidden">Search: </span>
         <span className="switcher-name">{current.name}</span>

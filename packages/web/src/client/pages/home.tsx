@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { get, post, type Flow, type FlowStep, type Person, type Task } from "../api.ts";
 import type { Who } from "../main.tsx";
-import { dueSays } from "../words.ts";
+import { ago, dueSays, groupTasks, suggestionSays, toYou } from "../words.ts";
 import { Confirm, ErrorBox, Loading, Notice, Tag, Title, useAction, useLoad } from "../ui.tsx";
 import { MessagesDue } from "./messages.tsx";
 
@@ -162,14 +162,11 @@ const STATE_TAG = {
 /** Tells the sidebar the steps changed, so its progress follows. */
 export const FLOW_CHANGED = "ojs:flow-changed";
 
-/** The steps' words are for the agent too: commands are left out here. */
-const noCommands = (s: string) => s.replace(/\s*\([^()]*`ojs[^()]*\)/g, "").replace(/:? `ojs [^`]*`/g, "");
-
 /** The banner: the step you're on, what's there, and what to do next. */
 function NextStep({ step, total, who, onChange }: { step: FlowStep; total: number; who: Who; onChange: (f: Flow) => void }) {
   const act = useAction();
   // What's due has its own place above, and the ways in have their own page, each with what to do next.
-  const suggestions = step.id === "tracking" || step.id === "warm-paths" ? [] : step.suggestions;
+  const suggestions = step.id === "tracking" || step.id === "warm-paths" ? [] : step.suggestions.flatMap((s) => suggestionSays(s) ?? []);
   return (
     <section className="hero" aria-labelledby="next-h">
       <span className="kicker">
@@ -184,7 +181,7 @@ function NextStep({ step, total, who, onChange }: { step: FlowStep; total: numbe
               <span className="mark-ok" aria-hidden="true">
                 ✓
               </span>
-              {noCommands(p)}
+              {toYou(p)}
             </li>
           ))}
           {suggestions.map((s, i) => (
@@ -201,7 +198,7 @@ function NextStep({ step, total, who, onChange }: { step: FlowStep; total: numbe
         </ul>
       )}
       {!ON_THE_PAGE.has(step.id) && <p className="step-note">For now, do this step with your agent: open it in this folder and say “let's carry on”. It's coming to this page.</p>}
-      {step.blockers.length > 0 && <p className="step-note">Before this step is done: {noCommands(step.blockers.join(" "))}</p>}
+      {step.blockers.length > 0 && <p className="step-note">Before this step is done: {toYou(step.blockers.join(" "))}</p>}
       <ErrorBox error={act.error} />
       <div className="actions">
         <StepAction step={step} hasSearch={Boolean(who.search)} />
@@ -219,7 +216,7 @@ function NextStep({ step, total, who, onChange }: { step: FlowStep; total: numbe
 function StepRow({ step, who, onChange }: { step: FlowStep; who: Who; onChange: (f: Flow) => void }) {
   const act = useAction();
   const [confirmReopen, setConfirmReopen] = useState(false);
-  const line = step.state === "done" && step.progress.length ? step.progress.join(" · ") : step.about;
+  const line = step.state === "done" && step.progress.length ? toYou(step.progress.join(" · ")) : step.about;
   return (
     <li className={step.state} aria-current={step.state === "current" ? "step" : undefined}>
       <span className="num" aria-hidden="true">
@@ -354,12 +351,16 @@ export function Home({ who, person, choose }: { who: Who; person: Person; choose
               </div>
               {tasks.data && tasks.data.tasks.length > 0 ? (
                 <ul className="tasks">
-                  {tasks.data.tasks.slice(0, 5).map((t) => (
+                  {groupTasks(tasks.data.tasks).slice(0, 5).map(({ title, task: t, times }) => (
                     <li key={t.id}>
                       <span className={`dot ${t.status}`} aria-hidden="true" />
                       <div>
-                        {t.kind === "import-cv" ? <a href={`#/import/${t.id}`}>{t.title}</a> : t.title}
-                        <small>{STATUS[t.status]}</small>
+                        {t.kind === "import-cv" ? <a href={`#/import/${t.id}`}>{title}</a> : title}
+                        <small>
+                          {STATUS[t.status]}
+                          {t.status !== "running" && ` ${ago(t.endedAt ?? t.startedAt)}`}
+                          {times > 1 && ` · ${times} times lately`}
+                        </small>
                       </div>
                     </li>
                   ))}

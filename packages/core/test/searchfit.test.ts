@@ -217,8 +217,8 @@ describe("repeated runs", () => {
     const c = fitOf({ priorities: [{ quote: "Hybrid: 2 days a week", priority: "flexibility", verdict: "meets" }, answer.priorities[1]] });
     const agreed = agreeFits([a, b, c]);
     expect(agreed.requirements.map((r) => [r.id, r.verdict])).toEqual([["r1", "strong"], ["r2", "unsure"], ["r3", "missing"]]);
-    expect(agreed.requirements[1]!.why).toBe("judged strong, partial, strong on 3 runs");
-    expect(agreed.priorities[1]).toMatchObject({ priority: "flexibility", verdict: "unknown", why: "judged partly, partly, meets on 3 runs" });
+    expect(agreed.requirements[1]!.why).toBe("The AI was asked 3 times and didn't agree: strong, partial, strong.");
+    expect(agreed.priorities[1]).toMatchObject({ priority: "flexibility", verdict: "unknown", why: "The AI was asked 3 times and didn't agree: partly, partly, meets." });
     expect(agreed.hardRules).toEqual(a.hardRules);
     expect(agreeFits([a])).toBe(a);
     const e = combine({ facts, fit: agreed, preferences: prefs(), fullText: true });

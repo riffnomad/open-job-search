@@ -4,6 +4,7 @@ import { ApiError, get, post, type Card, type FileView, type HistoryEntry, type 
 import type { Who } from "../main.tsx";
 import { DetailsForm, EntryForm } from "./forms.tsx";
 import { Guesses } from "./guesses.tsx";
+import { day } from "../words.ts";
 import { Confirm, Diff, ErrorBox, Loading, Notice, Tag, Title, useAction, useLoad, type TagKind } from "../ui.tsx";
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -354,13 +355,51 @@ function Editor({ who, view, onDone }: { who: Who; view: FileView; onDone: (save
   );
 }
 
+/** More lines than this are folded away. */
+const SHOWN = 6;
+
+/** The lines a change added or took out. A whole job that came or went is one sentence, with its lines a click away. */
+function Changed({ e }: { e: HistoryEntry }) {
+  const list = (lines: HistoryEntry["lines"]) => (
+    <ul className="changed">
+      {lines.map((l, i) => (
+        <li key={i} className={l.op === "+" ? "add" : "del"}>
+          <span className="visually-hidden">{l.op === "+" ? "Added: " : "Removed: "}</span>
+          {l.text}
+        </li>
+      ))}
+    </ul>
+  );
+  const more = (lines: HistoryEntry["lines"], label: string) =>
+    lines.length > 0 && (
+      <details>
+        <summary>{label}</summary>
+        {list(lines)}
+      </details>
+    );
+  if (e.created || e.deleted)
+    return (
+      <>
+        <p>{e.created ? "Added to your profile." : "Removed from your profile."}</p>
+        {more(e.lines, `Show ${e.lines.length === 1 ? "its line" : `its ${e.lines.length} lines`}`)}
+      </>
+    );
+  if (!e.lines.length) return <p>Only where a line came from, or the order of lines, changed.</p>;
+  return (
+    <>
+      {list(e.lines.slice(0, SHOWN))}
+      {more(e.lines.slice(SHOWN), `Show ${plural(e.lines.length - SHOWN, "more line")}`)}
+    </>
+  );
+}
+
 export function History({ who }: { who: Who }) {
   const h = useLoad(() => get<{ entries: HistoryEntry[]; total: number }>("/api/profile/history", { person: who.person }), [who.person]);
   const [asking, setAsking] = useState<{ entry: HistoryEntry; removesFile: boolean }>();
   const [done, setDone] = useState<string>();
   const act = useAction();
   // Changes already reversed: undoing them again isn't offered.
-  const undone = new Set((h.data?.entries ?? []).map((e) => /^undo #(\d+)/.exec(e.action)?.[1]).filter(Boolean).map(Number));
+  const undone = new Set((h.data?.entries ?? []).map((e) => e.undid));
 
   const undo = (e: HistoryEntry) =>
     act.run(async () => {
@@ -383,19 +422,14 @@ export function History({ who }: { who: Who }) {
         {h.data?.entries.map((e) => (
           <li key={e.n} className="card">
             <div className="head">
-              <h2>
-                #{e.n} · {e.file}
-                {e.created ? " (new file)" : e.deleted ? " (removed)" : ""}
-              </h2>
-              <Tag kind={/^undo #/.test(e.action) ? "caution" : "neutral"}>{e.action}</Tag>
+              <h2>{e.about}</h2>
+              <Tag kind={e.undid ? "caution" : "neutral"}>{e.did}</Tag>
             </div>
-            <p className="small">{e.when}</p>
-            {e.created ? (
-              <p className="small">A new file ({plural(e.hunks.reduce((n, h) => n + h.lines.filter((l) => l.op === "+").length, 0), "line")}).</p>
-            ) : (
-              <Diff hunks={e.hunks.slice(0, 2).map((h) => ({ ...h, lines: h.lines.slice(0, 14) }))} />
-            )}
-            {!/^undo #/.test(e.action) && !undone.has(e.n) && (
+            <p className="small">
+              Change #{e.n} · {day(e.when.replace(" ", "T").slice(0, 16))}
+            </p>
+            <Changed e={e} />
+            {!e.undid && !undone.has(e.n) && (
               <button
                 type="button"
                 className="link"
@@ -419,7 +453,7 @@ export function History({ who }: { who: Who }) {
         }}
         onConfirm={() => asking && undo(asking.entry)}
       >
-        <p>{asking && (asking.removesFile ? `This removes ${asking.entry.file}, which change #${asking.entry.n} created.` : `This puts ${asking.entry.file} back as it was before change #${asking.entry.n}.`)}</p>
+        <p>{asking && (asking.removesFile ? `This removes ${asking.entry.about} from your profile, as change #${asking.entry.n} added it.` : `This puts ${asking.entry.about} back as it was before change #${asking.entry.n}.`)}</p>
       </Confirm>
     </div>
   );

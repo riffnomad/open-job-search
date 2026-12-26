@@ -226,8 +226,9 @@ function CheckAnswers({ who, task }: { who: Who; task: string }) {
       )}
       {p.files.map((f) => (
         <div className="card" key={f.file}>
-          <h3>{f.action === "create" ? `New: ${f.file}` : `Adding to ${f.file}`}</h3>
-          {f.frontMatterChanges.length > 0 && <p className="small">Also: {f.frontMatterChanges.join(", ")}</p>}
+          <h3>{f.action === "create" ? `New: ${f.name}` : `Adding to ${f.name}`}</h3>
+          {f.titles.length > 0 && <p className="small">{f.titles.join(" → ")}</p>}
+          {f.frontMatterChanges.length > 0 && <p className="small">Also: {f.frontMatterChanges.map((c) => c.replace(/^position: /, "the job title ").replace(/^skill: /, "the skill ")).join(", ")}</p>}
           <ul className="lines">
             {f.added.map((line, i) => (
               <li key={i}>
@@ -245,7 +246,9 @@ function CheckAnswers({ who, task }: { who: Who; task: string }) {
           </ul>
           <div className="choice">
             <input type="checkbox" id={`keep-${f.file}`} checked={!skip.has(f.file)} onChange={() => toggle(f.file)} />
-            <label htmlFor={`keep-${f.file}`}>Add this to my profile</label>
+            <label htmlFor={`keep-${f.file}`}>
+              Add this to my profile<span className="visually-hidden"> ({f.name})</span>
+            </label>
           </div>
         </div>
       ))}

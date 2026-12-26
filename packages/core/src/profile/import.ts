@@ -212,6 +212,9 @@ export function leftBehind(text: string, extracted: ExtractedCv): string[] {
 
 export interface PlannedFile {
   file: string;
+  /** The employer, and the titles held there: what the person knows it by. */
+  name: string;
+  titles: string[];
   action: "create" | "update";
   text: string;
   /** Bullets added, as they'll appear in the file. */
@@ -404,7 +407,7 @@ export function planImport(profile: Profile, extracted: ExtractedCv, source: Sou
     if (!existingEntry || added.length || frontMatterChanges.length) {
       const text = renderProfileFile(doc);
       parseProfileFile("role", text, file); // never plan a file we can't read back
-      plan.files.push({ file, action: existingEntry ? "update" : "create", text, added, frontMatterChanges });
+      plan.files.push({ file, name: doc.frontMatter.employer, titles: inOrder(doc.frontMatter.positions).map((p) => p.title), action: existingEntry ? "update" : "create", text, added, frontMatterChanges });
     }
   }
 

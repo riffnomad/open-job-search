@@ -1,5 +1,5 @@
 /** What happened and what's due, said to the person. Core's own wording is for their agent. */
-import type { DueItem } from "./api.ts";
+import type { DueItem, Task } from "./api.ts";
 
 export type Outcome = "accepted" | "declined" | "rejected" | "withdrew" | "no-reply" | "job-closed";
 export type StageStatus = "planned" | "booked" | "done" | "passed" | "not-passed" | "skipped" | "cancelled";
@@ -51,6 +51,72 @@ export function ago(at: string, now: Date = new Date()): string {
   const on = at.length > 10 ? new Date(at) : new Date(`${at}T00:00:00`);
   const n = Math.round((Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - Date.UTC(on.getFullYear(), on.getMonth(), on.getDate())) / 86_400_000);
   return n <= 0 ? "today" : n === 1 ? "yesterday" : `${n} days ago`;
+}
+
+/** A step's words with its terminal commands left out, said to the person: core writes them for their agent. */
+export function toYou(s: string): string {
+  return s
+    .replace(/\s*\([^()]*`ojs[^()]*\)/g, "")
+    .replace(/:? `ojs [^`]*`/g, "")
+    .replace(/\bon their word\b/g, "when you say so")
+    .replace(/\bthey(?='(?:ve|re|d|ll)\b)|\bthey\b/g, "you")
+    .replace(/\btheir\b/g, "your");
+}
+
+/** What core suggests to the agent, as something the person can do. The first that matches; "" leaves it out. */
+const SUGGESTED: [RegExp, string][] = [
+  [/^Import (.+) \(new or changed in documents\/\)$/, "Read $1, which is new or has changed"],
+  [/^Ask why they want (".+")$/, "Say why you want $1"],
+  [/^Build the titles to search for (".+"): .*$/, "Choose the job titles to look for in $1"],
+  [/^".+": ask about titles .*$/, ""],
+  [/^Assess how well the profile backs (".+")$/, "See how well your profile backs $1"],
+  [/^(".+"): the profile has .+ since its fit was assessed.*$/, "Your profile has changed: see again how well it backs $1"],
+  [/^This search has no titles .*$/, "Choose the job titles this search looks for"],
+  [/^Where and how they want to work (.*)$/, "Say where and how you want to work $1"],
+  [/^Talk about pay: .*$/, "Say what pay you're after"],
+  [/^Agree a salary minimum: .*$/, "Set the least pay you'd accept"],
+  [/^Ask if anything would rule a job out$/, "Say if anything would rule a job out"],
+  [/^Ask why: (.+)$/, "Say why these matter to you: $1"],
+  [/^Pick the job boards .*$/, "Choose your job boards and look for jobs"],
+  [/^Some jobs still need reading or judging: .*$/, "Some jobs haven't been judged yet"],
+  [/^Go through the strong and good jobs .*$/, "Look through the strong and good jobs"],
+  [/^Save the ones they'd apply to .*$/, "Save the ones you'd apply to"],
+  [/^They've dismissed (\d+ jobs) as .*$/, ""],
+  [/^Before finishing, make a plan .*$/, "Make a plan for looking again"],
+  [/^The plan is due: .*$/, "It's time to look for new jobs again"],
+  [/^(.+ closed before) they applied: .*$/, "$1 you applied"],
+  [/^(.+ closes on \S+): start it first.*$/, "$1: start it first if you still want it"],
+  [/^(.+ not seen open for over \d+ days): .*$/, "$1: check they're still open"],
+  [/^Start the next saved job, (.+): `ojs .*$/, "Start the next saved job, $1"],
+  [/^(.+) is ready: go through it with them.*$/, ""],
+];
+
+/** A suggestion for the person, or undefined when it only means something to the agent. */
+export function suggestionSays(s: string): string | undefined {
+  for (const [re, say] of SUGGESTED) if (re.test(s)) return s.replace(re, say) || undefined;
+  return /`ojs |^Ask |\bthem\b|\bskill\)/.test(s) ? undefined : toYou(s);
+}
+
+export interface TaskGroup {
+  title: string;
+  /** The one to show: running if any is, else the latest. */
+  task: Task;
+  times: number;
+}
+
+/** AI work under the same name, together, newest first: every turn of a conversation is a task of its own. */
+export function groupTasks(tasks: Task[]): TaskGroup[] {
+  const groups = new Map<string, TaskGroup>();
+  for (const t of tasks) {
+    const title = t.kind.startsWith("talk-") ? `Talking about ${t.title.replace(/^Role: /, "").replace(/^(What|Roles) /, (w) => w.toLowerCase())}` : t.title;
+    const g = groups.get(`${t.kind} ${title}`);
+    if (!g) groups.set(`${t.kind} ${title}`, { title, task: t, times: 1 });
+    else {
+      g.times++;
+      if (t.status === "running" && g.task.status !== "running") g.task = t;
+    }
+  }
+  return [...groups.values()];
 }
 
 /** What's due, in a sentence. */
