@@ -63,7 +63,7 @@ export function profileBrief(p: Profile, now: Date = new Date()): string {
   for (const c of d.eligibility.constraints) lines.push(`Limit: ${c.note}`);
   if (d.eligibility.noticePeriod) lines.push(`Notice period: ${d.eligibility.noticePeriod}`);
   if (d.languages.length) lines.push(`Languages: ${d.languages.map((l) => `${l.language} (${l.level})`).join(", ")}`);
-  for (const e of d.education) lines.push(`Education: ${[e.qualification, e.field].filter(Boolean).join(", ") || "studied"} at ${e.institution}`);
+  for (const e of d.education) lines.push(`Education: ${[e.qualification, e.field].filter(Boolean).join(", ") || "studied"}${e.institution ? ` at ${e.institution}` : ""}`);
   for (const c of d.certifications) lines.push(`Certification: ${c.name}${c.issuer ? ` (${c.issuer})` : ""}`);
 
   const latest = (r: Profile["roles"][number]) => Math.max(...r.doc.frontMatter.positions.map((x) => monthsOf(x.start)));

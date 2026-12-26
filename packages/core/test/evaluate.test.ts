@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   adAge,
   adTextHash,
+  agreeFits,
   bandOf,
   checkFacts,
   checkFit,
@@ -247,6 +248,35 @@ describe("pay on the person's own scale", () => {
   });
 });
 
+describe("doubts and preferences need the ad's words", () => {
+  const P2: Preferences = { ...prefs(), jobTypes: ["permanent"], companies: { prefer: ["NHS"], avoid: ["private hospital"] } };
+  const facts: RoleFacts = { requirements: [], notes: [] };
+  const check = (input: Record<string, unknown>) =>
+    checkFit(RoleFitInput.parse(input), { facts, adText: "Varied shift pattern on our ward.", brief: "Nurse", preferences: P2, title: "Bank Nurse", company: "Spire Healthcare" }).fit;
+
+  test("a doubt with no words behind it is unknown", () => {
+    const rule = P2.dealBreakers[0]!.rule;
+    expect(check({ hardRules: [{ rule, verdict: "doubt", quote: "Varied shift pattern" }] }).hardRules.find((r) => r.rule === rule)).toMatchObject({ verdict: "doubt", quote: "Varied shift pattern" });
+    expect(check({ hardRules: [{ rule, verdict: "doubt", why: "often nights" }] }).hardRules.find((r) => r.rule === rule)!.verdict).toBe("unknown");
+  });
+
+  test("against can rest on the title or the company's name, not on nothing", () => {
+    expect(check({ wants: [{ want: "jobTypes", verdict: "against", quote: "Bank" }, { want: "companies", verdict: "against", quote: "Spire Healthcare" }, { want: "industries", verdict: "against", quote: "ward" }] }).wants).toEqual([
+      { want: "jobTypes", verdict: "against", quote: "Bank" },
+      { want: "companies", verdict: "against", quote: "Spire Healthcare" },
+    ]);
+    expect(check({ wants: [{ want: "companies", verdict: "against", why: "sounds private" }] }).wants!.map((w) => w.verdict)).toEqual(["unknown", "unknown"]);
+  });
+
+  test("runs that found words against a rule, with none saying it's fine, leave a doubt", () => {
+    const rule = P2.dealBreakers[0]!.rule;
+    const run = (verdict: string) => check({ hardRules: [{ rule, verdict, ...(verdict === "doubt" ? { quote: "Varied shift pattern" } : {}) }] });
+    const of = (...v: string[]) => agreeFits(v.map(run)).hardRules.find((r) => r.rule === rule)!.verdict;
+    expect(of("unknown", "doubt", "unknown")).toBe("doubt");
+    expect(of("doubt", "ok", "doubt")).toBe("unknown");
+  });
+});
+
 describe("adding it up", () => {
   const P = prefs();
   const full = (over: Partial<SearchFit> = {}): SearchFit => ({
@@ -348,6 +378,34 @@ describe("adding it up", () => {
     expect(run({ ...silent, reach: { verdict: "no", why: "far", places: ["Goole"] } }).ask).toBeUndefined();
     expect(run({ ...silent, hardRules: [{ rule: "No nights", verdict: "breaks", by: "ai" }] }).ask).toBeUndefined();
     expect(run(full()).ask).toBeUndefined();
+  });
+
+  test("a deal-breaker the ad puts in doubt holds it at maybe; one it's silent on doesn't", () => {
+    const rule = (verdict: "doubt" | "unknown", quote?: string) => ({ hardRules: [{ rule: "No nights", verdict, by: "ai" as const, ...(quote ? { quote } : {}) }] });
+    expect(run(full(rule("doubt", "varied shift pattern")))).toMatchObject({ status: "listed", band: "maybe", doubts: [{ rule: "No nights", quote: "varied shift pattern" }], silentOn: [], confidence: { level: "medium" } });
+    expect(run(full(rule("unknown")))).toMatchObject({ band: "strong", doubts: [], silentOn: ["No nights"] });
+    // A doubt is what to settle first, so there's no promise it could be good.
+    expect(run(full({ ...rule("doubt", "x"), priorities: [] })).ask).toBeUndefined();
+  });
+
+  test("nothing to compare them with: never above maybe, and no promise", () => {
+    const e = run(full({ requirements: [] }), { fullText: false });
+    expect(e).toMatchObject({ band: "maybe", noRequirements: { partAd: true }, confidence: { level: "low" } });
+    expect(e.fit).toBeUndefined();
+    expect(run(full({ requirements: [] })).noRequirements).toEqual({ partAd: false });
+    expect(run(full({ requirements: [], priorities: [] })).ask).toBeUndefined();
+    expect(run(full()).noRequirements).toBeUndefined();
+  });
+
+  test("against a preference is one band lower on want, never ruled out", () => {
+    const against = [{ want: "companies" as const, verdict: "against" as const, quote: "Spire", why: "a private hospital" }];
+    expect(run(full({ wants: against }))).toMatchObject({ status: "listed", band: "good", want: { band: "good" }, fit: { band: "strong" }, against: [{ want: "companies", quote: "Spire" }] });
+    expect(run(full({ wants: [...against, { want: "jobTypes", verdict: "against", quote: "Bank" }] })).band).toBe("good");
+    expect(run(full({ wants: [{ want: "jobTypes", verdict: "unknown" }, { want: "companies", verdict: "suits" }] }))).toMatchObject({ band: "strong", against: [] });
+    // Good answers wouldn't change what it is, so there's no promise.
+    expect(run(full({ wants: against, priorities: [{ priority: "growth", verdict: "meets", quote: "x" }] })).ask).toBeUndefined();
+    // No priorities set: it still counts.
+    expect(run(full({ wants: against }), { preferences: { ...P, priorities: [] } })).toMatchObject({ band: "good" });
   });
 
   test("a gate the brief doesn't settle holds the band at maybe, to check first", () => {

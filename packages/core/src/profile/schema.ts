@@ -72,14 +72,17 @@ export const ProfileData = z.object({
   languages: z.array(z.object({ language: z.string().min(1), level: z.enum(LANGUAGE_LEVELS) })).default([]),
   education: z
     .array(
-      z.object({
-        institution: z.string().min(1),
-        qualification: z.string().optional(),
-        field: z.string().optional(),
-        start: year.optional(),
-        end: year.optional(),
-        notes: z.string().optional(),
-      }),
+      z
+        .object({
+          /** Left out when a CV doesn't name it: the qualification still counts. */
+          institution: z.string().min(1).optional(),
+          qualification: z.string().optional(),
+          field: z.string().optional(),
+          start: year.optional(),
+          end: year.optional(),
+          notes: z.string().optional(),
+        })
+        .refine((e) => e.institution || e.qualification || e.field, { path: ["institution"], message: "Say where, the qualification or the subject." }),
     )
     .default([]),
   certifications: z

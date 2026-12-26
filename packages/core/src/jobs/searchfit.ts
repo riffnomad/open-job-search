@@ -24,7 +24,7 @@ import { exactPriorityWeights, hardRules, type Preferences, priorityKey } from "
 import { type BoardSays, boardLines } from "./boardsays.ts";
 import { bandOf, combine, type Evaluation } from "./combine.ts";
 import type { RoleFacts } from "./facts.ts";
-import { checkFit, FIT_VERSION, GATE_VERDICTS, LEVEL_VERDICTS, payBreaksMinimum, PRIORITY_VERDICTS, REACH_VERDICTS, RoleFitInput, type RoleFitCheck, RULE_VERDICTS, type SearchFit, SKILL_VERDICTS } from "./fit.ts";
+import { checkFit, FIT_VERSION, GATE_VERDICTS, LEVEL_VERDICTS, payBreaksMinimum, PRIORITY_VERDICTS, REACH_VERDICTS, RoleFitInput, type RoleFitCheck, RULE_VERDICTS, type SearchFit, SKILL_VERDICTS, WANT_VERDICTS, WANTS } from "./fit.ts";
 import { countQuotes, type SavedFacts } from "./rolefacts.ts";
 import { SourceError } from "./source.ts";
 import type { Store } from "./store.ts";
@@ -35,7 +35,7 @@ export const FIT_QUESTION = `You judge how one job fits one person's search, to 
 Every claim needs a quote, copied exactly: from the ad (or the job board's place and pay under <job>) for what the job offers, from the brief for what they've done. Code checks every quote; a claim whose quote isn't there counts as unknown. When you can't tell, say unknown: that's better than a guess.
 
 Give:
-- hardRules: each of their deal-breakers by its words. breaks only with the ad's words that break it (quote); ok when the job plainly doesn't; unknown otherwise. The pay minimum isn't yours to judge: code compares the numbers.
+- hardRules: each of their deal-breakers by its words. breaks only with the ad's words that break it (quote); doubt when the ad's words make breaking it likely but don't settle it ("varied shift pattern" on a hospital ward, for no nights), with those words (quote) and a why; ok when the job plainly doesn't; unknown when the ad says nothing about it. An ad's silence is never a doubt, even in a trade where it's common: they can ask. The pay minimum isn't yours to judge: code compares the numbers.
 - gates: each gate requirement by id (right to work, registrations, clearances, licences).
   - met: only with the brief's line that shows it (profile).
   - unmet: with the brief's line that shows it, or, for a professional registration, a licence to practise or a security clearance (what a CV lists when someone holds it) that the brief doesn't list, no profile and a why saying so.
@@ -45,6 +45,7 @@ Give:
   - strong: the line clearly shows they've done it. Say how in why; a line that's only nearby is partial.
   - partial: related or transferable experience, an earlier career or past life, or the skill with fewer years than asked. Years predict little: a shortfall in years is partial, never missing.
   - missing: nothing in the brief comes near it. No profile line needed.
+- wants: when the search has jobTypes (kinds of contract), companies or industries, each by that name: suits, against or unknown. against only when the ad plainly is something they avoid, or a kind of contract they don't want (casual or bank work when they want permanent), with the words that show it (quote): the ad's, the title or the company's name. A company that isn't one they prefer isn't against. These are preferences, not rules.
 - level: same, below, above or unclear, from scope, years and pay against their experience, not the title alone; why in a few words.
 - reach: whether they can get to it from where this search looks (locations, commute, relocate), going by the job's place: the ad's words, or the job board's under <job>, which may be only a postcode.
   - yes: remote from where they are, in or near one of their places, or within their commute. With several places, one in reach is enough.
@@ -68,6 +69,8 @@ requirements:
   - {id: r1, verdict: strong, profile: "Built payment services in Python", why: "5 years building Python services"}
   - {id: r2, verdict: partial, profile: "Ran the bar's stock spreadsheets", why: "related, not the same tool"}
   - {id: r4, verdict: missing}
+wants:
+  - {quote: "permanent role", want: jobTypes, verdict: suits}
 level: {verdict: same, why: "owns a platform, as they do now"}
 reach: {verdict: yes, why: "Leeds, one of their places"}
 fits: ["Python services, as they've built for 5 years"]
@@ -116,6 +119,7 @@ const FitAnswer = z.object({
   gates: z.array(z.object({ id: z.string(), verdict: z.enum(GATE_VERDICTS), profile: z.string().optional(), why: z.string().optional() })),
   priorities: z.array(z.object({ quote: z.string().optional(), priority: z.string(), verdict: z.enum(PRIORITY_VERDICTS), why: z.string().optional() })),
   requirements: z.array(z.object({ id: z.string(), verdict: z.enum(SKILL_VERDICTS), profile: z.string().optional(), why: z.string().optional() })),
+  wants: z.array(z.object({ quote: z.string().optional(), want: z.enum(WANTS), verdict: z.enum(WANT_VERDICTS), why: z.string().optional() })),
   level: z.object({ verdict: z.enum(LEVEL_VERDICTS), why: z.string().optional() }),
   reach: z.object({ verdict: z.enum(REACH_VERDICTS), why: z.string().optional() }),
   fits: z.array(z.string()),
@@ -146,7 +150,7 @@ export function parseFitYaml(text: string): RoleFitInput {
 
 /** True when the answer only judges priorities (to merge into a saved fit). */
 export const onlyPriorities = (i: RoleFitInput): boolean =>
-  !!i.priorities.length && !i.hardRules.length && !i.gates.length && !i.requirements.length && !i.fits.length && !i.missing.length && i.level.verdict === "unclear" && !i.level.why && (!i.reach || i.reach.verdict === "unclear");
+  !!i.priorities.length && !i.hardRules.length && !i.gates.length && !i.requirements.length && !i.wants.length && !i.fits.length && !i.missing.length && i.level.verdict === "unclear" && !i.level.why && (!i.reach || i.reach.verdict === "unclear");
 
 // Staleness: what a fit was judged from.
 const hash = (x: unknown) => createHash("sha256").update(typeof x === "string" ? x : JSON.stringify(x)).digest("hex").slice(0, 16);
@@ -308,7 +312,11 @@ export function agreeFits(runs: SearchFit[]): SearchFit {
     ...first,
     hardRules: first.hardRules.map((r) => {
       const pick = (f: SearchFit) => f.hardRules.find((x) => x.rule === r.rule);
-      return r.by === "code" || same(pick) ? r : { rule: r.rule, verdict: "unknown" as const, why: sayAll(pick), by: r.by };
+      if (r.by === "code" || same(pick)) return r;
+      // No run says it's fine, and at least one found words against it: a doubt, not silence.
+      const against = runs.map(pick).find((x) => (x?.verdict === "breaks" || x?.verdict === "doubt") && x.quote);
+      if (against && !runs.some((f) => pick(f)?.verdict === "ok")) return { ...against, verdict: "doubt" as const };
+      return { rule: r.rule, verdict: "unknown" as const, why: sayAll(pick), by: r.by };
     }),
     gates: first.gates.map((g) => {
       const pick = (f: SearchFit) => f.gates.find((x) => x.id === g.id);
@@ -322,6 +330,14 @@ export function agreeFits(runs: SearchFit[]): SearchFit {
       const pick = (f: SearchFit) => f.requirements.find((y) => y.id === r.id);
       return same(pick) ? r : { id: r.id, text: r.text, importance: r.importance, verdict: "unsure" as const, why: sayAll(pick) };
     }),
+    ...(first.wants
+      ? {
+          wants: first.wants.map((x) => {
+            const pick = (f: SearchFit) => f.wants?.find((y) => y.want === x.want);
+            return same(pick) ? x : { want: x.want, verdict: "unknown" as const, why: sayAll(pick) };
+          }),
+        }
+      : {}),
     ...(first.reach ? { reach: same((f) => f.reach) ? first.reach : { verdict: "unclear" as const, why: sayAll((f) => f.reach), places: first.reach.places } } : {}),
   };
 }

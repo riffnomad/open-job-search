@@ -158,7 +158,7 @@ export function assembleCv(draft: Draft, pack: EvidencePack): CvDoc {
     list: facts.education.map((e) => {
       const what = [e.qualification, e.field].filter(Boolean).join(", ");
       const years = choices.show.graduationYears && (e.start || e.end) ? ` | ${[e.start, e.end].filter(Boolean).join(" - ")}` : "";
-      return `${what ? `${what}, ` : ""}${e.institution}${years}`;
+      return `${[what, e.institution].filter(Boolean).join(", ")}${years}`;
     }),
   });
   push({ heading: h("Certifications"), list: facts.certifications.map((c) => `${c.name}${c.issuer ? `, ${c.issuer}` : ""}`) });

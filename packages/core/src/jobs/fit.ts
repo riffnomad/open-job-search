@@ -21,9 +21,14 @@ import type { AdPay, RoleFacts } from "./facts.ts";
 import { findQuote } from "./quotes.ts";
 
 /** Bump when the question asked of the AI changes, so old fits are judged again. */
-export const FIT_VERSION = 3;
+export const FIT_VERSION = 4;
 
-export const RULE_VERDICTS = ["breaks", "ok", "unknown"] as const;
+/** doubt: the ad's own words suggest it may break the rule, without settling it. unknown: the ad is silent. */
+export const RULE_VERDICTS = ["breaks", "doubt", "ok", "unknown"] as const;
+/** Preferences that aren't rules but still count: a job clearly against one is a band lower on Want. */
+export const WANTS = ["jobTypes", "companies", "industries"] as const;
+export type WantName = (typeof WANTS)[number];
+export const WANT_VERDICTS = ["suits", "against", "unknown"] as const;
 export const GATE_VERDICTS = ["met", "unmet", "unknown"] as const;
 export const PRIORITY_VERDICTS = ["meets", "partly", "no", "unknown"] as const;
 export const SKILL_VERDICTS = ["strong", "partial", "missing"] as const;
@@ -60,6 +65,8 @@ export const RoleFitInput = z.object({
    * fewer years than asked count as partial, never missing.
    */
   requirements: z.array(z.object({ id: text, verdict: z.enum(SKILL_VERDICTS), profile: text.optional(), why: text.optional() })).default([]),
+  /** The kinds of contract, company and industry they prefer or avoid, when the search has them. against needs the ad's words, its title or the company's name. */
+  wants: z.array(z.object({ quote: text.optional(), want: z.enum(WANTS), verdict: z.enum(WANT_VERDICTS), why: text.optional() })).default([]),
   level: z.object({ verdict: z.enum(LEVEL_VERDICTS), why: text.optional() }).default({ verdict: "unclear" }),
   /** Whether they can get to it from where they'd work. no only when it's clearly out of reach, with a why. */
   reach: z.object({ verdict: z.enum(REACH_VERDICTS), why: text.optional() }).optional(),
@@ -84,6 +91,8 @@ export interface SearchFit {
   gates: { id: string; text: string; verdict: GateVerdict; quote?: string; profile?: string; why?: string }[];
   priorities: { priority: string; verdict: PriorityVerdict; quote?: string; why?: string }[];
   requirements: { id: string; text: string; importance: "must" | "should" | "nice"; verdict: SkillVerdict; profile?: string; why?: string }[];
+  /** Missing when the search has none of these preferences. */
+  wants?: { want: WantName; verdict: (typeof WANT_VERDICTS)[number]; quote?: string; why?: string }[];
   level: { verdict: LevelVerdict; why?: string };
   /** Whether it's within reach, and the board's places it was judged on. Missing when nothing was asked or there was nothing to go on. */
   reach?: { verdict: ReachVerdict; why?: string; places: string[] };
@@ -101,6 +110,9 @@ export interface RoleFitCheck {
   unmatched: string[];
   quotes: { checked: number; failed: number };
 }
+
+/** The preferences of this kind the search has. */
+export const wantsOf = (p: Preferences): WantName[] => WANTS.filter((w) => (w === "jobTypes" ? p.jobTypes.length > 0 : p[w].prefer.length + p[w].avoid.length > 0));
 
 const ruleKey = (s: string) => priorityKey(s).replace(/[.!]+$/, "");
 
@@ -124,7 +136,7 @@ export function payBreaksMinimum(pay: AdPay | undefined, salary: Preferences["sa
  * Checks what the AI judged against the ad, the brief and the search: every
  * quote, every name. What the search has but the AI left out is unknown.
  */
-export function checkFit(input: RoleFitInput, ctx: { facts: RoleFacts; adText: string; brief: string; preferences: Preferences; board?: BoardSays }): RoleFitCheck {
+export function checkFit(input: RoleFitInput, ctx: { facts: RoleFacts; adText: string; brief: string; preferences: Preferences; board?: BoardSays; title?: string; company?: string }): RoleFitCheck {
   const dropped: RoleFitCheck["dropped"] = [];
   const unmatched: string[] = [];
   const lowered: RoleFitCheck["lowered"] = [];
@@ -154,9 +166,9 @@ export function checkFit(input: RoleFitInput, ctx: { facts: RoleFacts; adText: s
     const r = rulesIn.get(ruleKey(rule.rule));
     rulesIn.delete(ruleKey(rule.rule));
     if (!r) return { rule: rule.rule, verdict: "unknown" as const, by: "ai" as const };
-    // Breaking a rule needs the ad's words for it; "ok" can rest on what the job plainly is.
+    // Breaking a rule, or a doubt about it, needs the ad's words for it; "ok" can rest on what the job plainly is.
     const quoteOk = r.quote ? found(`hard rule "${rule.rule}"`, offer, r.quote) : false;
-    const verdict: RuleVerdict = r.verdict === "breaks" && !quoteOk ? "unknown" : r.verdict;
+    const verdict: RuleVerdict = (r.verdict === "breaks" || r.verdict === "doubt") && !quoteOk ? "unknown" : r.verdict;
     return { rule: rule.rule, verdict, ...(quoteOk ? { quote: r.quote } : {}), ...(r.why ? { why: r.why } : {}), by: "ai" as const };
   });
   unmatched.push(...[...rulesIn.values()].map((r) => `hard rule "${r.rule}"`));
@@ -208,6 +220,16 @@ export function checkFit(input: RoleFitInput, ctx: { facts: RoleFacts; adText: s
   });
   unmatched.push(...[...priIn.values()].map((x) => `priority "${x.priority}"`));
 
+  // Contract, company and industry: against needs the ad's words, its title or the company's name.
+  const names = [ctx.title, ctx.company, offer].filter(Boolean).join("\n");
+  const wantsIn = new Map(input.wants.map((x) => [x.want, x]));
+  const wants: NonNullable<SearchFit["wants"]> = wantsOf(p).map((want) => {
+    const x = wantsIn.get(want);
+    if (!x) return { want, verdict: "unknown" as const };
+    const quoteOk = x.quote ? found(`preference "${want}"`, names, x.quote) : false;
+    return { want, verdict: x.verdict === "against" && !quoteOk ? ("unknown" as const) : x.verdict, ...(quoteOk ? { quote: x.quote } : {}), ...(x.why ? { why: x.why } : {}) };
+  });
+
   // Too far needs a place, somewhere to measure from, and a reason to show: anything less isn't clear.
   let reach: SearchFit["reach"];
   if (input.reach) {
@@ -217,5 +239,5 @@ export function checkFit(input: RoleFitInput, ctx: { facts: RoleFacts; adText: s
     reach = { verdict, ...(input.reach.why ? { why: input.reach.why } : {}), places };
   }
 
-  return { fit: { hardRules: rules, gates, priorities, requirements, level: input.level, ...(reach ? { reach } : {}), fits: input.fits, missing: input.missing }, dropped, lowered, unmatched, quotes };
+  return { fit: { hardRules: rules, gates, priorities, requirements, ...(wants.length ? { wants } : {}), level: input.level, ...(reach ? { reach } : {}), fits: input.fits, missing: input.missing }, dropped, lowered, unmatched, quotes };
 }

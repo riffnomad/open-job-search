@@ -111,7 +111,7 @@ function listItem(v: RoleView, tag: TitleTag) {
           status: e.status,
           confidence: e.confidence.level,
           ...(e.fit ? { fitSays: sayFitCounts(e.fit, v.current!.fit) } : {}),
-          ...(e.ruledOutBy[0] ? { blocker: `Ruled out: ${e.ruledOutBy[0].rule}` } : e.cantApplyBy[0] ? { blocker: `Can't apply: ${e.cantApplyBy[0].text}` } : e.checkFirst[0] ? { blocker: `Check first: ${e.checkFirst[0].text}` } : {}),
+          ...(e.ruledOutBy[0] ? { blocker: `Ruled out: ${e.ruledOutBy[0].rule}` } : e.cantApplyBy[0] ? { blocker: `Can't apply: ${e.cantApplyBy[0].text}` } : e.checkFirst[0] ? { blocker: `Check first: ${e.checkFirst[0].text}` } : e.doubts[0] ? { blocker: `Ask first, it may break your rule: ${e.doubts[0].rule}` } : e.noRequirements ? { blocker: e.noRequirements.partAd ? "Read the whole ad first: the part we could read lists no requirements" : "Read the ad first: it lists no requirements" } : {}),
           ...(e.tooFar ? { tooFar: e.tooFar.why } : {}),
           ...(e.ask ? { ask: `Could be ${e.ask.couldBe}: ask about ${sayAskAbout(e.ask.about)}.` } : {}),
         }

@@ -21,6 +21,11 @@
  * a clearance) holds it at maybe until they check, and so does a job clearly
  * too far away: shown with the reason, never hidden, since only they know
  * how far is too far for the right job.
+ * So does a deal-breaker the ad's own words put in doubt ("varied shifts" for
+ * no nights), and an ad with no requirements to compare: nothing shows they
+ * could get it. A deal-breaker the ad is silent on doesn't, since most ads are;
+ * it's listed to ask about. A job against the kind of contract, company or
+ * industry they prefer is a band lower on Want.
  * People see bands and the parts behind them, never a percentage: a number
  * like 73% promises a precision nobody has.
  *
@@ -29,7 +34,7 @@
  */
 import { exactPriorityWeights, priorityKey, type Preferences } from "../preferences.ts";
 import type { AdPay, Importance, RoleFacts } from "./facts.ts";
-import type { PriorityVerdict, SearchFit, SkillVerdict } from "./fit.ts";
+import type { PriorityVerdict, SearchFit, SkillVerdict, WantName } from "./fit.ts";
 
 export const BANDS = ["weak", "maybe", "good", "strong"] as const;
 export type Band = (typeof BANDS)[number];
@@ -136,6 +141,8 @@ export interface Evaluation {
     unknown: string[];
     parts: WantPart[];
   };
+  /** Preferences the job is against (kind of contract, company, industry), which took Want down a band. */
+  against: { want: WantName; quote?: string; why?: string }[];
   fit?: {
     band: Band;
     /** The share of the requirements met, musts counting most, partly met as half. */
@@ -155,6 +162,12 @@ export interface Evaluation {
   cantApplyBy: { id: string; text: string; quote?: string; profile?: string; why?: string }[];
   /** Gates the brief doesn't settle: the band is held at maybe until they check. */
   checkFirst: { id: string; text: string; quote?: string }[];
+  /** Deal-breakers the ad's own words put in doubt: the band is held at maybe until they ask. */
+  doubts: { rule: string; quote?: string; why?: string }[];
+  /** Deal-breakers the ad says nothing about: to ask before applying. They don't change the band. */
+  silentOn: string[];
+  /** Set when what was read of the ad lists nothing to compare their experience with, which holds the band at maybe. */
+  noRequirements?: { partAd: boolean };
   /** Set when it's clearly out of reach from where they'd work, which holds the band at maybe. */
   tooFar?: { why: string; places: string[] };
   /**
@@ -247,6 +260,11 @@ export function combine({ facts, fit, preferences, fullText, asked }: CombineInp
     want = { band, low, high, coverage, ...(cappedAt ? { cappedAt } : {}), unknown: parts.filter((p) => p.value === undefined).map((p) => p.priority), parts };
   }
 
+  // A preference it's against counts, but never rules it out: one band lower, however many there are.
+  const against = (fit.wants ?? []).filter((x) => x.verdict === "against").map((x) => ({ want: x.want, ...(x.quote ? { quote: x.quote } : {}), ...(x.why ? { why: x.why } : {}) }));
+  const lower = (b: Band): Band => (against.length ? BANDS[Math.max(0, bandIndex(b) - 1)]! : b);
+  if (want) want.band = lower(want.band);
+
   // Fit: the share of the requirements met, by how much each matters; a band lower above their level, unless they asked for that step.
   let fitOut: Evaluation["fit"];
   if (fit.requirements.length) {
@@ -264,13 +282,16 @@ export function combine({ facts, fit, preferences, fullText, asked }: CombineInp
   }
 
   // The band: the lower of Want and Fit; an unsettled gate holds it at maybe.
-  let band: Band = want && fitOut ? BANDS[Math.min(bandIndex(want.band), bandIndex(fitOut.band))]! : (want?.band ?? fitOut?.band ?? "maybe");
+  let band: Band = want && fitOut ? BANDS[Math.min(bandIndex(want.band), bandIndex(fitOut.band))]! : (want?.band ?? lower(fitOut?.band ?? "maybe"));
   // Only a must-have gate decides whether they can apply: "a DBS check would be a plus" doesn't.
   const mustGate = new Set(facts.requirements.filter((r) => r.kind === "gate" && r.importance === "must").map((r) => r.id));
   const gates = fit.gates.filter((g) => mustGate.has(g.id));
   const checkFirst = gates.filter((g) => g.verdict === "unknown").map((g) => ({ id: g.id, text: g.text, ...(g.quote ? { quote: g.quote } : {}) }));
   const tooFar = fit.reach?.verdict === "no" ? { why: fit.reach.why ?? "", places: fit.reach.places } : undefined;
-  if ((checkFirst.length || tooFar) && bandIndex(band) > bandIndex("maybe")) band = "maybe";
+  const doubts = fit.hardRules.filter((r) => r.verdict === "doubt").map((r) => ({ rule: r.rule, ...(r.quote ? { quote: r.quote } : {}), ...(r.why ? { why: r.why } : {}) }));
+  const silentOn = fit.hardRules.filter((r) => r.by === "ai" && r.verdict === "unknown").map((r) => r.rule);
+  const noRequirements = fitOut ? undefined : { partAd: !fullText };
+  if ((checkFirst.length || doubts.length || tooFar || noRequirements) && bandIndex(band) > bandIndex("maybe")) band = "maybe";
 
   const ruledOutBy = fit.hardRules.filter((r) => r.verdict === "breaks").map((r) => ({ rule: r.rule, ...(r.quote ? { quote: r.quote } : {}), ...(r.why ? { why: r.why } : {}) }));
   const cantApplyBy = gates
@@ -279,10 +300,10 @@ export function combine({ facts, fit, preferences, fullText, asked }: CombineInp
   const status: Evaluation["status"] = ruledOutBy.length ? "ruled-out" : cantApplyBy.length ? "cant-apply" : "listed";
 
   // Worth asking: only when good answers would lift it to good or better. Not
-  // when something else holds it down: the requirements, a gate, the distance.
+  // when something else holds it down: the requirements, a gate, a rule in doubt, a preference, the distance.
   let ask: Evaluation["ask"];
-  if (want?.unknown.length && status === "listed" && !checkFirst.length && !tooFar && bandIndex(band) < bandIndex("good")) {
-    const couldBe = BANDS[Math.min(bandIndex(bandOf(want.high)), fitOut ? bandIndex(fitOut.band) : BANDS.length - 1)]!;
+  if (want?.unknown.length && status === "listed" && !checkFirst.length && !doubts.length && !against.length && !tooFar && fitOut && bandIndex(band) < bandIndex("good")) {
+    const couldBe = BANDS[Math.min(bandIndex(bandOf(want.high)), bandIndex(fitOut.band))]!;
     if (bandIndex(couldBe) >= bandIndex("good")) ask = { about: want.unknown, couldBe };
   }
 
@@ -292,16 +313,17 @@ export function combine({ facts, fit, preferences, fullText, asked }: CombineInp
   if (!fullText) why.push("only part of the ad was read");
   if (want && want.coverage < 0.3 - 1e-9) why.push("the ad says little about what matters to them");
   if (!parts.length) why.push("no priorities set for this search");
+  if (noRequirements) why.push(noRequirements.partAd ? "the part of the ad that was read lists no requirements" : "the ad lists no requirements to compare");
   if (why.length) level = "low";
   const unknownMust = fit.requirements.filter((r) => r.importance === "must" && r.verdict === "unknown").length + gates.filter((g) => g.verdict === "unknown").length;
-  const unknownRules = fit.hardRules.filter((r) => r.verdict === "unknown").length;
+  const unknownRules = fit.hardRules.filter((r) => r.verdict === "unknown" || r.verdict === "doubt").length;
   if (unknownMust) why.push(`${unknownMust} must-have${unknownMust === 1 ? "" : "s"} not settled`);
   if (unknownRules) why.push(`${unknownRules} hard rule${unknownRules === 1 ? "" : "s"} not settled`);
   const unsure = fit.requirements.filter((r) => r.verdict === "unsure").length;
   if (unsure) why.push(`${unsure} requirement${unsure === 1 ? "" : "s"} judged differently on repeated runs`);
   if (level === "high" && (unknownMust || unknownRules || unsure)) level = "medium";
 
-  return { status, band, ...(want ? { want } : {}), ...(fitOut ? { fit: fitOut } : {}), pay, level: fit.level, ruledOutBy, cantApplyBy, checkFirst, ...(tooFar ? { tooFar } : {}), ...(ask ? { ask } : {}), confidence: { level, why } };
+  return { status, band, ...(want ? { want } : {}), ...(fitOut ? { fit: fitOut } : {}), pay, level: fit.level, ruledOutBy, cantApplyBy, against, checkFirst, doubts, silentOn, ...(noRequirements ? { noRequirements } : {}), ...(tooFar ? { tooFar } : {}), ...(ask ? { ask } : {}), confidence: { level, why } };
 }
 
 /** Starting number: an ad first seen longer ago than this is likely filled or stale. */
