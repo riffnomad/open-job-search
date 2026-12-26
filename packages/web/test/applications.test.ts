@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { companySighting, createEntry, givenForm, type Job, openStore, saveForm, saveJobs, setRoleState, type Task } from "@ojs/core";
+import { companySighting, createEntry, givenForm, type Job, openStore, saveForm, saveLooked, saveJobs, setRoleState, type Task } from "@ojs/core";
 import { createApp } from "../src/app.ts";
 import { cookieName } from "../src/guard.ts";
 
@@ -137,7 +137,11 @@ describe("one application, from saved job to sent", () => {
 
   test("the form's questions: the AI answers what the profile can, and leaves the rest to them", async () => {
     const dir = join(root, "data", "sam", "applications", "ops");
+    // A look that failed is still there on the next visit, until there's a form.
+    await saveLooked(join(dir, readdirSync(dir)[0]!), [{ step: "page", found: false, why: "the ad still opens, but its Apply link didn't work" }]);
+    expect((await view()).looked).toMatchObject({ gone: false, why: ["the ad still opens, but its Apply link didn't work"] });
     await saveForm(join(dir, readdirSync(dir)[0]!), givenForm([{ label: "Resume/CV", type: "file", required: true }, { label: "Tell us about a team you have led", type: "long", required: true, limit: 300 }, { label: "Why do you want to work here?", type: "long", required: true }], "pasted").form);
+    expect((await view()).looked).toBeNull();
     const v = await view();
     expect(v.form.letter).toBe("none");
     expect(v.form.items.filter((i: { draft?: string }) => i.draft === "answers")).toHaveLength(2);

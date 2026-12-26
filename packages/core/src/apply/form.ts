@@ -17,7 +17,7 @@
  * profile, for the person to answer, or to write. Nothing is ever filled in or
  * sent, and consent and equal-opportunity answers are never suggested.
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
@@ -180,6 +180,8 @@ export interface FormTry {
   found: boolean;
   /** Set when a browser had to load the page. */
   browser?: true;
+  /** The ad itself is gone, not just its form. */
+  gone?: true;
   /** Why it gave no whole form, in plain words. */
   why?: string;
 }
@@ -217,20 +219,41 @@ export async function findForm(ads: Pick<RoleAd, "job" | "closedAt">[], opts: Fe
     return { tried };
   }
   const url = formUrl(job)!;
+  const adUrl = formUrl({ source: "", url: job.url })!;
+  const miss = (at: string, why: string, more: Partial<FormTry> = {}) => tried.push({ step: "page", url: at, found: false, ...more, why });
   try {
     let page = await getPage(url, opts);
-    let found = page ? formFromHtml(page.html) : undefined;
-    if (page && !found) {
+    // Not at the hiring system's usual address: that says nothing about the ad, so look at the ad itself.
+    const moved = !page && url !== adUrl;
+    if (moved) page = await getPage(adUrl, opts);
+    if (!page) {
+      miss(adUrl, "the ad's page is gone, so the job may have closed", { gone: true });
+      return { tried };
+    }
+    let found = formFromHtml(page.html);
+    if (!found) {
       const link = applyLink(page.html, page.url);
       const next = link && formUrl({ source: "", url: link });
       if (next) {
-        page = await getPage(next, opts);
-        found = page ? formFromHtml(page.html) : undefined;
+        // The ad opened. Whatever goes wrong from here is its Apply link, not the ad.
+        let form: Awaited<ReturnType<typeof getPage>> = null;
+        let because = "";
+        try {
+          form = await getPage(next, opts);
+        } catch (e) {
+          because = `: ${(e as Error).message}`;
+        }
+        if (!form) {
+          miss(next, `the ad still opens, but its Apply link didn't work${because}`);
+          return { tried };
+        }
+        page = form;
+        found = formFromHtml(page.html);
       }
     }
     // The page answered, but its form is drawn by JavaScript. A page that turned us away never gets here.
     let browser = false;
-    if (page && !found && opts.render) {
+    if (!found && opts.render) {
       browser = true;
       const html = await opts.render(page.url);
       found = formFromHtml(html);
@@ -243,15 +266,16 @@ export async function findForm(ads: Pick<RoleAd, "job" | "closedAt">[], opts: Fe
       }
     }
     const used = browser ? { browser: true as const } : {};
-    if (!page) tried.push({ step: "page", url, found: false, why: "the page is gone" });
-    else if (!found) tried.push({ step: "page", url: page.url, found: false, ...used, why: browser ? "no form that code can read, even loaded in a browser (it may need a sign-in, or a button pressed first)" : "its form needs a browser to load, and ojs found no Chrome, Edge, Brave or Chromium here" });
-    else {
+    if (!found) {
+      const why = browser ? "no form that code can read, even loaded in a browser (it may need a sign-in, or a button pressed first)" : "its form needs a browser to load, and ojs found no Chrome, Edge, Brave or Chromium here";
+      miss(page.url, moved ? "the ad still opens, but its form isn't where this hiring system usually keeps it" : why, used);
+    } else {
       const form: ApplicationForm = { from: "page", url: page.url, at: new Date().toISOString(), whole: found.whole, questions: found.questions };
       tried.push({ step: "page", url: page.url, found: true, ...used, ...(found.whole ? {} : { why: "only the first step of the form: later steps may ask more" }) });
       return { form, tried };
     }
   } catch (e) {
-    tried.push({ step: "page", url, found: false, why: (e as Error).message });
+    miss(url, (e as Error).message);
   }
   return { tried };
 }
@@ -387,6 +411,29 @@ export async function readForm(dir: string): Promise<ApplicationForm | undefined
 export async function saveForm(dir: string, form: ApplicationForm): Promise<void> {
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "form.yaml"), stringifyYaml(form));
+  // What went wrong last time no longer matters.
+  await rm(join(dir, LOOKED), { force: true });
+}
+
+const LOOKED = "form-looked.json";
+const Looked = z.object({ at: z.string(), why: z.array(z.string()), gone: z.boolean().default(false) });
+/** How the last look for the form went, when it didn't give the whole of it: so it's still there tomorrow. */
+export type Looked = z.infer<typeof Looked>;
+
+export async function saveLooked(dir: string, tried: FormTry[], now = new Date()): Promise<void> {
+  const why = tried.flatMap((t) => (t.why ? [t.why] : []));
+  if (!why.length) return;
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, LOOKED), `${JSON.stringify({ at: now.toISOString(), why, gone: tried.some((t) => t.gone) } satisfies Looked, null, 2)}\n`);
+}
+
+/** Undefined when there's nothing to say. A damaged file counts as that too: looking again puts it right. */
+export async function readLooked(dir: string): Promise<Looked | undefined> {
+  try {
+    return Looked.parse(JSON.parse(await readFile(join(dir, LOOKED), "utf8")));
+  } catch {
+    return undefined;
+  }
 }
 
 /** More questions for a form that's kept already: those it has stay as they are, new ones go at the end. */

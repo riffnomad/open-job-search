@@ -45,6 +45,7 @@ import {
   readChoices,
   readForm,
   readFormText,
+  readLooked,
   noteNeeds,
   offerDraftContext,
   OFFER_NOTE_KINDS,
@@ -292,6 +293,7 @@ async function applicationView(store: Store, w: SearchWho, s: ApplicationSetup) 
     gaps: s.pack.gaps.map((g) => g.text),
     choices: s.pack.choices,
     form: form && list ? { from: form.from, whole: form.whole, at: form.at, ...(form.url ? { url: form.url } : {}), letter: list.letter, items: list.items.map((i) => ({ ...i, ...(i.draft === "answers" ? { answered: answered.has(i.question.label) } : {}) })) } : null,
+    looked: (await readLooked(s.dir)) ?? null,
     formAsks: FORM_ASKS,
     pay: await formPay(store, w, s.role.roleId),
     drafts,
@@ -499,7 +501,7 @@ export const applicationRoutes: Routes = async (req, url, { env, store }) => {
     return task("apply-form", `Looking at the form for ${at}`, async (t) => {
       t.step("Looking for the application form");
       const r = await lookForForm(s, w.env);
-      return { found: !!r.form, whole: r.form?.whole ?? false, why: r.tried.flatMap((x) => (x.why ? [x.why] : [])) };
+      return { found: !!r.form, whole: r.form?.whole ?? false };
     });
 
   if (action === "form/paste") {
