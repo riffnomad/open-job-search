@@ -9,15 +9,9 @@ import { post, type Guess } from "../api.ts";
 import type { Who } from "../main.tsx";
 import { ErrorBox, Notice, Tag, useAction } from "../ui.tsx";
 
-/** A guess reads "Probably trained new starters, …": as a fact it starts at the verb. */
-function asFact(text: string): string {
-  const t = text.replace(/^(probably|likely|possibly|perhaps|maybe)[,:]?\s+/i, "");
-  return t.charAt(0).toUpperCase() + t.slice(1);
-}
-
 function GuessItem({ who, g, onDone }: { who: Who; g: Guess; onDone: (message: string) => void }) {
   const [open, setOpen] = useState(false);
-  const [text, setText] = useState(() => asFact(g.text));
+  const [text, setText] = useState(g.guess);
   const [section, setSection] = useState(g.headings.includes(g.home) ? g.home : (g.headings[0] ?? ""));
   const act = useAction();
   const base = { ...who, file: g.file, expectHash: g.hash, id: g.id };
@@ -37,8 +31,9 @@ function GuessItem({ who, g, onDone }: { who: Who; g: Guess; onDone: (message: s
   return (
     <li className="guess">
       <p className="guess-text">
-        <Tag kind="caution">{g.name}</Tag> {g.text}
+        <Tag kind="caution">{g.name}</Tag> {g.guess}
       </p>
+      {g.because && <p className="small">Why we think so: {g.because}</p>}
       {open ? (
         <div className="guess-edit">
           <div className="field wide">

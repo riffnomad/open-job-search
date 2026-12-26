@@ -33,6 +33,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { normaliseForQuote } from "../jobs/quotes.ts";
+import { languageText } from "../profile/schema.ts";
 import type { Draft } from "./draft.ts";
 import type { EvidencePack, HeldRole } from "./entries.ts";
 
@@ -78,11 +79,11 @@ export interface CvDoc {
 }
 
 const HEADINGS: Record<string, Record<string, string>> = {
-  en: { Summary: "Summary", Experience: "Experience", "Earlier experience": "Earlier experience", Projects: "Projects", Volunteering: "Volunteering", Skills: "Skills", Education: "Education", Certifications: "Certifications", Languages: "Languages", "Right to work": "Right to work", Present: "Present", CV: "CV", Letter: "Cover letter", Greeting: "Dear Hiring Manager,", SignOff: "Kind regards," },
-  de: { Summary: "Profil", Experience: "Berufserfahrung", "Earlier experience": "Weitere Erfahrung", Projects: "Projekte", Volunteering: "Ehrenamt", Skills: "Kenntnisse", Education: "Ausbildung", Certifications: "Zertifikate", Languages: "Sprachen", "Right to work": "Arbeitserlaubnis", Present: "heute", CV: "Lebenslauf", Letter: "Anschreiben", Greeting: "Sehr geehrte Damen und Herren,", SignOff: "Mit freundlichen Grüßen" },
-  fr: { Summary: "Profil", Experience: "Expérience professionnelle", "Earlier experience": "Autres expériences", Projects: "Projets", Volunteering: "Bénévolat", Skills: "Compétences", Education: "Formation", Certifications: "Certifications", Languages: "Langues", "Right to work": "Autorisation de travail", Present: "aujourd'hui", CV: "CV", Letter: "Lettre de motivation", Greeting: "Madame, Monsieur,", SignOff: "Cordialement," },
-  es: { Summary: "Perfil", Experience: "Experiencia profesional", "Earlier experience": "Otra experiencia", Projects: "Proyectos", Volunteering: "Voluntariado", Skills: "Competencias", Education: "Formación", Certifications: "Certificaciones", Languages: "Idiomas", "Right to work": "Permiso de trabajo", Present: "actualidad", CV: "CV", Letter: "Carta de presentación", Greeting: "Estimados señores:", SignOff: "Atentamente," },
-  nl: { Summary: "Profiel", Experience: "Werkervaring", "Earlier experience": "Overige ervaring", Projects: "Projecten", Volunteering: "Vrijwilligerswerk", Skills: "Vaardigheden", Education: "Opleiding", Certifications: "Certificaten", Languages: "Talen", "Right to work": "Werkvergunning", Present: "heden", CV: "Cv", Letter: "Motivatiebrief", Greeting: "Geachte heer/mevrouw,", SignOff: "Met vriendelijke groet," },
+  en: { Summary: "Summary", Experience: "Experience", "Earlier experience": "Earlier experience", Projects: "Projects", Talks: "Talks", Volunteering: "Volunteering", Awards: "Awards", Skills: "Skills", Education: "Education", Certifications: "Certifications", Languages: "Languages", "Right to work": "Right to work", Present: "Present", CV: "CV", Letter: "Cover letter", Greeting: "Dear Hiring Manager,", SignOff: "Kind regards," },
+  de: { Summary: "Profil", Experience: "Berufserfahrung", "Earlier experience": "Weitere Erfahrung", Projects: "Projekte", Talks: "Vorträge", Volunteering: "Ehrenamt", Awards: "Auszeichnungen", Skills: "Kenntnisse", Education: "Ausbildung", Certifications: "Zertifikate", Languages: "Sprachen", "Right to work": "Arbeitserlaubnis", Present: "heute", CV: "Lebenslauf", Letter: "Anschreiben", Greeting: "Sehr geehrte Damen und Herren,", SignOff: "Mit freundlichen Grüßen" },
+  fr: { Summary: "Profil", Experience: "Expérience professionnelle", "Earlier experience": "Autres expériences", Projects: "Projets", Talks: "Conférences", Volunteering: "Bénévolat", Awards: "Distinctions", Skills: "Compétences", Education: "Formation", Certifications: "Certifications", Languages: "Langues", "Right to work": "Autorisation de travail", Present: "aujourd'hui", CV: "CV", Letter: "Lettre de motivation", Greeting: "Madame, Monsieur,", SignOff: "Cordialement," },
+  es: { Summary: "Perfil", Experience: "Experiencia profesional", "Earlier experience": "Otra experiencia", Projects: "Proyectos", Talks: "Ponencias", Volunteering: "Voluntariado", Awards: "Premios", Skills: "Competencias", Education: "Formación", Certifications: "Certificaciones", Languages: "Idiomas", "Right to work": "Permiso de trabajo", Present: "actualidad", CV: "CV", Letter: "Carta de presentación", Greeting: "Estimados señores:", SignOff: "Atentamente," },
+  nl: { Summary: "Profiel", Experience: "Werkervaring", "Earlier experience": "Overige ervaring", Projects: "Projecten", Talks: "Presentaties", Volunteering: "Vrijwilligerswerk", Awards: "Prijzen", Skills: "Vaardigheden", Education: "Opleiding", Certifications: "Certificaten", Languages: "Talen", "Right to work": "Werkvergunning", Present: "heden", CV: "Cv", Letter: "Motivatiebrief", Greeting: "Geachte heer/mevrouw,", SignOff: "Met vriendelijke groet," },
 };
 
 /** A heading in the CV's language (English when we don't have it). */
@@ -151,7 +152,7 @@ export function assembleCv(draft: Draft, pack: EvidencePack): CvDoc {
   push({ heading: h("Experience"), items: [...rolesIn("Experience", "role"), ...rolesIn("Experience", "past-life")] });
   push({ heading: h("Earlier experience"), items: [...rolesIn("Earlier experience", "past-life"), ...rolesIn("Earlier experience", "role")] });
   push({ heading: h("Projects"), list: of("Projects").map((l) => l.text) });
-  push({ heading: h("Volunteering"), list: of("Volunteering").map((l) => l.text) });
+  for (const s of ["Talks", "Volunteering", "Awards"]) push({ heading: h(s), list: of(s).map((l) => l.text) });
   push({ heading: h("Skills"), paras: of("Skills").map((l) => l.text) });
   push({
     heading: h("Education"),
@@ -162,7 +163,7 @@ export function assembleCv(draft: Draft, pack: EvidencePack): CvDoc {
     }),
   });
   push({ heading: h("Certifications"), list: facts.certifications.map((c) => `${c.name}${c.issuer ? `, ${c.issuer}` : ""}`) });
-  push({ heading: h("Languages"), paras: facts.languages.length ? [facts.languages.map((l) => `${l.language} (${l.level})`).join(", ")] : [] });
+  push({ heading: h("Languages"), paras: facts.languages.length ? [facts.languages.map(languageText).join(", ")] : [] });
   // Right to work, never nationality: "Eligible to work in Spain", not "Spanish citizen".
   // Nothing about a visa: many are tied to one employer, so "eligible" could mislead, and it's theirs to bring up.
   const the = /^(uk|us|usa|uae|netherlands|united .+|philippines|czech republic)$/i;

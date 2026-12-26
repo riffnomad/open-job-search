@@ -8,7 +8,7 @@ What open-job-search builds. Everything in this folder except this README is ign
 - `<person>/`: one folder per person
   - `person.json`: their name
   - `profile/`: who they are, the same whatever they apply for
-    - `profile.yaml`: details, languages, education, eligibility
+    - `profile.yaml`: details, skills, languages, education, projects outside work, eligibility
     - `roles/`: one Markdown file per job, growing as you add experience
     - `past-lives/`: earlier careers and jobs outside their current field
     - `history.md`: every change to the profile, as a readable log. `ojs profile undo` reverses the latest one

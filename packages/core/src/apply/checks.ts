@@ -308,6 +308,8 @@ export function checkDraft(draft: Draft, ctx: CheckContext): CheckResult {
   const byId = new Map(pack.entries.map((e) => [e.id, e]));
   const roles = new Map(pack.facts.roles.map((r) => [r.role, r]));
   const profileSkills = pack.facts.skills.map((s) => tidy(s));
+  // Listed on their own: fine in a list of skills, but no line may say they used one.
+  const listedSkills = [...profileSkills, ...pack.facts.listedSkills.map((s) => tidy(s))];
   const reqWords = requirementWords(pack);
   const add = (f: Finding) => findings.push(f);
 
@@ -383,10 +385,11 @@ export function checkDraft(draft: Draft, ctx: CheckContext): CheckResult {
       const missing = [...new Set(namesIn(ofThem, pack.choices.lang))].filter((w) => !containsWord(sourceText, w) && !containsWord(roleText, w) && !containsWord(jobText, w) && !profileSkills.some((s) => containsWord(s, w)));
       if (missing.length) at("names", "block", `${missing.map((w) => `"${w}"`).join(", ")} ${missing.length === 1 ? "isn't" : "aren't"} in its entries or the profile`);
     } else {
-      const listed = line.text.split(/[,;·•|\n]|\band\b/).map((s) => s.trim().replace(/\.$/, "")).filter(Boolean);
-      const unbacked = listed.filter((s) => !containsWord(sourceText, s) && !profileSkills.includes(tidy(s)) && !containsWord(roleText, s));
+      // "AWS (ECS, RDS)" is one skill.
+      const listed = line.text.split(/[,;·•|\n](?![^()]*\))|\band\b/).map((s) => s.trim().replace(/\.$/, "")).filter(Boolean);
+      const unbacked = listed.filter((s) => !containsWord(sourceText, s) && !listedSkills.includes(tidy(s)) && !containsWord(roleText, s));
       if (unbacked.length) at("skills", "block", `${unbacked.map((s) => `"${s}"`).join(", ")}: not a skill the profile lists, nor in the cited entries`);
-      const listedOnly = listed.filter((s) => !containsWord(sourceText, s) && profileSkills.includes(tidy(s)));
+      const listedOnly = listed.filter((s) => !containsWord(sourceText, s) && listedSkills.includes(tidy(s)));
       if (listedOnly.length) at("skills", "warn", `${listedOnly.map((s) => `"${s}"`).join(", ")}: listed in the profile but no cited entry shows it in use`);
     }
 

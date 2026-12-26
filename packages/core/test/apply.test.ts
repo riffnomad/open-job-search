@@ -441,3 +441,30 @@ describe("claim checks", () => {
     expect(seen.sort((a, b) => a - b)).toEqual(many.map((x) => x.line));
   });
 });
+
+describe("what isn't tied to a job", () => {
+  const data = ProfileData.parse({ skills: ["TypeScript", "Kubernetes", "AWS (ECS, RDS)"], outsideWork: [{ kind: "project", text: "tidepool: an open-source CLI for replaying Kafka topics, 1,200 GitHub stars" }] });
+  const p: Profile = { dir: "/p", exists: true, data, roles: [{ file: "roles/2019-06-northwind-freight.md", doc: parseProfileFile("role", NORTHWIND) }], pastLives: [], writingSamples: [] };
+  const facts = { requirements: [{ id: "r1", text: "Kubernetes in production", kind: "skill", importance: "must" }, { id: "r2", text: "Kafka topics", kind: "skill", importance: "should" }] } as RoleFacts;
+  const pack = evidencePack(p, { roleId: 1, title: "Engineer", company: "Acme" }, { facts });
+  const own = pack.entries.find((e) => e.kind === "outside")!;
+  const job = pack.entries.find((e) => e.text.startsWith("Rebuilt"))!;
+  const check = (line: Partial<Draft["lines"][number]> & { text: string; section: string }) =>
+    checkDraft({ kind: "cv", lines: [{ section: "Experience", role: job.role, text: job.text, from: [job.id] }, { from: [], ...line }] }, { pack }).findings.filter((f) => f.line === 1);
+
+  test("a project outside work is an entry with no role, and answers what a job asks for", () => {
+    expect(own).toMatchObject({ role: "outside-work", section: "Projects" });
+    expect(own.id).toMatch(/^outside-work#[0-9a-f]{4}$/);
+    expect(pack.requirements.find((r) => r.id === "r2")!.entries).toContain(own.id);
+    expect(packText(pack)).toContain(`### Outside work (no role)\n- ${own.id} [Projects] tidepool`);
+    expect(check({ section: "Projects", text: "Wrote tidepool, an open-source CLI for replaying Kafka topics (1,200 GitHub stars)", from: [own.id] }).filter((f) => f.level === "block")).toEqual([]);
+  });
+
+  test("a skill listed on its own may go in the list of skills, never in a line about work", () => {
+    expect(pack.facts.listedSkills).toEqual(["Kubernetes", "AWS (ECS, RDS)"]);
+    expect(packText(pack)).toContain("Kubernetes in production (they list Kubernetes: it may go in a CV's Skills line, and nowhere else)");
+    expect(check({ section: "Skills", text: "TypeScript, Kubernetes, AWS (ECS, RDS)", from: [job.id] }).filter((f) => f.level === "block")).toEqual([]);
+    expect(check({ section: "Skills", text: "Terraform", from: [job.id] })).toMatchObject([{ check: "skills", level: "block" }]);
+    expect(check({ section: "Experience", role: job.role, text: "Rebuilt route planning on Kubernetes", from: [job.id] })).toContainEqual(expect.objectContaining({ check: "names", level: "block" }));
+  });
+});

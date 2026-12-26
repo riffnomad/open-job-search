@@ -27,7 +27,7 @@ export const isShortKind = (k: string): k is NoteKind | "message" => isNoteKind(
 export type DraftKind = (typeof DRAFT_KINDS)[number];
 
 /** CV sections the writer may write. Contact details, education, certifications and languages come from the profile. */
-export const CV_SECTIONS = ["Summary", "Experience", "Earlier experience", "Skills", "Projects", "Volunteering"] as const;
+export const CV_SECTIONS = ["Summary", "Experience", "Earlier experience", "Skills", "Projects", "Talks", "Volunteering", "Awards"] as const;
 /** CV sections code fills in: a line written in one is refused. */
 export const FILLED_SECTIONS = ["Contact", "Education", "Certifications", "Languages", "Personal details"] as const;
 export const LETTER_SECTIONS = ["Opening", "Body", "Closing"] as const;

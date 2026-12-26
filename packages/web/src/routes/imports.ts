@@ -15,6 +15,7 @@ import {
   extractCvCached,
   extractText,
   getTask,
+  leftBehind,
   listDocuments,
   loadConfig,
   loadProfile,
@@ -25,6 +26,7 @@ import {
   resolveProvider,
   sha256File,
   slugify,
+  splitGuess,
   startTask,
   textHash,
   writingSamplesDir,
@@ -98,7 +100,12 @@ interface ReadResult {
   provider: string;
   cached: boolean;
   extracted: unknown;
+  /** What the CV has that the reading doesn't. */
+  left?: string[];
 }
+
+const GUESS = "To confirm:";
+const isGuess = (line: string) => line.startsWith(GUESS);
 
 /** The finished reading task the request names, for this person. */
 function readingFor(ctx: { store: Parameters<typeof getTask>[0] }, w: Who, id: unknown): ReadResult {
@@ -145,7 +152,7 @@ export const importRoutes: Routes = async (req, url, ctx) => {
       t.step(`Sending ${text.text.length.toLocaleString("en-GB")} characters to ${provider.id} to pull out your roles. This can take a minute.`);
       const r = await extractCvCached(provider, text.text, w.env, { signal: t.signal, onEvent: t.onEvent });
       if (r.cached) t.step("Used the result from last time for this exact text, so this cost nothing.");
-      return { file: doc.file, sha256, provider: provider.id, cached: r.cached, extracted: r.extracted } satisfies ReadResult;
+      return { file: doc.file, sha256, provider: provider.id, cached: r.cached, extracted: r.extracted, left: leftBehind(text.text, r.extracted) } satisfies ReadResult;
     });
     return Response.json({ task: id }, { status: 202 });
   }
@@ -159,9 +166,10 @@ export const importRoutes: Routes = async (req, url, ctx) => {
       document: r.file,
       documentChanged: doc.sha256 !== r.sha256,
       provider: r.provider,
-      files: plan.files.map((f) => ({ file: f.file, action: f.action, added: f.added, frontMatterChanges: f.frontMatterChanges, hash: textHash(f.text) })),
+      files: plan.files.map((f) => ({ file: f.file, action: f.action, added: f.added.filter((l) => !isGuess(l)), guesses: f.added.filter(isGuess).map((l) => splitGuess(l.slice(GUESS.length).trim())), frontMatterChanges: f.frontMatterChanges, hash: textHash(f.text) })),
       ...(plan.profileYaml ? { profileYaml: { filled: plan.profileYaml.filled, hash: textHash(plan.profileYaml.text) } } : {}),
       skipped: plan.skipped,
+      notPickedUp: r.left ?? [],
     });
   }
 

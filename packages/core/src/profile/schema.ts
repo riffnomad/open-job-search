@@ -18,6 +18,10 @@ export const LANGUAGE_LEVELS = ["native", "fluent", "professional", "conversatio
 
 export const WORK_STATUSES = ["citizen", "settled", "visa", "needs-sponsorship"] as const;
 
+/** What they've done outside a job that says what they can do. */
+export const OUTSIDE_KINDS = ["project", "talk", "volunteering", "award"] as const;
+export type OutsideKind = (typeof OUTSIDE_KINDS)[number];
+
 export const Basics = z.object({
   name: z.string().optional(),
   headline: z.string().optional(),
@@ -69,7 +73,11 @@ export const Eligibility = z.object({
 export const ProfileData = z.object({
   version: z.literal(1).default(1),
   basics: Basics.default({ links: [] }),
-  languages: z.array(z.object({ language: z.string().min(1), level: z.enum(LANGUAGE_LEVELS) })).default([]),
+  /** No level: they haven't said, and nobody guesses. */
+  languages: z.array(z.object({ language: z.string().min(1), level: z.enum(LANGUAGE_LEVELS).optional() })).default([]),
+  /** Skills they list on their own, not tied to a job. A job's own skills are in its file. */
+  skills: z.array(z.string().min(1)).default([]),
+  outsideWork: z.array(z.object({ kind: z.enum(OUTSIDE_KINDS), text: z.string().min(1) })).default([]),
   education: z
     .array(
       z
@@ -92,3 +100,12 @@ export const ProfileData = z.object({
   eligibility: Eligibility.default({ workAuthorization: [], constraints: [], securityClearance: [] }),
 });
 export type ProfileData = z.infer<typeof ProfileData>;
+
+/** "Welsh (fluent)", or "Welsh" when they haven't said how well. */
+export const languageText = (l: ProfileData["languages"][number]): string => (l.level ? `${l.language} (${l.level})` : l.language);
+
+/** The skills listed on their own that no role or past life lists. */
+export function looseSkills(listed: string[], inRoles: string[]): string[] {
+  const have = new Set(inRoles.map((s) => s.trim().toLowerCase()));
+  return listed.filter((s) => !have.has(s.trim().toLowerCase()));
+}

@@ -65,10 +65,10 @@ describe("profile.yaml from a form", () => {
   });
 
   test("each wrong field is named, in plain words", () => {
-    const errors = formErrors(() => profileYamlFromForm(null, { basics: { email: "nope" }, education: [{ institution: "Leeds College", start: "spring" }], languages: [{ language: "French" }] }));
+    const errors = formErrors(() => profileYamlFromForm(null, { basics: { email: "nope" }, education: [{ institution: "Leeds College", start: "spring" }], languages: [{ language: "French" }, { language: "Welsh", level: "so-so" }] }));
     expect(errors).toEqual([
       { path: "basics.email", message: "That doesn't look like an email address." },
-      { path: "languages.0.level", message: "Pick one of the choices." },
+      { path: "languages.1.level", message: "Pick one of the choices." },
       { path: "education.0.start", message: "Write the year, or year and month: 2021 or 2021-03." },
     ]);
   });
@@ -125,6 +125,14 @@ describe("a role from a form", () => {
   test("wrong details and unknown headings are refused", () => {
     expect(formErrors(() => entryFromForm("role", text, { details: { employer: "", positions: [] } })).map((e) => e.path)).toEqual(["employer", "positions"]);
     expect(formErrors(() => entryFromForm("role", text, { lines: [{ section: "Nowhere", text: "x" }] }))[0]!.message).toContain("Nowhere");
+  });
+
+  test("a guess confirmed as it stands keeps the guess, never the reasoning behind it", () => {
+    for (const line of ["Trained new starters (because: supervised a team of 8)", "Probably trained new starters, as a supervisor of 8"]) {
+      const d = appendBullets(newProfileFile("role", { employer: "Brightside Cafe", positions: [{ title: "Barista", start: "2018-01" }], skills: [] }), "To confirm", [{ text: line, source: { kind: "inferred", from: "cv" } }]);
+      const at = `${d.sections.findIndex((s) => s.heading === "To confirm")}:0`;
+      expect(settleGuess("role", renderProfileFile(d), at, { confirm: true, text: line, section: "What I owned" })).toContain("- Trained new starters [you]\n");
+    }
   });
 
   test("a guess confirmed can't stay under To confirm", () => {

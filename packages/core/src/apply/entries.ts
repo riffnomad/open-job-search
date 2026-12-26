@@ -6,6 +6,7 @@
  *   from its file and its text (`acme-2019#a3f2`): stable while the text is,
  *   new when they edit it. Only experience is used: not "To confirm" or
  *   "Still to ask", and not bullets tagged `[inferred]` until confirmed.
+ *   What they've done outside work (projects, talks) has IDs too, and no role.
  * - **Requirements matched to entries**: the profile lines the fit judgment
  *   quoted first, then shared words. A requirement with nothing behind it
  *   goes on the gaps list, which the writer is told not to claim.
@@ -20,6 +21,7 @@ import type { SearchFit } from "../jobs/fit.ts";
 import { normaliseForQuote } from "../jobs/quotes.ts";
 import type { Profile } from "../profile/load.ts";
 import { type Bullet, sectionBullets, type Source } from "../profile/role-file.ts";
+import { looseSkills, type OutsideKind } from "../profile/schema.ts";
 
 /** Sections that are notes for the interview, not experience. */
 export const NOT_EVIDENCE = new Set(["to confirm", "still to ask"]);
@@ -29,10 +31,10 @@ export interface Entry {
   id: string;
   /** The file it's in, under the profile: `roles/acme-2019.md`. */
   file: string;
-  /** The file's name without `.md`: what a CV line's `role` names. */
+  /** The file's name without `.md`: what a CV line's `role` names. OUTSIDE_WORK for what isn't under one. */
   role: string;
-  kind: "role" | "past-life";
-  /** The employer (roles) or field (past lives). */
+  kind: "role" | "past-life" | "outside";
+  /** The employer (roles) or field (past lives), or "Outside work". */
   where: string;
   section: string;
   /** The `### ` heading above it, often a project name: part of what it says. */
@@ -67,8 +69,10 @@ export interface FixedFacts {
   certifications: Profile["data"]["certifications"];
   languages: Profile["data"]["languages"];
   workAuthorization: Profile["data"]["eligibility"]["workAuthorization"];
-  /** Every skill the profile lists, any file. */
+  /** Every skill a role or past life lists. */
   skills: string[];
+  /** Skills listed on their own, that no role lists: only ever for a CV's list of skills. */
+  listedSkills: string[];
 }
 
 const fileName = (file: string) => file.replace(/^.*\//, "").replace(/\.md$/i, "");
@@ -111,12 +115,18 @@ function entriesOf(file: string, kind: Entry["kind"], where: string, sections: {
   return out;
 }
 
+/** What an outside-work entry has where the others have their file's name. */
+export const OUTSIDE_WORK = "outside-work";
+/** The CV section each kind goes under. */
+const OUTSIDE_SECTION: Record<OutsideKind, string> = { project: "Projects", talk: "Talks", volunteering: "Volunteering", award: "Awards" };
+
 /** Every entry in the profile that an application may draw on. */
 export function profileEntries(p: Profile): Entry[] {
   const sectionsOf = (doc: Profile["roles"][number]["doc"] | Profile["pastLives"][number]["doc"]) => doc.sections.map((s) => ({ heading: s.heading, bullets: sectionBullets(s) }));
   return [
     ...p.roles.flatMap((r) => entriesOf(r.file, "role", r.doc.frontMatter.employer, sectionsOf(r.doc))),
     ...p.pastLives.flatMap((r) => entriesOf(r.file, "past-life", r.doc.frontMatter.field, sectionsOf(r.doc))),
+    ...[...new Map(p.data.outsideWork.map((o) => [tidy(o.text), o])).values()].map((o): Entry => ({ id: entryId(OUTSIDE_WORK, o.text), file: "profile.yaml", role: OUTSIDE_WORK, kind: "outside", where: "Outside work", section: OUTSIDE_SECTION[o.kind], text: o.text, source: "cv" })),
   ];
 }
 
@@ -149,6 +159,7 @@ export function fixedFacts(p: Profile): FixedFacts {
     languages: p.data.languages,
     workAuthorization: p.data.eligibility.workAuthorization,
     skills,
+    listedSkills: looseSkills(p.data.skills, skills),
   };
 }
 
@@ -360,13 +371,24 @@ export function packText(pack: EvidencePack): string {
     if (r.skills.length) lines.push(`Skills listed: ${r.skills.join(", ")}`);
     for (const e of es) lines.push(`- ${e.id} [${e.section}${e.subheading ? ` / ${e.subheading}` : ""}${e.position ? `, as ${e.position}` : ""}] ${e.text}`);
   }
+  const outside = pack.entries.filter((e) => e.kind === "outside");
+  if (outside.length) lines.push("", "### Outside work (no role)", ...outside.map((e) => `- ${e.id} [${e.section}] ${e.text}`));
+  const listed = pack.facts.listedSkills;
+  if (listed.length) lines.push("", "## Skills they list on their own", `Only for a CV's Skills line, never said to have been used anywhere: ${listed.join(", ")}`);
   if (pack.requirements.length) {
     lines.push("", "## What the job asks for, and the entries behind it");
     for (const r of pack.requirements) lines.push(`- ${r.id} (${r.importance}) ${r.text}: ${r.entries.join(", ")}`);
   }
   if (pack.gaps.length) {
     lines.push("", "## Gaps: never claim these, or anything like them");
-    for (const r of pack.gaps) lines.push(`- ${r.id} (${r.importance}) ${r.text}`);
+    for (const r of pack.gaps) {
+      const want = contentWords(r.text);
+      const has = listed.filter((s) => {
+        const words = [...contentWords(s)];
+        return words.length > 0 && words.every((w) => want.has(w));
+      });
+      lines.push(`- ${r.id} (${r.importance}) ${r.text}${has.length ? ` (they list ${has.join(", ")}: it may go in a CV's Skills line, and nowhere else)` : ""}`);
+    }
   }
   if (pack.gates.length) {
     lines.push("", "## Conditions (facts from the profile, never written in lines)");

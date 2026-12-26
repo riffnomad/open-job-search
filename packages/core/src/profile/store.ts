@@ -224,6 +224,9 @@ basics:
 
 languages: []        # - { language: English, level: native }   native | fluent | professional | conversational | basic
 
+skills: []           # skills not tied to one job, one per line. A job's own skills go in its file
+outsideWork: []      # - { kind: project, text: "..." }   project | talk | volunteering | award
+
 education: []        # - { institution: ..., qualification: ..., field: ..., start: "2010", end: "2013" }
 certifications: []   # - { name: ..., issuer: ..., date: "2022" }
 gaps: []             # career breaks, stated plainly: - { start: 2018-01, end: 2018-09, note: Caring for family }

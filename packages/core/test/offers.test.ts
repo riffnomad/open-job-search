@@ -245,7 +245,7 @@ describe("notes about an offer", () => {
 });
 
 describe("the AI as the writer of a note about an offer", () => {
-  const pack = { job: { title: "Shift Lead", company: "Northgate" }, facts: { name: "Robin Vale", roles: [], skills: [] }, entries: [], requirements: [], gaps: [], choices: { lang: "en", show: {} }, writingSamples: [] } as unknown as EvidencePack;
+  const pack = { job: { title: "Shift Lead", company: "Northgate" }, facts: { name: "Robin Vale", roles: [], skills: [], listedSkills: [] }, entries: [], requirements: [], gaps: [], choices: { lang: "en", show: {} }, writingSamples: [] } as unknown as EvidencePack;
   const t = { stages: [], debriefs: [], replies: [], contacts: ["Priya Shah"], notesSent: [], sent: [], events: [], skipped: [], offer: { at: "2026-12-01", deadline: addDays(today(), 3), revisions: [] } } as unknown as Tracked;
   const offer: OfferDraftContext = { competing: [], terms: parseOfferYaml("base: {amount: 45000, how: written}\npension: {percent: 5}\nstart: {on: 2027-02-01}"), salary: { min: 40000, target: 52000, ask: 55000, currency: "GBP", period: "year", current: { base: 39000 } } as never };
   const run = async (kind: OfferNoteKind, given: object, text: string, more: object = {}) => {

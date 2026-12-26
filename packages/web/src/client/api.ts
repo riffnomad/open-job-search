@@ -106,6 +106,8 @@ export interface ProfileView {
   writingSamples: number;
   documents: { file: string; status: "new" | "changed" | "imported" }[];
   guesses: Guess[];
+  /** Languages they haven't said how well they speak. */
+  noLevel: string[];
 }
 
 /** A line the CV implied but didn't say, waiting for the person to confirm or reject it. */
@@ -115,7 +117,9 @@ export interface Guess {
   /** The role's employer or the past life's field. */
   name: string;
   id: string;
-  text: string;
+  guess: string;
+  /** Why it was made: shown, never saved with it. */
+  because?: string;
   /** Where it can go once confirmed, and where it goes unless they choose. */
   headings: string[];
   home: string;
@@ -184,7 +188,8 @@ export interface ImportPlanView {
   document: string;
   documentChanged: boolean;
   provider: string;
-  files: { file: string; action: "create" | "update"; added: string[]; frontMatterChanges: string[]; hash: string }[];
+  files: { file: string; action: "create" | "update"; added: string[]; guesses: { guess: string; because?: string }[]; frontMatterChanges: string[]; hash: string }[];
   profileYaml?: { filled: string[]; hash: string };
   skipped: { what: string; reason: string }[];
+  notPickedUp: string[];
 }
