@@ -260,6 +260,26 @@ describe("where to look", () => {
   });
 });
 
+describe("what the employer told them", () => {
+  test("is kept for the job, read when it's judged again, and offered for what the ad left out", async () => {
+    const id = ids[2]!;
+    const at = `/api/jobs/${id}?${q}`;
+    // Hidden by an earlier test: a hidden job never asks to be judged.
+    expect((await call("/api/jobs/state", { ...who, roleId: id, state: "seen" })).status).toBe(200);
+    await finished((await json<{ task: string }>(call("/api/jobs/judge", { ...who, roleIds: [id], again: true }))).task);
+    expect(await json(call(at))).toMatchObject({ told: [], toAsk: [] });
+    expect((await call(`/api/jobs/${id}/told`, { ...who, told: { hours: 9 } })).status).toBe(400);
+    expect((await call("/api/jobs/999999/told", { ...who, told: { hours: "days" } })).status).toBe(422);
+    expect((await call(`/api/jobs/${id}/told`, { ...who, told: { hours: "days only", pay: "£40,000 a year" } })).status).toBe(200);
+    const v = await json(call(at));
+    expect(v.told).toEqual([{ about: "hours", said: "days only" }, { about: "pay", said: "£40,000 a year" }]);
+    expect(v.todo).toContain("the employer's answers have changed");
+    await finished((await json<{ task: string }>(call("/api/jobs/judge", { ...who, roleIds: [id] }))).task);
+    expect(readFileSync(join(root, "last-prompt.txt"), "utf8")).toContain("The employer told them, about hours: days only");
+    expect((await json(call(at))).facts.pay).toMatchObject({ from: "told", quote: "£40,000 a year" });
+  });
+});
+
 describe("an ad they paste", () => {
   const POSTED = AD.replaceAll("Northgate Freight", "Harbour Foods").replace("Leeds depot", "Hull depot, which runs day and night all year round");
   const add = (o: object) => call("/api/jobs/paste", { ...who, text: POSTED, title: "Night Shift Lead", company: "Harbour Foods", place: "Hull", ...o });

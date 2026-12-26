@@ -125,9 +125,15 @@ export function findNearMisses(store: Store, roleId: number, companyId: number, 
 function mergeRoles(store: Store, keep: number, drop: number): void {
   const db = store.db;
   db.prepare("UPDATE ads SET role_id = ? WHERE role_id = ?").run(keep, drop);
-  const seen = db.prepare("SELECT person, search, first_seen FROM search_roles WHERE role_id = ?").all(drop) as { person: string; search: string; first_seen: string }[];
+  const seen = db.prepare("SELECT person, search, first_seen, told FROM search_roles WHERE role_id = ?").all(drop) as { person: string; search: string; first_seen: string; told: string | null }[];
   for (const s of seen) {
     db.prepare("INSERT INTO search_roles (person, search, role_id, first_seen) VALUES (?, ?, ?, ?) ON CONFLICT (person, search, role_id) DO UPDATE SET first_seen = min(first_seen, excluded.first_seen)").run(s.person, s.search, keep, s.first_seen);
+    // What an employer told them goes along; where both have something, the kept job's stays and the rest is added.
+    if (!s.told) continue;
+    const kept = db.prepare("SELECT told FROM search_roles WHERE person = ? AND search = ? AND role_id = ?").get(s.person, s.search, keep) as { told: string | null };
+    const both = [...(kept.told ? (JSON.parse(kept.told) as { about: string }[]) : [])];
+    for (const t of JSON.parse(s.told) as { about: string }[]) if (!both.some((x) => x.about.toLowerCase() === t.about.toLowerCase())) both.push(t);
+    db.prepare("UPDATE search_roles SET told = ? WHERE person = ? AND search = ? AND role_id = ?").run(JSON.stringify(both), s.person, s.search, keep);
   }
   db.prepare("DELETE FROM search_roles WHERE role_id = ?").run(drop);
   db.prepare("UPDATE roles SET merged_into = ? WHERE id = ? OR merged_into = ?").run(keep, drop, drop);

@@ -21,6 +21,7 @@ import type { SearchFit } from "./fit.ts";
 import { factsAreCurrent, savedFacts } from "./rolefacts.ts";
 import { factsHash, fitNow, fitState, prefsHash, savedFit, type FitState } from "./searchfit.ts";
 import { SourceError } from "./source.ts";
+import { allTold, type Told, toldHash, withTold } from "./told.ts";
 import type { Store } from "./store.ts";
 
 export const ROLE_STATES = ["new", "seen", "saved", "dismissed", "applied"] as const;
@@ -175,10 +176,12 @@ export interface RoleView {
   fullText: boolean;
   /** The place and pay its job boards give. */
   board: BoardSays;
-  /** The pay as read from the ad, when its facts are current and it gives one; the board's is in `board`. */
+  /** The pay the employer told them, or as read from the ad when its facts are current and it gives one; the board's is in `board`. */
   pay?: AdPay;
   /** Added by hand for an application made outside ojs (`track add`), with no ad text to read. */
   handAdded: boolean;
+  /** What the employer told them about it. */
+  told: Told[];
   /** The saved fit as it stands today, and what it makes, when there's a fit that isn't stale. */
   current?: { fit: SearchFit; evaluation: Evaluation };
   /** The band saved with a fit that's now stale: shown as a hint, never sorted on. */
@@ -229,6 +232,7 @@ export function roleViews(store: Store, o: ViewOptions): Map<number, RoleView> {
     (store.db.prepare("SELECT role_id, first_seen FROM search_roles WHERE person = ? AND search = ?").all(o.person, o.search) as { role_id: number; first_seen: string }[]).map((r) => [r.role_id, r.first_seen]),
   );
   const hashes = { profile: briefHash(o.brief), prefs: prefsHash(o.preferences) };
+  const allSaid = allTold(store, o);
   const out = new Map<number, RoleView>();
   for (const id of o.roleIds ?? [...states.keys()]) {
     const state = states.get(id);
@@ -242,19 +246,21 @@ export function roleViews(store: Store, o: ViewOptions): Map<number, RoleView> {
     const closesAt = role.ads.filter((a) => !a.closedAt).map((a) => a.job.closesAt).filter((d): d is string => !!d).sort()[0];
     const lastSeen = role.ads.map((a) => a.lastSeen).sort().at(-1)!;
     const facts = savedFacts(store, role.roleId);
-    const board = boardSays(role.ads);
+    const told = allSaid.get(role.roleId) ?? [];
+    const board = withTold(boardSays(role.ads), told);
     const factsState = !facts ? "none" : factsAreCurrent(facts, text) ? "current" : "stale";
     const saved = savedFit(store, o.person, o.search, id) ?? (role.roleId !== id ? savedFit(store, o.person, o.search, role.roleId) : undefined);
     let fit: FitState = { state: "none", why: [], newPriorities: [] };
     let current: RoleView["current"];
     if (factsState === "current" && facts) {
-      fit = fitState(saved, { facts: factsHash(facts), ...hashes, places: board.places }, o.preferences);
+      fit = fitState(saved, { facts: factsHash(facts), told: toldHash(told, o.preferences.salary), ...hashes, places: board.places }, o.preferences);
       if (saved && fit.state !== "stale") {
         const all = withBoardPay(facts.facts, board);
         const f = fitNow(saved.fit, all, o.preferences);
         current = { fit: f, evaluation: combine({ facts: all, fit: f, preferences: o.preferences, fullText: !!ad && hasFullText(ad.job), asked: o.asked(role.title) }) };
       }
     } else if (saved) fit = { state: "stale", why: [factsState === "stale" ? "the job's facts have changed" : "the job's facts are missing"], newPriorities: [] };
+    const pay = withBoardPay(factsState === "current" && facts ? facts.facts : { requirements: [], notes: [] }, { places: [], ...(board.told ? { told: board.told } : {}) }).pay?.value;
     out.set(id, {
       roleId: id,
       title: role.title,
@@ -273,7 +279,8 @@ export function roleViews(store: Store, o: ViewOptions): Map<number, RoleView> {
       newPriorities: fit.newPriorities,
       fullText: !!ad && hasFullText(ad.job),
       board,
-      ...(factsState === "current" && facts?.facts.pay ? { pay: facts.facts.pay.value } : {}),
+      ...(pay ? { pay } : {}),
+      told,
       handAdded: !text && role.ads.every((a) => a.job.source === "self"),
       ...(current ? { current } : {}),
       ...(saved && !current ? { oldBand: saved.band } : {}),

@@ -263,6 +263,8 @@ const MIGRATIONS: string[] = [
      place TEXT NOT NULL,
      PRIMARY KEY (country, place)
    );`,
+  // 13: what an employer told the person about a job, for one search, in their words (told.ts).
+  `ALTER TABLE search_roles ADD COLUMN told TEXT;`,
 ];
 
 export const STORE_VERSION = MIGRATIONS.length;

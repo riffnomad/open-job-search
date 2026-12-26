@@ -25,6 +25,7 @@ import {
   giveAdText,
   hasFullText,
   isOwnBoard,
+  isPayPriority,
   isSwitchedOn,
   jobInCountry,
   judgeBatch,
@@ -52,6 +53,7 @@ import {
   type RoleView,
   runWorkspacePlans,
   savedFacts,
+  saveTold,
   sayFitCounts,
   SEARCH_SOURCES,
   searchViews,
@@ -139,6 +141,15 @@ function listItem(v: RoleView, tag: TitleTag) {
     ...(v.oldBand ? { oldBand: v.oldBand } : {}),
     notes,
   };
+}
+
+/** What's worth asking the employer, besides pay: what the ad leaves out about their priorities, and rules it's silent on or puts in doubt. */
+function toAsk(v: RoleView): string[] {
+  const e = v.current?.evaluation;
+  if (!e) return [];
+  // The pay minimum is code's to check, from the pay itself.
+  const byCode = new Set(v.current!.fit.hardRules.filter((r) => r.by === "code").map((r) => r.rule));
+  return [...new Set([...(e.want?.unknown ?? []).filter((x) => !isPayPriority(x)), ...e.doubts.map((d) => d.rule), ...e.silentOn])].filter((x) => !byCode.has(x));
 }
 
 type Item = ReturnType<typeof listItem>;
@@ -311,6 +322,8 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
       ...(v.fitWhy.length ? { fitWhy: v.fitWhy } : {}),
       ...(v.current ? { evaluation: v.current.evaluation, fit: v.current.fit } : {}),
       handAdded: v.handAdded,
+      told: v.told.map(({ about, said }) => ({ about, said })),
+      toAsk: toAsk(v),
       ...(canPaste ? { canPaste: true } : {}),
       ...(ad?.job.textFrom ? { pasted: true } : {}),
       ...(sponsors ? { sponsor, registers } : {}),
@@ -336,6 +349,16 @@ export const jobRoutes: Routes = async (req, url, { env, store }) => {
     const field = (k: string, what: string, max = 200) => words(body[k], what, max) ?? "";
     const r = addPastedAd(store, w, { text: pasted(body.text), title: field("title", "The job title"), company: field("company", "The company"), place: field("place", "The place"), pay: field("pay", "The pay"), link: field("link", "The link", 2000) });
     return Response.json(r);
+  }
+
+  const told = path.match(/^\/api\/jobs\/(\d+)\/told$/);
+  if (told && req.method === "POST") {
+    const body = await jsonBody(req);
+    const w = searchWho(who(env, body.person, body.search));
+    const given = body.told;
+    if (!given || typeof given !== "object" || Array.isArray(given) || Object.values(given).some((x) => x !== null && typeof x !== "string")) throw new HttpError(400, "Say what they told you (told).");
+    saveTold(store, w, Number(told[1]), given as Record<string, string | null>);
+    return Response.json({ ok: true });
   }
 
   const whole = path.match(/^\/api\/jobs\/(\d+)\/text$/);

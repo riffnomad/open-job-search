@@ -24,8 +24,15 @@ import {
   saveFit,
   savedFacts,
   saveJobs,
+  saveTold,
+  settlePair,
   setRoleState,
   todoFor,
+  toldFor,
+  boardLines,
+  boardSays,
+  withTold,
+  parseTold,
 } from "../src/index.ts";
 
 // A made-up search, company and ads.
@@ -203,5 +210,52 @@ describe("how each job stands, and what's left to do", () => {
     const { kept, more } = capPerCompany(xs);
     expect(kept.map((x) => x.i)).toEqual([0, 1, 2, 4]);
     expect([...more]).toEqual([["Acme", 2]]);
+  });
+});
+
+describe("what the employer told them", () => {
+  test("pay code can compare counts at once, over the ad's; anything else asks for the job to be judged again", () => {
+    const { store, ids, jobs } = setup(1);
+    const id = ids[0]!;
+    judge(store, id, jobs[0]!);
+    expect(todoFor(views(store).get(id)!)).toBeUndefined();
+
+    saveTold(store, who, id, { Pay: "£50K/yr - £55K/yr" }, NOW);
+    let v = views(store).get(id)!;
+    expect(todoFor(v)).toBeUndefined();
+    expect(v.pay).toMatchObject({ min: 50000, max: 55000 });
+    expect(v.current!.evaluation.status).toBe("ruled-out");
+    expect(v.current!.evaluation.ruledOutBy[0]!.quote).toBe("£50K/yr - £55K/yr");
+
+    // A day rate can't be compared with a yearly one, so the AI has to read it.
+    saveTold(store, who, id, { pay: "£400 a day" }, NOW);
+    expect(todoFor(views(store).get(id)!)?.why).toContain("the employer's answers have changed");
+
+    saveTold(store, who, id, { pay: null, "No on-call": "one week in six" }, NOW);
+    v = views(store).get(id)!;
+    expect(v.told).toEqual([{ about: "No on-call", said: "one week in six", at: NOW.toISOString() }]);
+    expect(todoFor(v)).toMatchObject({ need: "fit" });
+    // Taken back: what was judged before still holds.
+    saveTold(store, who, id, { "no on-call": "" }, NOW);
+    expect(todoFor(views(store).get(id)!)).toBeUndefined();
+    expect(() => saveTold(store, { ...who, search: "other" }, id, { pay: "x" })).toThrow("isn't one this search has found");
+    expect(() => parseTold("[pay]")).toThrow("by what it's about");
+  });
+
+  test("the AI may quote it, and it goes along when two jobs turn out to be one", () => {
+    const { store, ids, jobs } = setup(2);
+    const [a, b] = ids as [number, number];
+    saveTold(store, who, a, { growth: "a lead role opens in spring" }, NOW);
+    saveTold(store, who, b, { growth: "none", hours: "nine to five" }, NOW);
+    const board = withTold(boardSays([{ job: jobs[0]! }]), toldFor(store, who, a));
+    expect(boardLines(board)).toContain("The employer told them, about growth: a lead role opens in spring");
+    const facts = { requirements: [], notes: [] };
+    const answer = parseFitYaml(JSON.stringify({ priorities: [{ priority: "growth", verdict: "meets", quote: "a lead role opens in spring" }] }));
+    const p = prefs({ priorities: ["growth"] });
+    const verdict = (o: object) => checkFit(answer, { facts, adText: AD, brief: BRIEF, preferences: p, ...o }).fit.priorities[0]!.verdict;
+    expect([verdict({ board }), verdict({})]).toEqual(["meets", "unknown"]);
+
+    settlePair(store, a, b, "same", "person", undefined, T);
+    expect(toldFor(store, who, a).map((t) => t.about).sort()).toEqual(["growth", "hours"]);
   });
 });

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { boardSays, withBoardPay } from "./jobs/boardsays.ts";
 import { combine, type Evaluation } from "./jobs/combine.ts";
 import { readFullAd } from "./jobs/adtext.ts";
+import { toldFor, toldHash, withTold } from "./jobs/told.ts";
 import { type AdDetails, isOwnBoard } from "./jobs/index.ts";
 import { asksFor, callsIn, judgeTitles, knownCalls, type TitleCall } from "./jobs/judge.ts";
 import { factsAreCurrent, FactsReadError, readFacts, type SavedFacts, saveFacts, savedFacts } from "./jobs/rolefacts.ts";
@@ -178,7 +179,8 @@ export async function fitSetup(store: Store, w: SearchWho, roleId: number, o: Se
     facts = saveFacts(store, { roleId: r.role.roleId, adId: r.ad.job.id, text, check: got.check, by: "ai", model: got.model });
     read = true;
   }
-  const board = boardSays(r.role.ads);
+  const told = toldFor(store, w, r.role.roleId);
+  const board = withTold(boardSays(r.role.ads), told);
   const ctx: FitContext = { title: r.role.title, company: r.role.company, facts: withBoardPay(facts!.facts, board), adText: text, brief: c.brief, preferences: c.preferences, board };
   return {
     person: w.person,
@@ -189,7 +191,7 @@ export async function fitSetup(store: Store, w: SearchWho, roleId: number, o: Se
     facts: facts!,
     readFacts: read,
     ctx,
-    hashes: { facts: factsHash(facts!), profile: briefHash(c.brief), prefs: prefsHash(c.preferences), places: board.places },
+    hashes: { facts: factsHash(facts!), told: toldHash(told, c.preferences.salary), profile: briefHash(c.brief), prefs: prefsHash(c.preferences), places: board.places },
   };
 }
 

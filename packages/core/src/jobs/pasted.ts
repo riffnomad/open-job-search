@@ -15,7 +15,7 @@ import { type Job, type Pay, saysRemote, splitLocations } from "./job.ts";
 import { quoteIsIn } from "./quotes.ts";
 import { saveJobs } from "./saved.ts";
 import { SourceError } from "./source.ts";
-import { parseSalary } from "./sources/remotive.ts";
+import { plainPay, readPay } from "./sources/remotive.ts";
 import type { Store } from "./store.ts";
 import { setRoleState } from "./triage.ts";
 
@@ -51,14 +51,6 @@ export interface PastedRead {
   pay: string;
 }
 
-const SHORT = { yr: "year", mo: "month", hr: "hour" } as const;
-/** Pay as LinkedIn writes it, "£80K/yr - £95K/yr", put the way pay is read: "£80K - £95K a year". */
-const plainPay = (s: string): string =>
-  s
-    .trim()
-    .replace(/\/(yr|mo|hr)\b(?=\s*(?:-|–|—|to\b).*\/\1\b)/i, "")
-    .replace(/\/(yr|mo|hr)\b/i, (_, u: string) => ` ${u.toLowerCase() === "hr" ? "an" : "a"} ${SHORT[u.toLowerCase() as keyof typeof SHORT]}`);
-
 /** What the ad says the job is, to check. A field not in its words, or pay that can't be read for sure, is blank. */
 export async function readPastedAd(provider: LLMProvider, raw: string, call: Pick<GenerateRequest, "signal" | "onEvent"> = {}): Promise<PastedRead> {
   const text = pastedText(raw);
@@ -68,7 +60,7 @@ export async function readPastedAd(provider: LLMProvider, raw: string, call: Pic
     return v && v.length <= max && quoteIsIn(text, v) ? v : "";
   };
   const pay = plainPay(said(a.pay, 100));
-  return { title: said(a.title, 200), company: said(a.company, 200), place: said(a.place, 200), pay: parseSalary(pay) ? pay : "" };
+  return { title: said(a.title, 200), company: said(a.company, 200), place: said(a.place, 200), pay: readPay(pay) ? pay : "" };
 }
 
 const slug = (s: string) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "");
@@ -107,7 +99,7 @@ export function addPastedAd(store: Store, w: { person: string; search: string },
   if (link && !/^https?:\/\/[^\s/]+\.[^\s]+$/i.test(link)) throw new SourceError("the link should be the ad's web address (https://…)");
   let pay: Pay[] = [];
   if (a.pay?.trim()) {
-    const p = parseSalary(plainPay(a.pay));
+    const p = readPay(a.pay);
     if (!p) throw new SourceError("write the pay like “£50,000 - £60,000 a year”, or leave it out: it's read from the ad when the job is judged");
     pay = [p];
   }
